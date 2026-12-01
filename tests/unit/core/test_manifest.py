@@ -16,7 +16,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sherloc_pipeline.core.manifest import resolve_manifest_working_directory
+import pytest
+
+from sherloc_pipeline.core.manifest import ManifestResolutionError, resolve_manifest_working_directory
 
 REQUIRED_FILES = ("loupe.csv", "spatial.csv", "darkSubSpectra.csv", "photodiodeRaw.csv")
 
@@ -268,3 +270,58 @@ def test_ambiguous_fuzzy_match_refuses_to_guess(tmp_path: Path) -> None:
     )
 
     assert resolved is None
+
+
+# --- workspaces kept in a folder spanning two sols -------------------------------------------
+
+
+def test_two_sol_folder_resolves_a_workspace_missing_from_the_sol_folder(tmp_path: Path) -> None:
+    """Sol 1798 Pafuri_Gate ``lines``: a union of the sol 1798 and sol 1800 line scans, saved
+    only under ``sol_1798_1800_colorized``."""
+    _make_working_dir(tmp_path / "sol_1798", "line_1", "line_1")
+    _make_working_dir(tmp_path / "sol_1800", "line_1", "line_1")
+    expected = _make_working_dir(tmp_path / "sol_1798_1800_colorized", "lines", "lines")
+
+    for sol in ("1798", "1800"):
+        resolved = resolve_manifest_working_directory(base_data_dir=tmp_path, sol=sol, scan="lines")
+        assert resolved == expected.resolve()
+
+
+def test_sol_folder_is_not_shadowed_by_a_copy_in_the_two_sol_folder(tmp_path: Path) -> None:
+    own = _make_working_dir(tmp_path / "sol_1798", "line_1", "line_1")
+    union = tmp_path / "sol_1798_1800_colorized"
+    _make_working_dir(union, "line_1", "line_1")
+    _make_working_dir(union, "line_2", "line_2")
+    _make_working_dir(union, "lines", "lines")
+
+    resolved = resolve_manifest_working_directory(base_data_dir=tmp_path, sol="1798", scan="line_1")
+
+    assert resolved == own.resolve()
+
+
+def test_two_sol_folder_outside_the_sol_range_is_not_searched(tmp_path: Path) -> None:
+    _make_working_dir(tmp_path / "sol_1797", "line_1", "line_1")
+    _make_working_dir(tmp_path / "sol_1798_1800_colorized", "lines", "lines")
+
+    assert resolve_manifest_working_directory(base_data_dir=tmp_path, sol="1797", scan="lines") is None
+    assert resolve_manifest_working_directory(base_data_dir=tmp_path, sol="1801", scan="lines") is None
+
+
+def test_ambiguous_two_sol_match_is_refused(tmp_path: Path) -> None:
+    _make_working_dir(tmp_path / "sol_1798", "line_1", "line_1")
+    _make_working_dir(tmp_path / "sol_1798_1800", "lines", "lines")
+    _make_working_dir(tmp_path / "sol_1798_1800_colorized", "lines", "lines")
+
+    with pytest.raises(ManifestResolutionError, match="Multiple Loupe manifests"):
+        resolve_manifest_working_directory(base_data_dir=tmp_path, sol="1798", scan="lines")
+
+
+def test_two_sol_folder_uses_the_same_typo_tolerant_matching(tmp_path: Path) -> None:
+    """The verified ``meteorite``/``meteroite`` alias applies in a two-sol folder as in a sol
+    folder: one matching rule for both."""
+    _make_working_dir(tmp_path / "sol_1521", "power_on", "power_on")
+    expected = _make_working_dir(tmp_path / "sol_1520_1521", "meteroite", "meteroite")
+
+    resolved = resolve_manifest_working_directory(base_data_dir=tmp_path, sol="1521", scan="meteorite")
+
+    assert resolved == expected.resolve()

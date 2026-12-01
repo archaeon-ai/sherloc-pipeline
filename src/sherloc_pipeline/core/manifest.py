@@ -260,25 +260,67 @@ def _fuzzy_match_candidates(
     return [scored[0][1]]
 
 
+def _match_candidates(
+    candidates: List[ManifestCandidate], normalized_scan: str
+) -> List[ManifestCandidate]:
+    """The candidates whose workspace names the scan: exact (case-folded) matches,
+    else the typo-tolerant fallback (``_fuzzy_match_candidates``)."""
+    matches = [
+        candidate
+        for candidate in candidates
+        if candidate.workspace.strip().casefold() == normalized_scan
+    ]
+    return matches or _fuzzy_match_candidates(candidates, normalized_scan)
+
+
+# A Loupe folder that spans two sols, e.g. ``sol_1798_1800_colorized``: a
+# workspace built from scans taken on both sols (such as a ``lines`` union of
+# the two sols' line scans) is saved there, not under either sol's own folder.
+_MULTI_SOL_DIR = re.compile(r"^sol_(\d+)_(\d+)(?:_.*)?$")
+
+
+def _multi_sol_dirs(base_data_dir: Path, sol: str) -> List[Path]:
+    """The ``sol_<a>_<b>[_*]`` folders under ``base_data_dir`` with a < b and
+    a <= sol <= b, in name order."""
+    try:
+        number = int(sol)
+    except (TypeError, ValueError):
+        return []
+    if not base_data_dir.is_dir():
+        return []
+    found = []
+    for path in sorted(base_data_dir.iterdir()):
+        match = _MULTI_SOL_DIR.match(path.name)
+        if not match or not path.is_dir():
+            continue
+        first, last = int(match.group(1)), int(match.group(2))
+        if first < last and first <= number <= last:
+            found.append(path)
+    return found
+
+
 def resolve_manifest_working_directory(
     base_data_dir: Path,
     sol: str,
     scan: str,
 ) -> Optional[Path]:
-    sol_dir = base_data_dir / f"sol_{sol}"
-    manifest_candidates = _build_manifest_candidates(sol_dir)
-    if not manifest_candidates:
-        return None
+    """The working directory whose Loupe manifest names ``scan`` on ``sol``.
 
+    The sol's own folder (``sol_<sol>``) is searched first. Only when nothing
+    there matches are the folders spanning two sols that include ``sol``
+    searched (``sol_<a>_<b>[_*]``, see ``_multi_sol_dirs``), with the same
+    matching. So a copy of a single-sol scan kept in a two-sol folder never
+    shadows the scan's own folder. More than one match refuses.
+    """
     normalized_scan = scan.strip().casefold()
-    matches: List[ManifestCandidate] = [
-        candidate
-        for candidate in manifest_candidates
-        if candidate.workspace.strip().casefold() == normalized_scan
-    ]
-
+    matches = _match_candidates(
+        _build_manifest_candidates(base_data_dir / f"sol_{sol}"), normalized_scan
+    )
     if not matches:
-        matches = _fuzzy_match_candidates(manifest_candidates, normalized_scan)
+        for folder in _multi_sol_dirs(base_data_dir, sol):
+            matches.extend(
+                _match_candidates(_build_manifest_candidates(folder), normalized_scan)
+            )
 
     if not matches:
         return None

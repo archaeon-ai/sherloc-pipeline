@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   batch identity, so `--resume` requires it when the batch started with it. It combines with
   `--skip-sub-scans` and `--target`.
 
+### Fixed
+
+- **A Loupe workspace saved in a folder that spans two sols now resolves.** A workspace built
+  from scans taken on two sols, such as the sol 1798 Pafuri Gate `lines` union of the sol 1798
+  and sol 1800 line scans, is saved under `sol_1798_1800_colorized/`, not under either sol's own
+  folder, so its scan could not be preprocessed or refit. The working-directory lookup now
+  searches the sol's own folder first and, only when nothing there matches, every
+  `sol_<a>_<b>[_*]` folder whose range includes the sol, with the same matching (including the
+  verified Loupe typo aliases). A copy of a single-sol scan kept in a two-sol folder therefore
+  never takes the place of the scan's own folder, and a scan that matches in more than one
+  folder is refused rather than guessed.
+
 ## [7.1.0] - 2026-11-27
 
 ### Upgrade notes
