@@ -719,7 +719,7 @@ release tag.
 docker build --target runtime -t sherloc-pipeline:local .
 
 # Run the web UI at http://localhost:8000 with an ephemeral dev database.
-docker run --rm -p 8000:8000 \
+docker run --rm -p 127.0.0.1:8000:8000 \
   -e SHERLOC_AUTH_MODE=dev \
   -e SHERLOC_DB=/tmp/phase.db \
   sherloc-pipeline:local

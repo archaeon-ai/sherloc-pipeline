@@ -14,6 +14,7 @@ Variables validated:
                          behavior). Auth0 mode wiring lands in B.1
                          and is accepted here so the variable can be
                          set in env files without tripping validation.
+                         ``dev`` is refused when PHASE_TIER is set.
     SHERLOC_AUTH0_DOMAIN, SHERLOC_AUTH0_AUDIENCE,
     SHERLOC_AUTH0_SPA_CLIENT_ID
                        — required when SHERLOC_AUTH_MODE=auth0
@@ -137,6 +138,22 @@ def _check_auth(errors: List[str]) -> None:
                 errors.append(f"missing required variable: {name}")
 
 
+def _check_dev_not_deployed(errors: List[str]) -> None:
+    """Refuse local (dev) auth mode in a deployment.
+
+    Every deployment sets PHASE_TIER (auth0 mode requires it); local runs,
+    the tests and the contract-smoke workflow leave it unset or blank.
+    """
+    if os.environ.get("SHERLOC_AUTH_MODE", "cf-access") != "dev":
+        return
+    tier = os.environ.get("PHASE_TIER")
+    if tier is not None and tier.strip():
+        errors.append(
+            f"SHERLOC_AUTH_MODE=dev is for local use and is refused when "
+            f"PHASE_TIER is set (PHASE_TIER={tier!r})"
+        )
+
+
 def _check_access_mode(errors: List[str]) -> None:
     mode = os.environ.get("SHERLOC_ACCESS_MODE", "internal")
     if mode not in VALID_ACCESS_MODES:
@@ -221,6 +238,7 @@ def validate() -> List[str]:
     errors: List[str] = []
     _check_db_path(errors)
     _check_auth(errors)
+    _check_dev_not_deployed(errors)
     _check_access_mode(errors)
     pairing_error = access_tier_pairing_error(
         os.environ.get("SHERLOC_ACCESS_MODE", "internal")

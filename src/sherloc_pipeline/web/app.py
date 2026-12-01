@@ -174,7 +174,7 @@ def create_app(
             logger.warning("strict release-index check OFF (no index configured)")
         if os.environ.get("SHERLOC_AUTH_MODE") == "dev":
             logger.warning(
-                "SHERLOC_AUTH_MODE=dev: CF Access JWT validation is BYPASSED. "
+                "SHERLOC_AUTH_MODE=dev: authentication is bypassed. "
                 "All authenticated routes resolve to a hardcoded 'dev@local' "
                 "identity. Do NOT enable this in production."
             )

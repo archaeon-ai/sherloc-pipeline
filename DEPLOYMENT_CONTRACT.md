@@ -132,8 +132,9 @@ When `SHERLOC_AUTH_MODE=cf-access` (legacy Cloudflare Access deployment):
 | `SHERLOC_CF_TEAM_DOMAIN` | non-empty |
 | `SHERLOC_CF_AUDIENCE` | non-empty |
 
-When `SHERLOC_AUTH_MODE=dev`: no further env requirements; localhost-only
-mode, used for tests + the `contract-smoke` workflow.
+When `SHERLOC_AUTH_MODE=dev`: `PHASE_TIER` must be unset or blank, and
+`config_check` refuses the mode otherwise; localhost-only mode, used for
+tests + the `contract-smoke` workflow.
 
 ### 5.3 Access mode
 

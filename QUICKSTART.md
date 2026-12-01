@@ -78,6 +78,6 @@ For deployments behind Cloudflare Access (or another reverse proxy that performs
 | `SHERLOC_CORS_ALLOWED_ORIGINS` | Comma-separated list of origins allowed for browser cross-origin requests; empty by default (no cross-origin requests) |
 | `SHERLOC_CF_TEAM_DOMAIN` | Cloudflare Access team domain, e.g. `your-team.cloudflareaccess.com` (required unless `SHERLOC_AUTH_MODE=dev`) |
 | `SHERLOC_CF_AUDIENCE` | Cloudflare Access app AUD tag (required unless `SHERLOC_AUTH_MODE=dev`) |
-| `SHERLOC_AUTH_MODE` | `cf-access` when unset, except that `scripts/serve.sh` sets `dev` when it is unset. `dev` bypasses CF Access JWT validation: use it only on a developer workstation, and set the mode explicitly in production. |
+| `SHERLOC_AUTH_MODE` | `cf-access` when unset, except that `scripts/serve.sh` sets `dev` when it is unset. `dev` bypasses authentication: use it only on your own machine. Deployments set `auth0` or `cf-access` explicitly, and the container's startup check refuses `dev` when `PHASE_TIER` is set. |
 
 The server binds to `127.0.0.1` by default and is intended to run behind a reverse proxy in production. Direct exposure on a public interface without an auth proxy is unsupported.

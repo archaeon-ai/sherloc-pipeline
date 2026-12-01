@@ -123,6 +123,37 @@ def test_dev_mode_does_not_require_r2_wiring(clean_env, tmp_path):
     assert errors == []
 
 
+@pytest.mark.parametrize("tier", ["team", "Team "])
+def test_dev_mode_is_refused_when_phase_tier_is_set(clean_env, tier):
+    clean_env.setenv("SHERLOC_DB", ":memory:")
+    clean_env.setenv("SHERLOC_AUTH_MODE", "dev")
+    clean_env.setenv("PHASE_TIER", tier)
+    assert config_check.validate() == [
+        "SHERLOC_AUTH_MODE=dev is for local use and is refused when "
+        f"PHASE_TIER is set (PHASE_TIER={tier!r})"
+    ]
+
+
+@pytest.mark.parametrize("tier", ["", "  "])
+def test_dev_mode_with_blank_phase_tier_is_accepted(clean_env, tier):
+    clean_env.setenv("SHERLOC_DB", ":memory:")
+    clean_env.setenv("SHERLOC_AUTH_MODE", "dev")
+    clean_env.setenv("PHASE_TIER", tier)
+    assert config_check.validate() == []
+
+
+def test_dev_mode_refusal_fails_startup(clean_env, capsys):
+    clean_env.setenv("SHERLOC_DB", ":memory:")
+    clean_env.setenv("SHERLOC_AUTH_MODE", "dev")
+    clean_env.setenv("PHASE_TIER", "team")
+    assert config_check.main() == 1
+    err = capsys.readouterr().err
+    assert (
+        "config_check: SHERLOC_AUTH_MODE=dev is for local use and is refused "
+        "when PHASE_TIER is set (PHASE_TIER='team')"
+    ) in err
+
+
 def test_cf_access_requires_team_domain_and_audience(clean_env, tmp_path):
     clean_env.setenv("SHERLOC_DB", ":memory:")
     clean_env.setenv("SHERLOC_AUTH_MODE", "cf-access")
