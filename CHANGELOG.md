@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`sherloc refit --skip-multishot-reductions`.** Leaves out the multishot reductions, the scans
+  whose `product_role` is `canonical` or `alternate` (`*_sum_active_median_dark`,
+  `*_sum_active_sum_dark`, `*_median_all`), which are processing variants of one multishot
+  acquisition. The raw scan they reduce is still fitted, and union composites (`product_role`
+  NULL, e.g. `cross`, `asterisk`) are not affected. The scans left out are listed in the `--json`
+  result as `multishot_reductions_left_out` (sol, target, scan, scan id) and in the text summary;
+  they are not run, and the rows they already hold are not changed. The option is part of the
+  batch identity, so `--resume` requires it when the batch started with it. It combines with
+  `--skip-sub-scans` and `--target`.
+
 ### Fixed
 
 - **A Loupe workspace saved in a folder that spans two sols now resolves.** A workspace built
