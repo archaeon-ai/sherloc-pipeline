@@ -2842,6 +2842,11 @@ def refit_cmd(
         help="Fit primary and composite scans only. A sub-scan is run only when its parent "
              "scan is not stored, and is then named in the journal and the result.",
     ),
+    skip_multishot_reductions: bool = typer.Option(
+        False, "--skip-multishot-reductions",
+        help="Leave out multishot reductions (product role canonical or alternate); their raw "
+             "scan is still fitted. The scans left out are named in the result.",
+    ),
     journal: Optional[Path] = typer.Option(
         None, "--journal",
         help="Journal for a new batch (default: <results>/refit-<UTC time>.jsonl). Must not exist.",
@@ -2894,6 +2899,15 @@ def refit_cmd(
     part of the batch identity. Scans it leaves out are not run, and the
     rows they already hold are not changed.
 
+    --skip-multishot-reductions leaves out each multishot reduction: a scan
+    whose product_role is canonical or alternate (``*_sum_active_median_dark``,
+    ``*_sum_active_sum_dark``, ``*_median_all``), a processing variant of one
+    multishot acquisition. The raw scan they reduce is still fitted, and union
+    composites (product_role NULL) are not affected. The scans it leaves out
+    are listed in the --json result as "multishot_reductions_left_out" and in
+    the text summary; they are not run, and the rows they already hold are not
+    changed. The option is part of the batch identity.
+
     The --json result lists the selected scans and the completed ones
     (including those an earlier run of the batch journaled), each with its
     sol, target, scan name and the id of the scan row the run writes.
@@ -2904,6 +2918,7 @@ def refit_cmd(
         sherloc refit --science
         sherloc refit --science --target Some_Target
         sherloc refit --science --skip-sub-scans
+        sherloc refit --science --skip-sub-scans --skip-multishot-reductions
         sherloc refit --science --journal refit-science.jsonl
         sherloc refit --science --resume refit-science.jsonl
     """
@@ -2979,6 +2994,18 @@ def refit_cmd(
         rows = [row for row in rows if row[1] == target_key]
         if not rows:
             fail(f"No selected scan has target {target!r}")
+    reductions_left_out: List[Tuple[int, str, str, str]] = []
+    if skip_multishot_reductions:
+        from sherloc_pipeline.database.connection import get_engine, get_session
+        from sherloc_pipeline.database.models import ScanORM
+        _engine = get_engine(db_path)
+        with get_session(_engine) as _session:
+            reduction_ids = {
+                sid for (sid,) in _session.query(ScanORM.id)
+                .filter(ScanORM.product_role.in_(("canonical", "alternate")))
+            }
+        reductions_left_out = [row for row in rows if row[3] in reduction_ids]
+        rows = [row for row in rows if row[3] not in reduction_ids]
     scans = [row[:3] for row in rows]
     selection: Dict[str, Any] = {"science": science, "no_engineering": no_engineering}
     if target_key is not None:
@@ -2992,6 +3019,9 @@ def refit_cmd(
         _engine = get_engine(db_path)
         with get_session(_engine) as _session:
             orphan_ids = _sub_scans_without_parent(_session) & {row[3] for row in rows}
+    if skip_multishot_reductions:
+        # Only when given, as --skip-sub-scans, so earlier journals resume unchanged.
+        selection["skip_multishot_reductions"] = True
     orphan_keys = {
         (int(sol_num), tgt, scn) for sol_num, tgt, scn, sid in rows if sid in orphan_ids
     }
@@ -3090,6 +3120,10 @@ def refit_cmd(
                 "selected": listed(runnable),
                 **({"sub_scans_without_parent": listed(sorted(orphan_keys))}
                    if skip_sub_scans else {}),
+                **({"multishot_reductions_left_out": [
+                    {"sol": int(sol_num), "target": tgt, "scan": scn, "scan_id": sid}
+                    for sol_num, tgt, scn, sid in reductions_left_out]}
+                   if skip_multishot_reductions else {}),
                 "completed": listed([k for k in runnable if k in done_now or k in skipped_keys]),
             },
         )
@@ -3113,6 +3147,10 @@ def refit_cmd(
             out.print(f"[yellow]Sub-scans selected because their parent scan is not stored: {len(orphan_keys)}[/yellow]")
             for sol_num, tgt, scn in sorted(orphan_keys):
                 out.print(f"  - {sol_num:04d} {tgt} {scn}")
+        if reductions_left_out:
+            out.print(f"[yellow]Multishot reductions left out: {len(reductions_left_out)}[/yellow]")
+            for sol_num, tgt, scn, _sid in reductions_left_out:
+                out.print(f"  - {int(sol_num):04d} {tgt} {scn}")
     sys.exit(1 if failed else 0)
 
 
