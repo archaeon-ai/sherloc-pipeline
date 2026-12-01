@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The container's startup check refuses `SHERLOC_AUTH_MODE=dev` when `PHASE_TIER` is set.**
   Every deployment sets `PHASE_TIER`; local runs, the tests and the `contract-smoke` workflow
-  leave it unset. The check prints one line and the container does not start:
+  leave it unset. The container does not start, and the check reports
   `config_check: SHERLOC_AUTH_MODE=dev is for local use and is refused when PHASE_TIER is set`.
 - The dev-mode startup warning says that authentication is bypassed, without naming an
   authentication mode.
