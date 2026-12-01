@@ -53,7 +53,13 @@ def test_mismatched_pairs_fail(clean_env, auth_mode, access_mode, tier):
     clean_env.setenv("SHERLOC_AUTH_MODE", auth_mode)
     clean_env.setenv("SHERLOC_ACCESS_MODE", access_mode)
     clean_env.setenv("PHASE_TIER", tier)
-    assert config_check.validate() == [_message(access_mode, tier)]
+    expected = [_message(access_mode, tier)]
+    if auth_mode == "dev":
+        expected.insert(0, (
+            "SHERLOC_AUTH_MODE=dev is for local use and is refused when "
+            f"PHASE_TIER is set (PHASE_TIER={tier!r})"
+        ))
+    assert config_check.validate() == expected
 
 
 @pytest.mark.parametrize("tier", ["team", "public"])

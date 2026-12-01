@@ -46,9 +46,12 @@ fetch failure, the cache is reused for up to 24 hours; outside that
 window — or with no cache — authenticated requests return HTTP 503,
 **not** 401, so a JWKS outage is not misread as a credentials problem.
 
-## Development escape hatch
+## Local mode
 
-Setting `SHERLOC_AUTH_MODE=dev` bypasses JWT validation and resolves
-all authenticated requests to a hardcoded `dev@local` identity. The
-server logs a prominent warning at startup when this mode is on. **Do
-not enable in production.**
+`SHERLOC_AUTH_MODE=dev` is for running the server on your own machine,
+for the tests and for the `contract-smoke` workflow. It bypasses JWT
+validation and resolves all authenticated requests to a hardcoded
+`dev@local` identity, and the server logs a warning at startup when it
+is on. `scripts/serve.sh` binds it to `127.0.0.1`. The container's
+startup check refuses it when `PHASE_TIER` is set, since a deployment
+sets `PHASE_TIER`. **Never use it in production.**

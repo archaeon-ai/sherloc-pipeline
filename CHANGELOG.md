@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The container's startup check refuses `SHERLOC_AUTH_MODE=dev` when `PHASE_TIER` is set.**
+  Every deployment sets `PHASE_TIER`; local runs, the tests and the `contract-smoke` workflow
+  leave it unset. The check prints one line and the container does not start:
+  `config_check: SHERLOC_AUTH_MODE=dev is for local use and is refused when PHASE_TIER is set`.
+- The dev-mode startup warning says that authentication is bypassed, without naming an
+  authentication mode.
+- The README's Docker example publishes the port on `127.0.0.1` only. SECURITY.md describes
+  `SHERLOC_AUTH_MODE=dev` as local mode.
+
 ## [7.1.1] - 2026-12-01
 
 ### Upgrade notes
