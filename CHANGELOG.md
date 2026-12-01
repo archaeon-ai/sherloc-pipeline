@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.1] - 2026-12-01
+
+### Upgrade notes
+- **No schema change.** The database head stays `dba3f925e841`.
+- **Stored rows.** A scan whose only Loupe workspace is in a two-sol folder failed to preprocess
+  in 7.1.0 and is now fitted, so a refit adds its rows. Without `--skip-multishot-reductions`,
+  `refit` selects the same scans as in 7.1.0; with it, the multishot reductions are not run and
+  their stored rows are kept as they are.
+
 ### Added
 
 - **`sherloc refit --skip-multishot-reductions`.** Leaves out the multishot reductions, the scans
