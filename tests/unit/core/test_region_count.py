@@ -1,4 +1,4 @@
-"""Spectra per region counted from a workspace's spectra files (core/region_count.py).
+"""Spectra per region counted from a workspace's spectra files (models/region_count.py).
 
 A multishot reduction workspace can hold fewer spectra per region than its
 loupe.csv ``n_spectra`` says. Every workspace here is synthetic and written in
@@ -19,7 +19,7 @@ import pytest
 from sherloc_pipeline.core.calibration import calculate_loupe_wavelength_wavenumber
 from sherloc_pipeline.core.data_ingestion import DataIngestion
 from sherloc_pipeline.core.laser_normalization import process_laser_normalization
-from sherloc_pipeline.core.region_count import (
+from sherloc_pipeline.models.region_count import (
     RegionCountError,
     region_row_counts,
     resolve_region_count,
@@ -119,7 +119,7 @@ class TestReductionHoldingFewerSpectraThanDeclared:
 
     def test_resolver_uses_the_file_count_and_warns(self, tmp_path, caplog, n):
         work = write_workspace(tmp_path, n)
-        with caplog.at_level(logging.WARNING, logger="sherloc_pipeline.core.region_count"):
+        with caplog.at_level(logging.WARNING, logger="sherloc_pipeline.models.region_count"):
             resolved = resolve_region_count(work, DECLARED)
         assert resolved.n_spectra == n
         assert resolved.metadata_n_spectra == DECLARED

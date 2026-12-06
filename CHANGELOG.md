@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `darkSpectra.csv` and `darkSubSpectra.csv` holds two or three spectra. Preprocessing sliced the
   regions with `n_spectra` and failed (`Shape of passed values is (523, 11), indices imply
   (523, 100)`). The count is now read from the files' own region headers
-  (`core/region_count.py`) by the raw and normalized restructuring (R1, fluorescence, R123), the
+  (`models/region_count.py`) by the raw and normalized restructuring (R1, fluorescence, R123), the
   raw active/dark plane loader, laser normalization, `validate_scan_data` and the Loupe ingest's
   `Scan.n_points`. When the files and `n_spectra` agree, which is every other workspace, nothing
   changes. When they differ, the file count is used, a `REGION COUNT MISMATCH` warning naming

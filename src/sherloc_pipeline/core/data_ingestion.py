@@ -65,7 +65,7 @@ from PIL import Image
 
 from ..config import get_config
 from sherloc_pipeline.core.calibration import calculate_loupe_wavelength_wavenumber
-from sherloc_pipeline.core import region_count
+from sherloc_pipeline.models import region_count
 from sherloc_pipeline.core.utils import require_file, resolve_trim_proportion
 
 logger = logging.getLogger(__name__)
@@ -724,7 +724,7 @@ class DataIngestion:
     ) -> int:
         """Spectra per region for a workspace, counted from its spectra files.
 
-        See :func:`sherloc_pipeline.core.region_count.resolve_region_count`.
+        See :func:`sherloc_pipeline.models.region_count.resolve_region_count`.
         Equals ``loupe.csv`` ``n_spectra`` whenever the files agree with it.
         When they differ (multishot reduction workspaces), the file count is
         returned, a WARNING is logged and the note is kept in

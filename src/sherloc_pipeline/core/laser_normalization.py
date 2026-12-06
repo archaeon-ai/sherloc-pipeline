@@ -6,7 +6,7 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, Optional
 
-from sherloc_pipeline.core.region_count import resolve_region_count
+from sherloc_pipeline.models.region_count import resolve_region_count
 from sherloc_pipeline.core.utils import require_file
 
 from sherloc_pipeline.core.calibration import (

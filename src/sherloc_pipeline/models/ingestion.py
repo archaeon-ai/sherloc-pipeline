@@ -203,7 +203,7 @@ class RawLoupeMetadata(PHASEBaseModel):
             sol_number: Sol number for this scan
             source_path: Optional path to workspace directory
             n_points: Spectra per region counted from the workspace's spectra
-                files (see ``core.region_count``). Defaults to ``n_spectra``.
+                files (see ``models.region_count``). Defaults to ``n_spectra``.
 
         Returns:
             Validated Scan instance
@@ -1146,7 +1146,7 @@ class LoupeWorkspaceParser:
         the spectra layout before, so a malformed layout here keeps
         ``n_spectra`` and is noted rather than refused; preprocessing refuses it.
         """
-        from sherloc_pipeline.core.region_count import (
+        from sherloc_pipeline.models.region_count import (
             RegionCountError,
             metadata_n_spectra,
             resolve_region_count,
