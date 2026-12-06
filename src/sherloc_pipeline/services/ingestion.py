@@ -540,6 +540,10 @@ class IngestionService:
             session.delete(existing_scan)
             session.flush()
 
+        # Parser notes, e.g. a spectra-per-region count that differs from
+        # loupe.csv n_spectra (the scan's n_points uses the file count).
+        stats.warnings.extend(result.notes)
+
         scan_type = (
             result.scan.scan_type.value
             if hasattr(result.scan.scan_type, "value")

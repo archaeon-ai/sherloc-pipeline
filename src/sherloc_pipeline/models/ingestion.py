@@ -36,6 +36,7 @@ Example:
 """
 
 import csv
+import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +71,8 @@ from sherloc_pipeline.models.context import (
     RegionOfInterest,
     ImageType,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # -----------------------------------------------------------------------------
@@ -192,12 +195,15 @@ class RawLoupeMetadata(PHASEBaseModel):
         self,
         sol_number: int,
         source_path: Optional[str] = None,
+        n_points: Optional[int] = None,
     ) -> Scan:
         """Convert to Scan domain model.
 
         Args:
             sol_number: Sol number for this scan
             source_path: Optional path to workspace directory
+            n_points: Spectra per region counted from the workspace's spectra
+                files (see ``core.region_count``). Defaults to ``n_spectra``.
 
         Returns:
             Validated Scan instance
@@ -226,7 +232,7 @@ class RawLoupeMetadata(PHASEBaseModel):
             scan_name=self.human_readable_workspace,
             scan_id=self.original_data_file,
             sclk_start=self.extract_sclk(),
-            n_points=int(self.n_spectra),
+            n_points=int(self.n_spectra) if n_points is None else int(n_points),
             scan_type=scan_type,
             n_channels=int(self.n_channels),
             shots_per_point=int(self.shots_per_spec),
@@ -1040,10 +1046,16 @@ class LoupeWorkspaceParser:
 
         raw_metadata = RawLoupeMetadata.from_csv_path(loupe_path)
 
+        # Points per region from the spectra files; equals n_spectra unless
+        # the files disagree with loupe.csv (multishot reductions).
+        notes: List[str] = []
+        n_points = self._resolve_n_points(raw_metadata, notes)
+
         # Create Scan
         scan = raw_metadata.to_scan(
             sol_number=self.sol_number,
             source_path=str(self.workspace_path),
+            n_points=n_points,
         )
 
         # Loupe CSV sometimes truncates composite workspace names (e.g. "detail_"
@@ -1121,7 +1133,41 @@ class LoupeWorkspaceParser:
             context_images=context_images,
             spectra_files=spectra_files,
             workspace_path=self.workspace_path,
+            notes=notes,
         )
+
+    def _resolve_n_points(
+        self, raw_metadata: "RawLoupeMetadata", notes: List[str]
+    ) -> Optional[int]:
+        """Spectra per region for ``Scan.n_points``, counted from the spectra files.
+
+        Returns None (``n_spectra`` is used) when nothing differs. A file count
+        that differs from ``n_spectra`` is used and noted. Ingestion never read
+        the spectra layout before, so a malformed layout here keeps
+        ``n_spectra`` and is noted rather than refused; preprocessing refuses it.
+        """
+        from sherloc_pipeline.core.region_count import (
+            RegionCountError,
+            metadata_n_spectra,
+            resolve_region_count,
+        )
+
+        declared = metadata_n_spectra(raw_metadata.n_spectra)
+        try:
+            resolved = resolve_region_count(
+                self.workspace_path,
+                declared,
+                workspace_label=raw_metadata.human_readable_workspace or None,
+            )
+        except RegionCountError as exc:
+            note = f"spectra layout not counted, n_points from loupe.csv n_spectra: {exc}"
+            logger.warning("%s: %s", self.workspace_path.name, note)
+            notes.append(note)
+            return None
+        if resolved.note:
+            notes.append(resolved.note)
+            return resolved.n_spectra
+        return None
 
     def parse_spectra(
         self,
@@ -1200,6 +1246,11 @@ class LoupeWorkspaceResult(PHASEBaseModel):
         default_factory=dict, description="Paths to spectra files"
     )
     workspace_path: Path = Field(description="Original workspace path")
+    notes: List[str] = Field(
+        default_factory=list,
+        description="Ingestion notes to record with the scan (e.g. a spectra-per-region "
+        "count that differs from loupe.csv n_spectra)",
+    )
 
 
 # -----------------------------------------------------------------------------

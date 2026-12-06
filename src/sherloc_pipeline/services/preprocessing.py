@@ -686,6 +686,12 @@ class PreprocessingService:
                     for png_file in results_path.rglob("*.png"):
                         artifacts.append(png_file)
             
+            # A spectra-per-region count that differs from loupe.csv n_spectra
+            # (multishot reductions) is recorded with the run's warnings.
+            for note in getattr(ingestion, "region_count_notes", None) or []:
+                if note not in warnings:
+                    warnings.append(note)
+
             # Build summary
             summary = f"Processed scan {sol}/{target}/{scan} successfully"
             if results:

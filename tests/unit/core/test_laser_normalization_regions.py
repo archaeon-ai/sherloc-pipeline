@@ -86,10 +86,20 @@ def test_refuses_a_file_without_the_repeated_section_headers(tmp_path):
     assert not (work / "darkSubSpectraN.csv").exists()
 
 
-def test_refuses_a_file_whose_length_does_not_match_n_spectra(tmp_path):
+def test_uses_the_file_count_when_n_spectra_differs(tmp_path):
+    # Multishot reductions keep loupe.csv n_spectra of the acquisition while
+    # their files hold fewer spectra per region; the files' count is used.
     work = write_workspace(tmp_path)
     (work / "loupe.csv").write_text(f"n_spectra,{N_SPECTRA + 1}\nn_channels,{N_CHANNELS}\nspecProcessingApplied,D\n")
-    with pytest.raises(ValueError, match="section header"):
+    lines = normalize(work).read_text().splitlines()
+    assert len(lines) == 3 * N_SPECTRA + 3
+
+
+def test_refuses_a_file_whose_regions_differ_in_length(tmp_path):
+    work = write_workspace(tmp_path)
+    lines = (work / "darkSubSpectra.csv").read_text().splitlines()
+    (work / "darkSubSpectra.csv").write_text("\n".join(lines[:-1]) + "\n")
+    with pytest.raises(ValueError, match="different numbers of spectra"):
         normalize(work)
     assert not (output_dir(work) / "darkSubSpectraN.csv").exists()
     assert not (work / "darkSubSpectraN.csv").exists()
