@@ -14,15 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before baseline subtraction and computes `b_lowA`: the least-squares slope of that baseline
   over 750-2800 cm⁻¹, per 1000 cm⁻¹, divided by the channel noise of the spectrum above
   750 cm⁻¹ (1.4826 × MAD of the channel differences / √2). A point with `b_lowA > 2.7` is not
-  fitted: it keeps no hydration rows, peak CSV or overlay. A strong rise, or a peak in or around
-  the hydration range, trips it; a gently rising baseline does not.
-  `R1_hydration_summary.csv` gains `b_lowA`, `rising_baseline_flagged` and
-  `rising_baseline_note` for every point. The note names why there is no value: the noise is
-  not positive (`noise_not_positive`), the spectrum has non-finite values
-  (`non_finite_spectrum`), the range holds fewer than two channels (`range_too_few_channels`),
-  or the fit read the baseline-subtracted file (`input_baselined`); such a point is not
-  flagged. Settings: `fitting.hydration_rising_baseline` (`enabled`, `cut`, `range_cm1`,
-  `noise_from_cm1`); `enabled: false` restores the previous fit and summary. A configuration
+  assessed: it keeps no hydration rows, peak CSV or overlay. The detector catches a baseline that
+  rises below the hydration window, including the low flank of a peak that reaches below
+  2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with no rise below it, is not caught. The value is
+  in noise units, so the same baseline shape scores higher on a less noisy spectrum.
+  `R1_hydration_summary.csv` gains `oh_assessed`, `b_lowA`, `rising_baseline_flagged` and
+  `rising_baseline_note` for every point. A point that is not assessed has `oh_assessed` false,
+  empty `oh_detected`, `oh_r2` and `oh_n_accepted`, and the note `skipped_rising_baseline`; it
+  does not read as a point with no O-H band. The fit's metadata adds `points_not_assessed`.
+  For a point with no value the note names why: the noise is not positive
+  (`noise_not_positive`), the spectrum has non-finite values (`non_finite_spectrum`), the range
+  holds fewer than two channels (`range_too_few_channels`), or the fit read the
+  baseline-subtracted file (`input_baselined`); such a point is not flagged and is assessed. Settings: `fitting.hydration_rising_baseline` (`enabled`, `cut`, `range_cm1`,
+  `noise_from_cm1`); `enabled: false` restores the previous fit, summary and metadata. A configuration
   without the block runs with the detector on. The shipped configuration changes, so
   `config_digest` changes.
 

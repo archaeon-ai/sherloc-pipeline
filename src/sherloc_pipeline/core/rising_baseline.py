@@ -4,8 +4,10 @@
 ``range_cm1`` (Raman shift in units of 1000 cm-1), divided by the channel noise
 of the spectrum above ``noise_from_cm1``. The baseline is preprocessing's asPLS
 fit with preprocessing's settings, refitted here on the fit input before any
-baseline subtraction. A strong rise, or a peak in or around the hydration
-range, gives a large value; a gently rising baseline does not.
+baseline subtraction. It catches a baseline that rises below the hydration
+window, including the low flank of a peak that reaches below 2800 cm-1. A hump
+confined above 2800 cm-1, with no rise below it, is not caught. The value is in
+noise units, so the same baseline shape scores higher on a less noisy spectrum.
 """
 
 from __future__ import annotations

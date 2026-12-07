@@ -602,8 +602,13 @@ flag. Persistence requires SNR ≥ `store_min_snr` (2 by default), FWHM ≥ 25 c
 Before any of this, batch refits preprocessing's asPLS baseline (the `preprocessing.baseline` settings)
 on the point's input and computes `b_lowA`, the least-squares slope of that baseline over 750-2800 cm⁻¹
 per 1000 cm⁻¹, divided by the channel noise above 750 cm⁻¹ (1.4826 × MAD of the channel differences / √2).
-A point with `b_lowA` above 2.7 is not fitted (`fitting.hydration_rising_baseline`, on by default); the value,
-the flag and, when there is no value, the reason are written per point to `R1_hydration_summary.csv`.
+A point with `b_lowA` above 2.7 is not assessed (`fitting.hydration_rising_baseline`, on by default): it is not
+fitted, and its row in `R1_hydration_summary.csv` has `oh_assessed` false, empty `oh_detected`, `oh_r2` and
+`oh_n_accepted`, and the note `skipped_rising_baseline`. Every row carries `oh_assessed`, `b_lowA`,
+`rising_baseline_flagged` and `rising_baseline_note` (the reason when there is no value).
+The statistic catches a baseline that rises below the hydration window, including the low flank of a peak that
+reaches below 2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with no rise below it, is not caught. It is in noise
+units, so the same baseline shape scores higher on a less noisy spectrum.
 The map and the Workbench do not apply it.
 For hydration, `fwhm_at_cap` is true when the fitted FWHM is within 1 cm⁻¹ of the configured upper bound and false otherwise, with NULL for other domains and for rows written before this field.
 
