@@ -27,9 +27,9 @@ def _spectra():
     return {"raman_shift": X, "0": flat, "1": rising}
 
 
-def _write_scan(base: Path, *, baselined_only: bool = False) -> None:
+def _write_scan(base: Path, *, baselined_only: bool = False, spectra=None) -> None:
     base.mkdir(parents=True, exist_ok=True)
-    df = pd.DataFrame(_spectra())
+    df = pd.DataFrame(spectra or _spectra())
     stem = f"{SOL}_{TARGET}_{SCAN}_R1_normalized"
     if baselined_only:
         df.to_csv(base / f"{stem}_baselined.csv", index=False)
@@ -93,11 +93,13 @@ def test_flagged_point_has_no_hydration_rows_and_is_listed_in_summary(tmp_path, 
     assert not _point_peaks(base, 1).exists()
 
     summary = _summary(base)
-    assert {"b_lowA", "rising_baseline_flagged", "rising_baseline_note"} <= set(summary.columns)
+    columns = {"b_lowA", "rise_rel", "rise_noise", "rising_baseline_flagged", "rising_baseline_note"}
+    assert columns <= set(summary.columns)
     assert bool(summary.loc[1, "rising_baseline_flagged"]) is True
-    assert summary.loc[1, "b_lowA"] > 2.7
+    assert summary.loc[1, "rise_rel"] > 0.923
+    assert summary.loc[1, "rise_noise"] > 2.0
     assert bool(summary.loc[0, "rising_baseline_flagged"]) is False
-    assert summary.loc[0, "b_lowA"] < 2.7
+    assert summary.loc[0, "rise_rel"] < 0.923
     assert bool(summary.loc[0, "oh_detected"]) is True
 
 
@@ -134,7 +136,7 @@ def test_unflagged_point_rows_are_byte_identical_to_switch_off(tmp_path, base):
 
 
 def test_higher_cut_lets_the_rising_point_through(tmp_path, base):
-    _run_fit(_service(tmp_path, rising_baseline={"enabled": True, "cut": 1e9}), base)
+    _run_fit(_service(tmp_path, rising_baseline={"enabled": True, "rr_cut": 1e9}), base)
     assert set(pd.read_csv(_accepted(base))["point"]) == {0, 1}
     assert not _summary(base)["rising_baseline_flagged"].any()
 
@@ -178,3 +180,35 @@ def test_points_without_a_statistic_are_still_assessed(tmp_path):
     assert summary["oh_assessed"].astype(bool).all()
     assert summary["oh_detected"].notna().all()
     assert result.metadata["points_not_assessed"] == 0
+
+
+def _one_point_scan(tmp_path, y):
+    b = tmp_path / "results" / SCAN
+    peak = 400.0 * np.exp(-0.5 * ((X - 3400.0) / 120.0) ** 2)
+    _write_scan(b, spectra={"raman_shift": X, "0": y + peak})
+    return b
+
+
+def test_gentle_rise_on_a_clean_point_is_fitted(tmp_path):
+    """A gentle rise at low noise is small next to the baseline level, so the point is assessed."""
+    y = 100.0 + 0.005 * np.clip(X - 750.0, 0.0, None) + np.random.default_rng(1).normal(0.0, 0.5, X.shape)
+    b = _one_point_scan(tmp_path, y)
+    _run_fit(_service(tmp_path), b)
+
+    summary = _summary(b)
+    assert bool(summary.loc[0, "rising_baseline_flagged"]) is False
+    assert bool(summary.loc[0, "oh_assessed"]) is True
+    assert set(pd.read_csv(_accepted(b))["point"]) == {0}
+
+
+def test_baseline_level_not_positive_gives_no_statistic_and_the_point_is_fitted(tmp_path):
+    y = -500.0 + 0.1 * np.clip(X - 750.0, 0.0, None) + np.random.default_rng(2).normal(0.0, 5.0, X.shape)
+    b = _one_point_scan(tmp_path, y)
+    _run_fit(_service(tmp_path), b)
+
+    summary = _summary(b)
+    assert summary.loc[0, "rising_baseline_note"] == "baseline_level_not_positive"
+    assert pd.isna(summary.loc[0, "rise_rel"])
+    assert bool(summary.loc[0, "rising_baseline_flagged"]) is False
+    assert bool(summary.loc[0, "oh_assessed"]) is True
+    assert set(pd.read_csv(_accepted(b))["point"]) == {0}
