@@ -150,7 +150,9 @@ def test_batch_hydration_noise_fallback_below_three_channels(tmp_path):
         ([2000., 2100.], [50., -50.], expected),
         ([2000., 2050., 2100.], [1., -2., 1.], np.sqrt(2)),
     ]:
-        row, = pd.read_csv(_noise_scan(tmp_path, shifts, values)).itertuples()
+        # Four channels below 2800 make no baseline for the rising-baseline detector to judge.
+        csv = _noise_scan(tmp_path, shifts, values, hydration_rising_baseline={"enabled": False})
+        row, = pd.read_csv(csv).itertuples()
         assert row.amplitude_a / row.snr == pytest.approx(noise)
 
 

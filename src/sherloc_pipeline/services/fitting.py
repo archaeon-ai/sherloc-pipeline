@@ -57,6 +57,8 @@ import pandas as pd
 from rich.console import Console
 from rich.progress import Progress, BarColumn, TextColumn, MofNCompleteColumn, TimeElapsedColumn
 
+from sherloc_pipeline.core.rising_baseline import RisingBaselineConfig, rising_baseline_slope
+
 from .base import ServiceResult
 from .errors import FittingError, enrich
 from .paths import resolve_scan_context
@@ -720,8 +722,16 @@ def _fit_point_hydration(
     sol: str,
     target: str,
     scan: str,
+    rising_baseline: Optional[RisingBaselineConfig] = None,
+    rising_baseline_skip: str = "",
 ) -> Dict[str, Any]:
-    """Fit hydration for a single point (picklable worker)."""
+    """Fit hydration for a single point (picklable worker).
+
+    With ``rising_baseline`` enabled, a point whose fitted asPLS baseline rises
+    too steeply below the hydration window (``b_lowA > cut``) is not fitted.
+    ``rising_baseline_skip`` names why the statistic is not computed for this
+    input (it is already baseline-subtracted).
+    """
     from sherloc_pipeline.core.fitting import (
         fit_hydration_spectrum, fwhm_at_cap, hydration_noise, hydration_seed_signal, save_peak_table,
     )
@@ -739,6 +749,29 @@ def _fit_point_hydration(
     png_path = out_path / f"{sol}_{target}_{scan}_R1_point{point_idx}_hydration_fit.png"
     owned_artifacts = [peaks_csv, png_path, size_sidecar_path(peaks_csv)]
 
+    # Rising-baseline detector: the value and flag go into every summary row.
+    rb_cols: Dict[str, Any] = {}
+    if rising_baseline is not None and rising_baseline.enabled:
+        b_lowA, rb_note = (
+            (None, rising_baseline_skip) if rising_baseline_skip
+            else rising_baseline_slope(x, y_full, rising_baseline)
+        )
+        rb_flagged = b_lowA is not None and b_lowA > rising_baseline.cut
+        rb_cols = {
+            'b_lowA': '' if b_lowA is None else b_lowA,
+            'rising_baseline_flagged': rb_flagged,
+            'rising_baseline_note': rb_note,
+        }
+        if rb_flagged:
+            _remove_stale_artifacts(owned_artifacts)
+            return {
+                'point_idx': point_idx,
+                'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
+                'accepted_peaks': [],
+                'artifacts': [],
+                'warnings': [],
+            }
+
     # Extract hydration window
     x_oh = x[oh_mask]
     y_oh = y_full[oh_mask]
@@ -747,7 +780,7 @@ def _fit_point_hydration(
         _remove_stale_artifacts(owned_artifacts)
         return {
             'point_idx': point_idx,
-            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0},
+            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
@@ -764,7 +797,7 @@ def _fit_point_hydration(
         _remove_stale_artifacts(owned_artifacts)
         return {
             'point_idx': point_idx,
-            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0},
+            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
@@ -777,7 +810,9 @@ def _fit_point_hydration(
         _remove_stale_artifacts(owned_artifacts)
         return {
             'point_idx': point_idx,
-            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': oh_result.r2, 'oh_n_accepted': 0},
+            'summary_row': {
+                'point': point_idx, 'oh_detected': False, 'oh_r2': oh_result.r2, 'oh_n_accepted': 0, **rb_cols,
+            },
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
@@ -845,6 +880,7 @@ def _fit_point_hydration(
         'oh_detected': bool(oh_pass),
         'oh_r2': oh_result.r2,
         'oh_n_accepted': len(accepted_peaks),
+        **rb_cols,
     }
 
     return {
@@ -1737,6 +1773,10 @@ class FittingService:
             plot_mask_oh = (x >= oh_plot[0]) & (x <= oh_plot[1])
             n_edge = 5  # points for endpoint averaging
 
+            # Rising-baseline detector (default on): needs the input before baseline subtraction.
+            rising_baseline = RisingBaselineConfig.from_config(cfg)
+            rising_baseline_skip = "" if level_csv == input_csv_norm else "input_baselined"
+
             point_cols = [c for c in df.columns if str(c).isdigit()]
             if not point_cols:
                 # A run that fits nothing must not be allowed to complete: its
@@ -1768,6 +1808,7 @@ class FittingService:
                 prefit_min_snr=prefit_min_snr, r2_min=r2_min, center_lo=center_lo,
                 center_hi=center_hi, out_dir=str(multifits_dir),
                 sol=sol, target=target, scan=scan,
+                rising_baseline=rising_baseline, rising_baseline_skip=rising_baseline_skip,
             )
 
             results = self._run_parallel(
@@ -1790,6 +1831,11 @@ class FittingService:
             summary_csv = base / f"{sol}_{target}_{scan}_R1_hydration_summary.csv"
             pd.DataFrame(summary).to_csv(summary_csv, index=False)
             artifacts.append(summary_csv)
+            n_rising = sum(1 for row in summary if row.get('rising_baseline_flagged'))
+            if n_rising:
+                self.console.print(
+                    f"[yellow]Rising baseline: {n_rising} point(s) not fitted (see {summary_csv.name}).[/yellow]"
+                )
 
             # Emit accepted-peaks summary. Replacing it is not optional: the
             # marker below certifies it as this run's output, and the assembler
