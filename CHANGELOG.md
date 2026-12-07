@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.3] - 2026-12-07
+
+### Upgrade notes
+- **No schema change.** The database head stays `dba3f925e841`.
+- **Stored rows.** With the detector on (the default), a refit writes no hydration rows, peak CSV
+  or overlay for a point the rising-baseline rule flags; such a point is stored as not assessed
+  (`oh_assessed` false) rather than as a point with no O-H band. Unflagged points are unchanged.
+- **Outputs.** `R1_hydration_summary.csv` gains six columns and the fit's metadata adds
+  `points_not_assessed`. The shipped configuration changes, so `config_digest` changes.
+- **Restoring 7.1.2's fit.** Set `fitting.hydration_rising_baseline.enabled: false`.
+
 ### Added
 
 - **Rising-baseline detector in the hydration fit, on by default (a two-part rule).** For each

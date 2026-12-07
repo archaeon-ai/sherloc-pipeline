@@ -917,7 +917,7 @@ def compute_dataset_hash(spectra_paths: List[Path]) -> str:
 @software{Williford2024,
   author={Williford, Kenneth H.},
   title={SHERLOC Pipeline: Mars 2020 Raman/Fluorescence Data Processing},
-  version={7.1.2},
+  version={7.1.3},
   year={2026},
   url={https://github.com/archaeon-ai/sherloc-pipeline}
 }
