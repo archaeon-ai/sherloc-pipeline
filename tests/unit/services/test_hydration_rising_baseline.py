@@ -96,8 +96,6 @@ def test_flagged_point_has_no_hydration_rows_and_is_listed_in_summary(tmp_path, 
     assert {"b_lowA", "rising_baseline_flagged", "rising_baseline_note"} <= set(summary.columns)
     assert bool(summary.loc[1, "rising_baseline_flagged"]) is True
     assert summary.loc[1, "b_lowA"] > 2.7
-    assert bool(summary.loc[1, "oh_detected"]) is False
-    assert int(summary.loc[1, "oh_n_accepted"]) == 0
     assert bool(summary.loc[0, "rising_baseline_flagged"]) is False
     assert summary.loc[0, "b_lowA"] < 2.7
     assert bool(summary.loc[0, "oh_detected"]) is True
@@ -120,6 +118,7 @@ def test_switch_off_keeps_the_previous_behavior(tmp_path, base):
     assert result.metadata["total_accepted_peaks"] == len(acc)
     summary = _summary(base)
     assert list(summary.reset_index().columns) == ["point", "oh_detected", "oh_r2", "oh_n_accepted"]
+    assert "points_not_assessed" not in result.metadata
 
 
 def test_unflagged_point_rows_are_byte_identical_to_switch_off(tmp_path, base):
@@ -150,3 +149,32 @@ def test_baselined_input_records_no_statistic(tmp_path):
     assert summary["b_lowA"].isna().all()
     assert not summary["rising_baseline_flagged"].any()
     assert (summary["rising_baseline_note"] == "input_baselined").all()
+
+
+def test_skipped_point_reads_as_not_assessed_not_as_no_band(tmp_path, base):
+    """A skipped point was not judged: its row must not say that no O-H band was found."""
+    result = _run_fit(_service(tmp_path), base)
+
+    summary = _summary(base)
+    assert pd.isna(summary.loc[1, "oh_detected"]), "a skipped point reads as no O-H band"
+    assert bool(summary.loc[1, "oh_assessed"]) is False
+    assert pd.isna(summary.loc[1, "oh_n_accepted"])
+    assert pd.isna(summary.loc[1, "oh_r2"])
+    assert summary.loc[1, "rising_baseline_note"] == "skipped_rising_baseline"
+
+    assert bool(summary.loc[0, "oh_assessed"]) is True
+    assert bool(summary.loc[0, "oh_detected"]) is True
+    assert pd.isna(summary.loc[0, "rising_baseline_note"])
+    assert result.metadata["points_not_assessed"] == 1
+
+
+def test_points_without_a_statistic_are_still_assessed(tmp_path):
+    """No value (here: baseline-subtracted input) means no flag, so the fit judges the point."""
+    b = tmp_path / "results" / SCAN
+    _write_scan(b, baselined_only=True)
+    result = _run_fit(_service(tmp_path), b)
+
+    summary = _summary(b)
+    assert summary["oh_assessed"].astype(bool).all()
+    assert summary["oh_detected"].notna().all()
+    assert result.metadata["points_not_assessed"] == 0
