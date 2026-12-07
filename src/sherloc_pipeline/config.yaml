@@ -168,6 +168,22 @@ fitting:
   hydration_use_prebaseline: true     # use R1_normalized.csv, not _baselined
   hydration_center_range: [3000.0, 3900.0]  # This pipeline's peak center range (cm-1)
 
+  # Rising-baseline detector for hydration fits, a two-part rule on the
+  # point's fitted asPLS baseline B (preprocessing.baseline settings), taken
+  # before baseline subtraction. rise = mean B over end_window_cm1 minus mean B
+  # over start_window_cm1. A point is not assessed (no hydration fit) when
+  # rise / median B over range_cm1 > rr_cut AND rise / s > rise_noise_min,
+  # s being the channel noise of the spectrum above noise_from_cm1. The values
+  # (with b_lowA, reported only) and the flag go into R1_hydration_summary.csv.
+  hydration_rising_baseline:
+    enabled: true                     # feature flag; false = no detector, no summary columns
+    rr_cut: 0.923                     # relative rise above the baseline's median level
+    rise_noise_min: 2.0               # rise in channel-noise units
+    range_cm1: [750.0, 2800.0]        # median level and b_lowA (upper bound excluded)
+    start_window_cm1: [750.0, 950.0]  # start of the rise (both bounds included)
+    end_window_cm1: [2600.0, 2800.0]  # end of the rise (upper bound excluded)
+    noise_from_cm1: 750.0
+
   # Organics (D/G bands) fitting (preview)
   organics_fit_range: [1250, 1850]    # D (~1350) and G (~1580–1600) bands
   organics_plot_range: [1250, 1850]
