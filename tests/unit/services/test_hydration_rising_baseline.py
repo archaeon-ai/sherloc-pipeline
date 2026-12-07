@@ -1,0 +1,152 @@
+"""The rising-baseline detector inside fit_hydration, on a synthetic scan."""
+
+import copy
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sherloc_pipeline.config import load_config
+from sherloc_pipeline.services.fitting import FittingService
+from sherloc_pipeline.services.runtime import RuntimeContext
+
+SOL = "0921"
+TARGET = "Test_Target"
+SCAN = "detail_1"
+X = np.linspace(238.4, 4765.1, 523)
+
+
+def _spectra():
+    """Point 0: flat baseline with an O-H band. Point 1: the same band on a strong rise."""
+    rng = np.random.default_rng(713)
+    peak = 400.0 * np.exp(-0.5 * ((X - 3400.0) / 120.0) ** 2)
+    flat = 100.0 + peak + rng.normal(0.0, 5.0, size=X.shape)
+    rising = 100.0 + 0.3 * np.clip(X - 750.0, 0.0, None) + peak + rng.normal(0.0, 5.0, size=X.shape)
+    return {"raman_shift": X, "0": flat, "1": rising}
+
+
+def _write_scan(base: Path, *, baselined_only: bool = False) -> None:
+    base.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(_spectra())
+    stem = f"{SOL}_{TARGET}_{SCAN}_R1_normalized"
+    if baselined_only:
+        df.to_csv(base / f"{stem}_baselined.csv", index=False)
+        return
+    df.to_csv(base / f"{stem}.csv", index=False)
+    df.to_csv(base / f"{stem}_despiked.csv", index=False)
+
+
+def _service(tmp_path, rising_baseline=None) -> FittingService:
+    cfg = copy.deepcopy(load_config())
+    cfg.fitting = dict(cfg.fitting or {})
+    cfg.fitting["parallel_workers"] = 1
+    if rising_baseline is not None:
+        cfg.fitting["hydration_rising_baseline"] = rising_baseline
+    context = RuntimeContext.bootstrap(
+        data_dir=tmp_path / "data", results_dir=tmp_path / "results", config=cfg
+    )
+    return FittingService(context=context)
+
+
+def _run_fit(service, base):
+    scan_ctx = MagicMock()
+    scan_ctx.base_data_dir = base
+    scan_ctx.results_dir = base
+    ingestion = MagicMock()
+    ingestion.get_results_path.return_value = base
+    with patch("sherloc_pipeline.services.fitting.resolve_scan_context", return_value=scan_ctx), \
+         patch("sherloc_pipeline.core.data_ingestion.DataIngestion", return_value=ingestion):
+        return service.fit_hydration(sol=SOL, target=TARGET, scan=SCAN)
+
+
+def _summary(base):
+    return pd.read_csv(base / f"{SOL}_{TARGET}_{SCAN}_R1_hydration_summary.csv").set_index("point")
+
+
+def _fit_dir(base):
+    return base / "hydration_fit"
+
+
+def _point_peaks(base, point):
+    return _fit_dir(base) / f"{SOL}_{TARGET}_{SCAN}_R1_point{point}_hydration_peaks.csv"
+
+
+def _accepted(base):
+    return _fit_dir(base) / f"{SOL}_{TARGET}_{SCAN}_R1_hydration_accepted_peaks.csv"
+
+
+@pytest.fixture
+def base(tmp_path):
+    b = tmp_path / "results" / SCAN
+    _write_scan(b)
+    return b
+
+
+def test_flagged_point_has_no_hydration_rows_and_is_listed_in_summary(tmp_path, base):
+    _run_fit(_service(tmp_path), base)
+
+    acc = pd.read_csv(_accepted(base))
+    assert set(acc["point"]) == {0}
+    assert _point_peaks(base, 0).exists()
+    assert not _point_peaks(base, 1).exists()
+
+    summary = _summary(base)
+    assert {"b_lowA", "rising_baseline_flagged", "rising_baseline_note"} <= set(summary.columns)
+    assert bool(summary.loc[1, "rising_baseline_flagged"]) is True
+    assert summary.loc[1, "b_lowA"] > 2.7
+    assert bool(summary.loc[1, "oh_detected"]) is False
+    assert int(summary.loc[1, "oh_n_accepted"]) == 0
+    assert bool(summary.loc[0, "rising_baseline_flagged"]) is False
+    assert summary.loc[0, "b_lowA"] < 2.7
+    assert bool(summary.loc[0, "oh_detected"]) is True
+
+
+def test_flagged_point_drops_an_earlier_runs_artifacts(tmp_path, base):
+    _run_fit(_service(tmp_path, rising_baseline={"enabled": False}), base)
+    assert _point_peaks(base, 1).exists()
+
+    _run_fit(_service(tmp_path), base)
+    assert not _point_peaks(base, 1).exists()
+    assert not (_fit_dir(base) / f"{SOL}_{TARGET}_{SCAN}_R1_point1_hydration_fit.png").exists()
+
+
+def test_switch_off_keeps_the_previous_behavior(tmp_path, base):
+    result = _run_fit(_service(tmp_path, rising_baseline={"enabled": False}), base)
+
+    acc = pd.read_csv(_accepted(base))
+    assert set(acc["point"]) == {0, 1}
+    assert result.metadata["total_accepted_peaks"] == len(acc)
+    summary = _summary(base)
+    assert list(summary.reset_index().columns) == ["point", "oh_detected", "oh_r2", "oh_n_accepted"]
+
+
+def test_unflagged_point_rows_are_byte_identical_to_switch_off(tmp_path, base):
+    _run_fit(_service(tmp_path, rising_baseline={"enabled": False}), base)
+    off_point = _point_peaks(base, 0).read_bytes()
+    off_rows = pd.read_csv(_accepted(base))
+    off_rows = off_rows[off_rows["point"] == 0].to_csv(index=False)
+
+    _run_fit(_service(tmp_path), base)
+    assert _point_peaks(base, 0).read_bytes() == off_point
+    on_rows = pd.read_csv(_accepted(base)).to_csv(index=False)
+    assert on_rows == off_rows
+
+
+def test_higher_cut_lets_the_rising_point_through(tmp_path, base):
+    _run_fit(_service(tmp_path, rising_baseline={"enabled": True, "cut": 1e9}), base)
+    assert set(pd.read_csv(_accepted(base))["point"]) == {0, 1}
+    assert not _summary(base)["rising_baseline_flagged"].any()
+
+
+def test_baselined_input_records_no_statistic(tmp_path):
+    """A fit that falls back to the baseline-subtracted file has no fitted baseline to test."""
+    b = tmp_path / "results" / SCAN
+    _write_scan(b, baselined_only=True)
+    _run_fit(_service(tmp_path), b)
+
+    summary = _summary(b)
+    assert summary["b_lowA"].isna().all()
+    assert not summary["rising_baseline_flagged"].any()
+    assert (summary["rising_baseline_note"] == "input_baselined").all()
