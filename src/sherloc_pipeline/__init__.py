@@ -4,7 +4,7 @@ SHERLOC Pipeline
 Mars 2020 SHERLOC Raman/fluorescence data processing pipeline.
 """
 
-__version__ = '7.1.1'
+__version__ = '7.1.2'
 __author__ = "Ken Williford"
 __email__ = "ken@bmsis.org"
 

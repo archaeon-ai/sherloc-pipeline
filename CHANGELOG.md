@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.2] - 2026-12-06
+
+### Upgrade notes
+- **No schema change.** The database head stays `dba3f925e841`.
+- **Stored rows.** For a multishot reduction workspace, `n_points` is now counted from the spectra
+  files rather than taken from `loupe.csv` `n_spectra`. Scans of those workspaces that failed to
+  preprocess in 7.1.1 now preprocess, so a refit fits them and adds their rows. At ingest, a scan
+  whose spectra files differ from `n_spectra` is stored with the file count and a note; a malformed
+  spectra layout keeps `n_points` from `n_spectra`, is noted at ingest, and is refused in
+  preprocessing. Other workspaces are unchanged.
+- **Container startup.** With `PHASE_TIER` set, `SHERLOC_AUTH_MODE=dev` is refused at startup.
+
 ### Changed
 
 - **The container's startup check refuses `SHERLOC_AUTH_MODE=dev` when `PHASE_TIER` is set.**
