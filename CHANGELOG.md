@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Rising-baseline detector in the hydration fit, on by default.** For each point the fit
+  refits preprocessing's asPLS baseline (the `preprocessing.baseline` settings) on its input
+  before baseline subtraction and computes `b_lowA`: the least-squares slope of that baseline
+  over 750-2800 cm⁻¹, per 1000 cm⁻¹, divided by the channel noise of the spectrum above
+  750 cm⁻¹ (1.4826 × MAD of the channel differences / √2). A point with `b_lowA > 2.7` is not
+  fitted: it keeps no hydration rows, peak CSV or overlay. A strong rise, or a peak in or around
+  the hydration range, trips it; a gently rising baseline does not.
+  `R1_hydration_summary.csv` gains `b_lowA`, `rising_baseline_flagged` and
+  `rising_baseline_note` for every point. The note names why there is no value: the noise is
+  not positive (`noise_not_positive`), the spectrum has non-finite values
+  (`non_finite_spectrum`), the range holds fewer than two channels (`range_too_few_channels`),
+  or the fit read the baseline-subtracted file (`input_baselined`); such a point is not
+  flagged. Settings: `fitting.hydration_rising_baseline` (`enabled`, `cut`, `range_cm1`,
+  `noise_from_cm1`); `enabled: false` restores the previous fit and summary. A configuration
+  without the block runs with the detector on. The shipped configuration changes, so
+  `config_digest` changes.
+
 ## [7.1.2] - 2026-12-06
 
 ### Upgrade notes

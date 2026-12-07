@@ -599,6 +599,12 @@ window over this noise is below `hydration_prefit_min_snr` (2.0; without the key
 A fitted point is kept only when its R² is at least `hydration_r2_min` (0.25) and at least one component
 passes the center range and the sharpness filter. `hydration_min_snr` (3.0) sets the components' `pass_snr`
 flag. Persistence requires SNR ≥ `store_min_snr` (2 by default), FWHM ≥ 25 cm⁻¹ and record R² > 0.
+Before any of this, batch refits preprocessing's asPLS baseline (the `preprocessing.baseline` settings)
+on the point's input and computes `b_lowA`, the least-squares slope of that baseline over 750-2800 cm⁻¹
+per 1000 cm⁻¹, divided by the channel noise above 750 cm⁻¹ (1.4826 × MAD of the channel differences / √2).
+A point with `b_lowA` above 2.7 is not fitted (`fitting.hydration_rising_baseline`, on by default); the value,
+the flag and, when there is no value, the reason are written per point to `R1_hydration_summary.csv`.
+The map and the Workbench do not apply it.
 For hydration, `fwhm_at_cap` is true when the fitted FWHM is within 1 cm⁻¹ of the configured upper bound and false otherwise, with NULL for other domains and for rows written before this field.
 
 **Mineral fit input:** laser-normalized, dark-subtracted spectrum, asPLS-baselined (`normalized_baselined`); spikes are handled by negative-spike exclusion and the cosmic-ray review flag (not standard "despiked" as used for organics, hydration and fluorescence fitting).
