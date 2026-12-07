@@ -749,7 +749,9 @@ def _fit_point_hydration(
     png_path = out_path / f"{sol}_{target}_{scan}_R1_point{point_idx}_hydration_fit.png"
     owned_artifacts = [peaks_csv, png_path, size_sidecar_path(peaks_csv)]
 
-    # Rising-baseline detector: the value and flag go into every summary row.
+    # Rising-baseline detector: the value and flag go into every summary row. A
+    # flagged point is not assessed, so its row leaves the O-H columns empty
+    # rather than reporting that no band was found.
     rb_cols: Dict[str, Any] = {}
     if rising_baseline is not None and rising_baseline.enabled:
         b_lowA, rb_note = (
@@ -758,15 +760,16 @@ def _fit_point_hydration(
         )
         rb_flagged = b_lowA is not None and b_lowA > rising_baseline.cut
         rb_cols = {
+            'oh_assessed': not rb_flagged,
             'b_lowA': '' if b_lowA is None else b_lowA,
             'rising_baseline_flagged': rb_flagged,
-            'rising_baseline_note': rb_note,
+            'rising_baseline_note': 'skipped_rising_baseline' if rb_flagged else rb_note,
         }
         if rb_flagged:
             _remove_stale_artifacts(owned_artifacts)
             return {
                 'point_idx': point_idx,
-                'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
+                'summary_row': {'point': point_idx, 'oh_detected': '', 'oh_r2': '', 'oh_n_accepted': '', **rb_cols},
                 'accepted_peaks': [],
                 'artifacts': [],
                 'warnings': [],
@@ -1897,6 +1900,9 @@ class FittingService:
                 "hydration_input": hydration_input["file"],
                 "hydration_input_despiked": hydration_input["despiked"],
             }
+            if rising_baseline.enabled:
+                # points_fitted counts every input point; these were not assessed.
+                metadata["points_not_assessed"] = n_rising
 
             return ServiceResult(
                 summary=f"Fitted hydration for {len(point_cols)} points, {len(accepted_rows)} accepted peaks",
