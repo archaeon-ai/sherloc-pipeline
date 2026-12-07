@@ -599,16 +599,18 @@ window over this noise is below `hydration_prefit_min_snr` (2.0; without the key
 A fitted point is kept only when its R² is at least `hydration_r2_min` (0.25) and at least one component
 passes the center range and the sharpness filter. `hydration_min_snr` (3.0) sets the components' `pass_snr`
 flag. Persistence requires SNR ≥ `store_min_snr` (2 by default), FWHM ≥ 25 cm⁻¹ and record R² > 0.
-Before any of this, batch refits preprocessing's asPLS baseline (the `preprocessing.baseline` settings)
-on the point's input and computes `b_lowA`, the least-squares slope of that baseline over 750-2800 cm⁻¹
-per 1000 cm⁻¹, divided by the channel noise above 750 cm⁻¹ (1.4826 × MAD of the channel differences / √2).
-A point with `b_lowA` above 2.7 is not assessed (`fitting.hydration_rising_baseline`, on by default): it is not
-fitted, and its row in `R1_hydration_summary.csv` has `oh_assessed` false, empty `oh_detected`, `oh_r2` and
-`oh_n_accepted`, and the note `skipped_rising_baseline`. Every row carries `oh_assessed`, `b_lowA`,
-`rising_baseline_flagged` and `rising_baseline_note` (the reason when there is no value).
-The statistic catches a baseline that rises below the hydration window, including the low flank of a peak that
-reaches below 2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with no rise below it, is not caught. It is in noise
-units, so the same baseline shape scores higher on a less noisy spectrum.
+Before any of this, batch refits preprocessing's asPLS baseline B (the `preprocessing.baseline` settings) on the
+point's input and applies a two-part rule (`fitting.hydration_rising_baseline`, on by default). The rise is mean B
+over 2600-2800 cm⁻¹ minus mean B over 750-950 cm⁻¹. A point is not assessed when the relative rise, rise / median B
+over 750-2800 cm⁻¹ (`rise_rel`), is above 0.923 and the rise is above 2 × the channel noise above 750 cm⁻¹
+(`rise_noise`; noise 1.4826 × MAD of the channel differences / √2). Such a point is not fitted, and its row in
+`R1_hydration_summary.csv` has `oh_assessed` false, empty `oh_detected`, `oh_r2` and `oh_n_accepted`, and the note
+`skipped_rising_baseline`. Every row carries `oh_assessed`, `b_lowA`, `rise_rel`, `rise_noise`,
+`rising_baseline_flagged` and `rising_baseline_note` (the reason when a value is missing; a median of B that is not
+positive gives no `rise_rel` and no flag). `b_lowA`, the least-squares slope of B over 750-2800 cm⁻¹ per 1000 cm⁻¹ in
+noise units, is reported only. The rule catches a baseline that rises steeply below the hydration window relative to
+its own level, including the low flank of a peak that reaches below 2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with
+no rise below it, is not caught.
 The map and the Workbench do not apply it.
 For hydration, `fwhm_at_cap` is true when the fitted FWHM is within 1 cm⁻¹ of the configured upper bound and false otherwise, with NULL for other domains and for rows written before this field.
 

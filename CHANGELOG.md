@@ -9,26 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Rising-baseline detector in the hydration fit, on by default.** For each point the fit
-  refits preprocessing's asPLS baseline (the `preprocessing.baseline` settings) on its input
-  before baseline subtraction and computes `b_lowA`: the least-squares slope of that baseline
-  over 750-2800 cm⁻¹, per 1000 cm⁻¹, divided by the channel noise of the spectrum above
-  750 cm⁻¹ (1.4826 × MAD of the channel differences / √2). A point with `b_lowA > 2.7` is not
-  assessed: it keeps no hydration rows, peak CSV or overlay. The detector catches a baseline that
-  rises below the hydration window, including the low flank of a peak that reaches below
-  2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with no rise below it, is not caught. The value is
-  in noise units, so the same baseline shape scores higher on a less noisy spectrum.
-  `R1_hydration_summary.csv` gains `oh_assessed`, `b_lowA`, `rising_baseline_flagged` and
-  `rising_baseline_note` for every point. A point that is not assessed has `oh_assessed` false,
-  empty `oh_detected`, `oh_r2` and `oh_n_accepted`, and the note `skipped_rising_baseline`; it
-  does not read as a point with no O-H band. The fit's metadata adds `points_not_assessed`.
-  For a point with no value the note names why: the noise is not positive
-  (`noise_not_positive`), the spectrum has non-finite values (`non_finite_spectrum`), the range
-  holds fewer than two channels (`range_too_few_channels`), or the fit read the
-  baseline-subtracted file (`input_baselined`); such a point is not flagged and is assessed. Settings: `fitting.hydration_rising_baseline` (`enabled`, `cut`, `range_cm1`,
-  `noise_from_cm1`); `enabled: false` restores the previous fit, summary and metadata. A configuration
-  without the block runs with the detector on. The shipped configuration changes, so
-  `config_digest` changes.
+- **Rising-baseline detector in the hydration fit, on by default (a two-part rule).** For each
+  point the fit refits preprocessing's asPLS baseline B (the `preprocessing.baseline` settings) on
+  its input before baseline subtraction. The rise is mean B over 2600-2800 cm⁻¹ minus mean B over
+  750-950 cm⁻¹. A point is not assessed when both parts hold: the relative rise, rise / median B
+  over 750-2800 cm⁻¹, is above 0.923, and the rise is above 2 × the channel noise of the spectrum
+  above 750 cm⁻¹ (1.4826 × MAD of the channel differences / √2). Such a point keeps no hydration
+  rows, peak CSV or overlay. The rule catches a baseline that rises steeply below the hydration
+  window relative to its own level, including the low flank of a peak that reaches below
+  2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with no rise below it, is not caught. A gentle rise
+  is not flagged however clean the spectrum, and a rise within twice the noise is not flagged
+  however steep.
+  `R1_hydration_summary.csv` gains `oh_assessed`, `b_lowA`, `rise_rel`, `rise_noise`,
+  `rising_baseline_flagged` and `rising_baseline_note` for every point. `b_lowA`, the
+  least-squares slope of B over 750-2800 cm⁻¹ per 1000 cm⁻¹ in noise units, is reported only; it
+  does not decide the flag. A point that is not assessed has `oh_assessed` false, empty
+  `oh_detected`, `oh_r2` and `oh_n_accepted`, and the note `skipped_rising_baseline`; it does not
+  read as a point with no O-H band. The fit's metadata adds `points_not_assessed`.
+  When a value is missing the note names why: the median of B is not positive
+  (`baseline_level_not_positive`: no `rise_rel`), the noise is not positive
+  (`noise_not_positive`), the spectrum has non-finite values (`non_finite_spectrum`), a window
+  holds no channels or the range fewer than two (`range_too_few_channels`), or the fit read the
+  baseline-subtracted file (`input_baselined`); such a point is not flagged and is assessed.
+  Settings: `fitting.hydration_rising_baseline` (`enabled`, `rr_cut`, `rise_noise_min`,
+  `range_cm1`, `start_window_cm1`, `end_window_cm1`, `noise_from_cm1`); `enabled: false` restores
+  the previous fit, summary and metadata. A configuration without the block runs with the
+  detector on. The shipped configuration changes, so `config_digest` changes.
 
 ## [7.1.2] - 2026-12-06
 
