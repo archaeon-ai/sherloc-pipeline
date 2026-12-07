@@ -57,7 +57,9 @@ import pandas as pd
 from rich.console import Console
 from rich.progress import Progress, BarColumn, TextColumn, MofNCompleteColumn, TimeElapsedColumn
 
-from sherloc_pipeline.core.rising_baseline import RisingBaselineConfig, rising_baseline_slope
+from sherloc_pipeline.core.rising_baseline import (
+    RisingBaselineConfig, RisingBaselineResult, rising_baseline_stats,
+)
 
 from .base import ServiceResult
 from .errors import FittingError, enrich
@@ -728,7 +730,8 @@ def _fit_point_hydration(
     """Fit hydration for a single point (picklable worker).
 
     With ``rising_baseline`` enabled, a point whose fitted asPLS baseline rises
-    too steeply below the hydration window (``b_lowA > cut``) is not fitted.
+    steeply below the hydration window (the two-part rule in
+    ``core.rising_baseline``) is not fitted.
     ``rising_baseline_skip`` names why the statistic is not computed for this
     input (it is already baseline-subtracted).
     """
@@ -754,16 +757,18 @@ def _fit_point_hydration(
     # rather than reporting that no band was found.
     rb_cols: Dict[str, Any] = {}
     if rising_baseline is not None and rising_baseline.enabled:
-        b_lowA, rb_note = (
-            (None, rising_baseline_skip) if rising_baseline_skip
-            else rising_baseline_slope(x, y_full, rising_baseline)
+        rb = (
+            RisingBaselineResult(None, None, None, False, rising_baseline_skip) if rising_baseline_skip
+            else rising_baseline_stats(x, y_full, rising_baseline)
         )
-        rb_flagged = b_lowA is not None and b_lowA > rising_baseline.cut
+        rb_flagged = rb.flagged
         rb_cols = {
             'oh_assessed': not rb_flagged,
-            'b_lowA': '' if b_lowA is None else b_lowA,
+            'b_lowA': '' if rb.b_lowA is None else rb.b_lowA,
+            'rise_rel': '' if rb.rise_rel is None else rb.rise_rel,
+            'rise_noise': '' if rb.rise_noise is None else rb.rise_noise,
             'rising_baseline_flagged': rb_flagged,
-            'rising_baseline_note': 'skipped_rising_baseline' if rb_flagged else rb_note,
+            'rising_baseline_note': 'skipped_rising_baseline' if rb_flagged else rb.note,
         }
         if rb_flagged:
             _remove_stale_artifacts(owned_artifacts)
