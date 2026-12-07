@@ -18,6 +18,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README's Docker example publishes the port on `127.0.0.1` only. SECURITY.md describes
   `SHERLOC_AUTH_MODE=dev` as local mode.
 
+### Fixed
+
+- **A multishot reduction workspace whose `loupe.csv` `n_spectra` disagrees with the number of
+  spectra per region in its spectra files now preprocesses.** Some reductions
+  (`*_median_all`, `*_sum_active_median_dark`, `*_sum_active_sum_dark`) keep `n_spectra` of the
+  acquisition they reduce, for example 100, while each region of `activeSpectra.csv`,
+  `darkSpectra.csv` and `darkSubSpectra.csv` holds two or three spectra. Preprocessing sliced the
+  regions with `n_spectra` and failed (`Shape of passed values is (523, 11), indices imply
+  (523, 100)`). The count is now read from the files' own region headers
+  (`models/region_count.py`) by the raw and normalized restructuring (R1, fluorescence, R123), the
+  raw active/dark plane loader, laser normalization, `validate_scan_data` and the Loupe ingest's
+  `Scan.n_points`. When the files and `n_spectra` agree, which is every other workspace, nothing
+  changes. When they differ, the file count is used, a `REGION COUNT MISMATCH` warning naming
+  both numbers and the workspace is logged, and the same note is added to the preprocessing
+  result's warnings (recorded in the run's preprocessing stage) and to the Loupe ingest's
+  warnings. A spectra file whose regions hold different numbers of spectra, a file without three
+  region headers, or spectra files that disagree with each other are refused. At ingest, which
+  did not read the spectra layout before, such a file keeps `n_points` from `n_spectra` and is
+  noted instead.
+
 ## [7.1.1] - 2026-12-01
 
 ### Upgrade notes

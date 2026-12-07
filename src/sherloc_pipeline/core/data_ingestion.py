@@ -48,9 +48,9 @@ Usage:
     working_dir = scans["detail"][0]
     
     # Load and restructure data
-    metadata = ingester.load_scan_metadata(working_dir)
+    n_spectra = ingester.resolve_region_count(working_dir)
     dark_sub_df = ingester.load_dark_subtracted_spectra(working_dir)
-    raman_df = ingester.restructure_raman_data(dark_sub_df, metadata['n_spectra'])
+    raman_df = ingester.restructure_raman_data(dark_sub_df, n_spectra)
     
     # Save results
     raman_path = ingester.save_spectral_data(raman_df, "Nordoya", "1613", "detail", "R1", "raw")
@@ -65,6 +65,7 @@ from PIL import Image
 
 from ..config import get_config
 from sherloc_pipeline.core.calibration import calculate_loupe_wavelength_wavenumber
+from sherloc_pipeline.models import region_count
 from sherloc_pipeline.core.utils import require_file, resolve_trim_proportion
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,9 @@ class DataIngestion:
         # Get calibration parameters
         self.aci_pixel_scale = self.config.image.pixel_scale
         self.aci_dimensions = self.config.image.dimensions
+
+        # Notes from resolve_region_count, for the caller to record with the scan
+        self.region_count_notes: List[str] = []
         
     def discover_loupe_datasets(self) -> List[Path]:
         """Discover all available Loupe datasets (sol_XXXX folders)."""
@@ -252,9 +256,7 @@ class DataIngestion:
         Returns:
             Dict with processed spectra DataFrames
         """
-        # Load metadata
-        metadata = self.load_scan_metadata(working_dir)
-        n_spectra = int(metadata['n_spectra'])
+        n_spectra = self.resolve_region_count(working_dir)
         
         # Load dark subtracted spectra
         dark_sub_df = self.load_dark_subtracted_spectra(working_dir)
@@ -318,9 +320,7 @@ class DataIngestion:
             if col.startswith(('R1_Channel', 'R2_Channel', 'R3_Channel')):
                 normalized_df[col] = pd.to_numeric(normalized_df[col], errors='coerce')
         
-        # Load metadata
-        metadata = self.load_scan_metadata(working_dir)
-        n_spectra = int(metadata['n_spectra'])
+        n_spectra = self.resolve_region_count(working_dir, extra_files=(normalized_file,))
         
         # Process all spectral regions
         spectra = {}
@@ -718,6 +718,31 @@ class DataIngestion:
                     pass
         
         return metadata
+
+    def resolve_region_count(
+        self, working_dir: Path, extra_files: Tuple[Path, ...] = ()
+    ) -> int:
+        """Spectra per region for a workspace, counted from its spectra files.
+
+        See :func:`sherloc_pipeline.models.region_count.resolve_region_count`.
+        Equals ``loupe.csv`` ``n_spectra`` whenever the files agree with it.
+        When they differ (multishot reduction workspaces), the file count is
+        returned, a WARNING is logged and the note is kept in
+        ``region_count_notes`` for the caller to record. A malformed spectra
+        file, or spectra files that disagree, raise ``RegionCountError``.
+        """
+        working_dir = Path(working_dir)
+        metadata = self.load_scan_metadata(working_dir)
+        resolved = region_count.resolve_region_count(
+            working_dir,
+            region_count.metadata_n_spectra(metadata.get('n_spectra')),
+            extra_files=extra_files,
+        )
+        if resolved.note:
+            if getattr(self, 'region_count_notes', None) is None:
+                self.region_count_notes = []
+            region_count.merge_notes(self.region_count_notes, [resolved.note])
+        return resolved.n_spectra
     
     def load_dark_subtracted_spectra(self, working_dir: Path) -> pd.DataFrame:
         """Load darkSubSpectra.csv data (3N+3 rows, 2148 channels)."""
@@ -764,8 +789,7 @@ class DataIngestion:
                 used).
             ValueError: If a section does not yield the expected row count.
         """
-        metadata = self.load_scan_metadata(working_dir)
-        n_spectra = int(metadata['n_spectra'])
+        n_spectra = self.resolve_region_count(working_dir)
 
         planes: Dict[str, Dict[str, np.ndarray]] = {}
         for plane_name, filename in (("active", "activeSpectra.csv"),
@@ -1334,7 +1358,7 @@ class DataIngestion:
             
             # Load and validate spectral data
             spectra_df = self.load_dark_subtracted_spectra(working_dir)
-            expected_rows = 3 * metadata['n_spectra'] + 3
+            expected_rows = 3 * self.resolve_region_count(working_dir) + 3
             actual_rows = len(spectra_df)
             if actual_rows != expected_rows:
                 # Allow for small discrepancies (e.g., missing 1 row)

@@ -6,6 +6,7 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, Optional
 
+from sherloc_pipeline.models.region_count import resolve_region_count
 from sherloc_pipeline.core.utils import require_file
 
 from sherloc_pipeline.core.calibration import (
@@ -125,8 +126,11 @@ def process_laser_normalization(
 
     # Read loupe.csv as key-value pairs
     loupe_df = pd.read_csv(loupe_file, header=None, names=['key', 'value'])
-    n_spectra = int(loupe_df[loupe_df['key'] == 'n_spectra']['value'].iloc[0])
-    logger.info(f"n_spectra from loupe.csv: {n_spectra}")
+    loupe_n_spectra = int(loupe_df[loupe_df['key'] == 'n_spectra']['value'].iloc[0])
+    logger.info(f"n_spectra from loupe.csv: {loupe_n_spectra}")
+    # The spectra files' own region count wins when it differs (multishot
+    # reductions); a malformed file or disagreeing files are refused.
+    n_spectra = resolve_region_count(working_dir, loupe_n_spectra).n_spectra
 
     # Read darkSubSpectra data and split into regions (like Loupe)
     dark_sub_file = working_dir / "darkSubSpectra.csv"
