@@ -42,6 +42,12 @@ export function fitInput(s: ChainState): number[] {
         : s.rawIntensity;
 }
 
+// The fit input before the baseline step, which the hydration rising-baseline rule
+// reads. null when no baseline step is applied: the fit input is then that row.
+export function unbaselinedFitInput(s: ChainState): number[] | null {
+  return s.baselineEnabled && s.afterBaselineIntensity ? baselineInput(s) : null;
+}
+
 export function currentStage(s: ChainState): ProcessingStage {
   // The "latest completed" stage
   if (s.afterBaselineIntensity && s.baselineEnabled) return 'baseline_corrected';

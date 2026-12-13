@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { currentHash, parsedRoute } from './stores';
-import { parseLinkSelection, parseScanLink, validateLinkSelection, workbenchLink } from './scanLink';
+import { parseLinkDomain, parseLinkSelection, parseScanLink, validateLinkSelection, workbenchLink } from './scanLink';
 
 describe('scan deep links', () => {
   it('recognizes the resolver route and decodes the scan name once', () => {
@@ -52,5 +52,14 @@ describe('scan deep links', () => {
     [{ points: '2' }, '#/scan/test-id/workbench?points=2'],
   ])('builds the Workbench link for %j', (params, expected) => {
     expect(workbenchLink('test-id', parseLinkSelection(params))).toBe(expected);
+  });
+
+  it('carries an optional Raman domain from the link to the Workbench', () => {
+    expect(parseScanLink({ scan_name: 'Testrock', sol: '1', point: '3', domain: 'hydration' }).domain).toBe('hydration');
+    expect(parseLinkDomain({})).toBeUndefined();
+    expect(() => parseLinkDomain({ domain: 'fluorescence' })).toThrow('domain');
+    expect(workbenchLink('id', { mode: 'point', indices: [3] }, 'hydration')).toBe('#/scan/id/workbench?point=3&domain=hydration');
+    expect(workbenchLink('id', { mode: 'average', indices: [] }, 'minerals')).toBe('#/scan/id/workbench?domain=minerals');
+    expect(workbenchLink('id', { mode: 'point', indices: [3] })).toBe('#/scan/id/workbench?point=3');
   });
 });

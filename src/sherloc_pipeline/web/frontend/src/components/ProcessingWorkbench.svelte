@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { navigate, processingNotice, sessionGeneration } from '../lib/stores';
-  import { parseLinkSelection, validateLinkSelection } from '../lib/scanLink';
+  import { isLinkDomain, parseLinkSelection, validateLinkSelection } from '../lib/scanLink';
   import {
     getScan,
     getScanPoints,
@@ -31,6 +31,7 @@
   } from '../lib/processingStore';
   import PointSelector from './PointSelector.svelte';
   import ProcessingChain from './ProcessingChain.svelte';
+  import StoredBandsPanel from './StoredBandsPanel.svelte';
   import ProcessingHistory from './ProcessingHistory.svelte';
   import PeakTable from './PeakTable.svelte';
 
@@ -66,6 +67,12 @@
   // (H1). The live flag keeps driving selection UI; eligibility for ML markers
   // and the CSV spike_mask column derives from what is actually committed.
   let committedSelectionMode: 'average' | 'subset' | 'point' = 'average';
+  // The point of the committed spectrum on a single-point view (stored-bands panel).
+  let committedPointIdx: number | null = null;
+  // Raman domain named by a viewer link (#/scan/<id>/workbench?point=N&domain=...).
+  const linkDomain: string | null = isLinkDomain(queryParams.domain) ? queryParams.domain : null;
+  let storedCurve: (number | null)[] | null = null;
+  let storedCurveLabel = 'stored bands';
 
   // Averaging method
   let averagingMethod: 'mean' | 'trim_mean' | 'median' = 'trim_mean';
@@ -316,6 +323,7 @@
     // on while the fetch is in flight (a newer request would bump the
     // generation and drop this commit anyway).
     const requestMode = selectionMode;
+    const requestPoint = selectedPointIdx;
     const requestSelection = {
       mode: requestMode,
       n_points: requestMode === 'point' ? 1 : requestMode === 'subset' ? selectedIndices.length : scan?.n_points ?? 0,
@@ -363,6 +371,7 @@
       // and in the 404 arm below, in lockstep with the `spectrum` assignment,
       // so the ML marker/export gate keys on what is actually committed.
       committedSelectionMode = requestMode;
+      committedPointIdx = requestMode === 'point' ? requestPoint : null;
       initProcessingState(requestSelection);
     } catch (e) {
       // Stale-failure guard (PR #7 review F5): if a newer request superseded
@@ -377,6 +386,7 @@
         // A committed "no spectrum" for this selection: record its mode so the
         // gate never inherits a stale context from the previous commit.
         committedSelectionMode = requestMode;
+        committedPointIdx = null;
       } else {
         // Non-404 failure: the committed spectrum (and its recorded selection
         // context) remain those of the LAST successful commit — the displayed
@@ -672,6 +682,7 @@
                 scanPpp={scan.shots_per_point ?? 900}
                 isAverageMode={selectionMode === 'average'}
                 isSinglePoint={selectionMode === 'point'}
+                initialDomain={linkDomain}
                 despikeMethod={despikeMethod}
                 {mlMaskCount}
                 region={selectedRegion}
@@ -760,6 +771,8 @@
                 baseline={baselineOverlay}
                 baselineRange={appliedBaselineRange}
                 {fitCurve}
+                storedBandsCurve={storedCurve}
+                storedBandsLabel={storedCurveLabel}
                 peaks={showFit ? fitPeaks : []}
                 {residual}
                 showRaw={currentStage !== 'raw'}
@@ -800,6 +813,16 @@
             </div>
           </div>
         {/if}
+
+        <StoredBandsPanel
+          {scanId}
+          pointIdx={committedPointIdx}
+          wavenumber={currentWavenumber}
+          intensity={currentIntensity}
+          {linkDomain}
+          bind:curve={storedCurve}
+          bind:curveLabel={storedCurveLabel}
+        />
 
         <!-- ACI Viewer -->
         <div class="card" style="margin-top: 16px">

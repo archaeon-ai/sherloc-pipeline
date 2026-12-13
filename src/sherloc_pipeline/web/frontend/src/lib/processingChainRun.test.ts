@@ -8,6 +8,7 @@ import {
   currentStage,
   despikeStepRecord,
   fitInput,
+  unbaselinedFitInput,
 } from './processingChainRun';
 import type { ChainState } from './processingChainRun';
 
@@ -71,5 +72,16 @@ describe('processingChainRun — chain records', () => {
     expect(chainRecords(all, d, b, l, f)).toEqual([d, b, l, f]);
     expect(chainRecords(state({ bgEnabled: true, afterBgIntensity: subtracted }), d, b, l, null)).toEqual([b]);
     expect(chainRecords(all, null, b, null, null)).toEqual([b]);
+  });
+});
+
+describe('processingChainRun — the row before the baseline step', () => {
+  it('is the baseline step input when a baseline is applied, else null', () => {
+    expect(unbaselinedFitInput(state())).toBeNull();
+    expect(unbaselinedFitInput(state({ afterBaselineIntensity: corrected }))).toBeNull();
+    expect(unbaselinedFitInput(state({ afterBaselineIntensity: corrected, baselineEnabled: true }))).toBe(raw);
+    expect(unbaselinedFitInput(state({
+      afterBaselineIntensity: corrected, baselineEnabled: true, afterBgIntensity: subtracted, bgEnabled: true,
+    }))).toBe(subtracted);
   });
 });

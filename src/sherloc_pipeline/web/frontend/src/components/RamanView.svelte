@@ -24,6 +24,9 @@
   export let baseline: number[] | null = null;       // dashed red baseline curve
   export let baselineRange: [number, number] | null = null;
   export let fitCurve: number[] | null = null;       // green fit curve
+  // The batch's stored bands drawn on the spectrum (null outside their range; R1 only).
+  export let storedBandsCurve: (number | null)[] | null = null;
+  export let storedBandsLabel: string = 'stored bands';
   export let peaks: Peak[] = [];                     // peak annotations
   export let residual: number[] | null = null;
   // Display toggles
@@ -244,6 +247,18 @@
         mode: 'lines',
         name: 'fit',
         line: { color: '#16a34a', width: 1.8 },
+      });
+    }
+
+    if (storedBandsCurve && region === 'R1' && storedBandsCurve.length === xData.length) {
+      traces.push({
+        x: xData,
+        y: storedBandsCurve,
+        type: 'scatter',
+        mode: 'lines',
+        name: storedBandsLabel,
+        connectgaps: false,
+        line: { color: '#7c3aed', width: 1.6, dash: 'dash' },
       });
     }
 

@@ -12,6 +12,7 @@ import type {
   BaselineResponse,
   FitRequest,
   FitResponse,
+  StoredBandsResponse,
   ConfigResponse,
   HealthResponse,
   PdsAvailableResponse,
@@ -278,6 +279,12 @@ export async function postFit(body: FitRequest): Promise<FitResponse> {
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+export async function getStoredBands(scanId: string, pointIndex: number): Promise<StoredBandsResponse> {
+  return fetchJson<StoredBandsResponse>(
+    `/scans/${encodeURIComponent(scanId)}/points/${pointIndex}/stored-bands`,
+  );
 }
 
 // --- Config ---

@@ -257,6 +257,74 @@ export interface FitRequest {
   wavenumber: number[];
   intensity: number[];
   params?: ProcessingParams;
+  // Hydration: the fit input before the Workbench baseline step (rising-baseline rule).
+  unbaselined_intensity?: number[];
+}
+
+// What the batch's hydration rules would do with a Workbench fit (the fit is unchanged).
+export interface RisingBaselineCheck {
+  status: 'flagged' | 'not_flagged' | 'not_computed' | 'off';
+  rise_rel: number | null;
+  rise_noise: number | null;
+  b_lowA: number | null;
+  rr_cut: number;
+  rise_noise_min: number;
+  note: string;
+}
+
+export interface BatchGate {
+  name: string;
+  value: number | null;
+  threshold: number;
+  passes: boolean;
+}
+
+export interface BandBatchCheck {
+  center_cm1: number | null;
+  kept: boolean;
+  reasons: string[];
+}
+
+export interface HydrationBatchCheck {
+  outcome: 'not_assessed' | 'not_fitted' | 'no_band' | 'stored';
+  summary: string;
+  rising_baseline: RisingBaselineCheck;
+  prefit_snr: BatchGate;
+  r2: BatchGate;
+  bands: BandBatchCheck[];
+  setting_differences: string[];
+  input_note: string;
+  store_note: string;
+}
+
+// The batch's stored Raman bands at one point (GET /scans/{id}/points/{idx}/stored-bands).
+export type RamanDomain = 'minerals' | 'organics' | 'hydration';
+
+export interface StoredBand {
+  fit_modality: RamanDomain;
+  center_cm1: number | null;
+  amplitude: number;
+  fwhm_cm1: number | null;
+  area: number | null;
+  snr: number | null;
+  fit_quality: number | null;
+  mineral_assignment: string | null;
+  kept_by: string | null;
+  aicc_gain: number | null;
+  step_p: number | null;
+  fwhm_at_cap: boolean | null;
+  cr_mask_review: boolean | null;
+  shown: boolean;
+}
+
+export interface StoredBandsResponse {
+  schema_version: string;
+  scan_id: string;
+  point_index: number;
+  display_min_snr: number;
+  bands: StoredBand[];
+  assessment_recorded: boolean;
+  note: string;
 }
 
 export interface Peak {
@@ -299,6 +367,7 @@ export interface FitResponse {
   corrected: number[];
   wavenumber: number[];
   provenance: FitProvenance;
+  hydration_batch_check?: HydrationBatchCheck | null;
 }
 
 // --- Config ---
