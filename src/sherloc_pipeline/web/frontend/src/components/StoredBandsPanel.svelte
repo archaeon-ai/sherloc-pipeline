@@ -83,6 +83,11 @@
           </div>
         {/each}
         <div class="muted note">{response.note}</div>
+        {#if response.unavailable_fields?.length}
+          <div class="muted note" data-testid="stored-bands-unavailable">
+            This database does not record {response.unavailable_fields.join(', ')}; they are not shown.
+          </div>
+        {/if}
         <div class="muted note">
           Stored bands are drawn as the stored Gaussians plus a straight line fitted to the spectrum
           minus those bands over the domain's fit range. For hydration that is the batch's own model;

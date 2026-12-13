@@ -599,6 +599,9 @@ class StoredBandsResponse(BaseModel):
     bands: List[StoredBandDTO]
     # The store has no per-point record of whether a domain was assessed.
     assessment_recorded: bool = False
+    # Per-band fields this database does not have (it predates their migrations); they are
+    # null in every band.
+    unavailable_fields: List[str] = []
     note: str
 
 

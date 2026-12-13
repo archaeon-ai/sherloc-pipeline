@@ -328,6 +328,8 @@ export interface StoredBandsResponse {
   display_min_snr: number;
   bands: StoredBand[];
   assessment_recorded: boolean;
+  // Per-band fields this database does not have; null in every band.
+  unavailable_fields?: string[];
   note: string;
 }
 

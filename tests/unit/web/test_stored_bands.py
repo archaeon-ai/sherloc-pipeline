@@ -36,6 +36,7 @@ async def test_serves_the_raman_rows_with_selection_fields(client, stored):
     body = response.json()
     assert body["point_index"] == 0 and body["display_min_snr"] == 3.0
     assert body["assessment_recorded"] is False and body["note"] == STORED_BANDS_NOTE
+    assert body["unavailable_fields"] == []
     by_domain = {b["fit_modality"]: b for b in body["bands"]}
     assert set(by_domain) == {"hydration", "minerals"}  # fluorescence is not a Raman domain
     oh = by_domain["hydration"]

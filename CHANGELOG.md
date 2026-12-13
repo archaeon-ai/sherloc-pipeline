@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cr_mask_review`. The Workbench lists them on a single-point view and can draw one domain's
   stored bands on the spectrum without refitting. The panel states that the database does not
   record whether a domain was assessed at a point.
+  On a database held at a revision before those five fields were added (the public tier's may
+  be at `b7e4f3a9c1d2`), the route selects only the columns the table has and lists the missing
+  fields in `unavailable_fields`, and the Workbench names them.
 - **Domain in Workbench links.** A `#/open` or Workbench link may carry
   `domain=minerals|organics|hydration`: the fit step starts in that domain and its stored bands
   are drawn.
