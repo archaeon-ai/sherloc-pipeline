@@ -473,6 +473,9 @@ class FitRequest(BaseModel):
     wavenumber: List[float]
     intensity: List[float]
     params: Optional[ProcessingParamsSchema] = None
+    # Hydration only: the fit input before the Workbench's baseline step, read by the
+    # rising-baseline rule. Omit it when ``intensity`` has no baseline subtracted.
+    unbaselined_intensity: Optional[List[float]] = None
 
 
 class PeakDTO(BaseModel):
@@ -503,6 +506,49 @@ class FitProvenance(BaseModel):
     wavenumber_unit: str = "cm-1"
     intensity_unit: Optional[str] = None
 
+class RisingBaselineCheckDTO(BaseModel):
+    """The rising-baseline rule (core.rising_baseline) at one point."""
+
+    status: Literal["flagged", "not_flagged", "not_computed", "off"]
+    rise_rel: Optional[float] = None
+    rise_noise: Optional[float] = None
+    b_lowA: Optional[float] = None
+    rr_cut: float
+    rise_noise_min: float
+    note: str = ""
+
+
+class BatchGateDTO(BaseModel):
+    """One point-level batch gate: its value, threshold and result."""
+
+    name: str
+    value: Optional[float] = None
+    threshold: float
+    passes: bool
+
+
+class BandBatchCheckDTO(BaseModel):
+    """One fitted band (same order as ``FitResponse.peaks``): would the batch store it?"""
+
+    center_cm1: Optional[float] = None
+    kept: bool
+    reasons: List[str] = Field(default_factory=list)
+
+
+class HydrationBatchCheckDTO(BaseModel):
+    """What the batch's hydration rules would do with this fit. The fit itself is unchanged."""
+
+    outcome: Literal["not_assessed", "not_fitted", "no_band", "stored"]
+    summary: str
+    rising_baseline: RisingBaselineCheckDTO
+    prefit_snr: BatchGateDTO
+    r2: BatchGateDTO
+    bands: List[BandBatchCheckDTO]
+    setting_differences: List[str] = Field(default_factory=list)
+    input_note: str
+    store_note: str
+
+
 class FitResponse(BaseModel):
     schema_version: str = API_SCHEMA_VERSION
     peaks: List[PeakDTO]
@@ -514,6 +560,39 @@ class FitResponse(BaseModel):
     corrected: List[float]
     wavenumber: List[float]
     provenance: FitProvenance
+    # Hydration fits only.
+    hydration_batch_check: Optional[HydrationBatchCheckDTO] = None
+
+
+class StoredBandDTO(BaseModel):
+    """One stored ``fitted_peaks`` row of a Raman domain at one point."""
+
+    fit_modality: str
+    center_cm1: Optional[float] = None
+    amplitude: float
+    fwhm_cm1: Optional[float] = None
+    area: Optional[float] = None
+    snr: Optional[float] = None
+    fit_quality: Optional[float] = None
+    mineral_assignment: Optional[str] = None
+    kept_by: Optional[str] = None
+    aicc_gain: Optional[float] = None
+    step_p: Optional[float] = None
+    fwhm_at_cap: Optional[bool] = None
+    cr_mask_review: Optional[bool] = None
+    # False for a Raman row below the display threshold (``fitting.min_snr``).
+    shown: bool
+
+
+class StoredBandsResponse(BaseModel):
+    schema_version: str = API_SCHEMA_VERSION
+    scan_id: str
+    point_index: int
+    display_min_snr: float
+    bands: List[StoredBandDTO]
+    # The store has no per-point record of whether a domain was assessed.
+    assessment_recorded: bool = False
+    note: str
 
 
 # ---------------------------------------------------------------------------

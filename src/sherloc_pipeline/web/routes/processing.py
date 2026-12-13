@@ -25,6 +25,7 @@ from sherloc_pipeline.core.mineral_id import (
 from sherloc_pipeline.core.preprocessing import DespikeParams, despike_r1_spectrum
 from sherloc_pipeline.services.quality import classify_fit_quality
 from sherloc_pipeline.web.adapters import numpy_to_list
+from sherloc_pipeline.web.hydration_batch_check import hydration_batch_check
 from sherloc_pipeline.web.schemas import (
     BackgroundRequest,
     BackgroundResponse,
@@ -174,6 +175,7 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
 
     domain = fit_params_schema.domain
     peaks: list[PeakDTO] = []
+    hydration_check = None
 
     if is_fluor:
         # Fit fluorescence peaks in wavelength space (nm).
@@ -271,8 +273,9 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
 
         try:
             if domain == "hydration":
+                fit_input = corrected
                 fit_result, y_model_full, line = fit_hydration_spectrum(
-                    x, corrected, fit_cfg, tuple(fit_params_schema.wavenumber_range)
+                    x, fit_input, fit_cfg, tuple(fit_params_schema.wavenumber_range)
                 )
                 baseline = baseline + line
                 corrected = corrected - line
@@ -322,6 +325,8 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
 
         r_squared = fit_result.r2
         model_selection_method = "aicc" if domain == "hydration" else fit_params_schema.model_selection
+        if domain == "hydration":
+            hydration_check = _hydration_batch_check(config, body, x, y, fit_input, fit_result, fit_params_schema)
 
     if y_model_full is not None and len(y_model_full) > 0:
         residual = corrected - y_model_full[: len(corrected)]
@@ -351,7 +356,35 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
             intensity_unit=None,
             wavenumber_unit="nm" if is_fluor else "cm-1",
         ),
+        hydration_batch_check=hydration_check,
     )
+
+
+def _hydration_batch_check(config, body: FitRequest, x, y, fit_input, fit_result, fit_params_schema):
+    """The batch's hydration rules applied to this fit (warn and mark; the fit is unchanged).
+
+    The rising-baseline rule reads the row before any baseline subtraction: the client's
+    ``unbaselined_intensity`` when sent, else the posted row (before any baseline this
+    route subtracts).
+    """
+    if body.unbaselined_intensity is not None:
+        if len(body.unbaselined_intensity) != len(x):
+            raise HTTPException(status_code=400, detail="unbaselined_intensity must have the same length as wavenumber")
+        y_unbaselined = np.array(body.unbaselined_intensity, dtype=np.float64)
+    else:
+        # Without the field, the posted row is taken as not baseline-subtracted by the client.
+        y_unbaselined = y
+    try:
+        return hydration_batch_check(
+            config, x, fit_input, y_unbaselined, fit_result,
+            fit_range=fit_params_schema.wavenumber_range,
+            fwhm_bounds=fit_params_schema.fwhm_bounds,
+            max_peaks=fit_params_schema.max_peaks,
+        )
+    except Exception:
+        # The check is a record beside the fit, never a reason to fail the fit.
+        logger.exception("hydration batch check failed")
+        return None
 
 
 @router.post("/process/despike", response_model=DespikeResponse)
