@@ -3,6 +3,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import inspect
 
 from sherloc_pipeline.database.models import (
     FittedPeakORM,
@@ -15,6 +16,17 @@ from sherloc_pipeline.web.peak_display import RAMAN_MODALITIES, display_min_snr
 from sherloc_pipeline.web.schemas import StoredBandDTO, StoredBandsResponse
 
 router = APIRouter(prefix="/api", tags=["stored-bands"])
+
+# Always present in fitted_peaks.
+BASE_FIELDS = (
+    "fit_modality", "center_cm1", "amplitude", "fwhm_cm1", "area", "snr", "fit_quality",
+    "mineral_assignment",
+)
+# Added by later migrations (cr_mask_review 4f638701cf7c; kept_by, aicc_gain, step_p
+# a4d795f0a25e; fwhm_at_cap dba3f925e841). A database held at an earlier revision, as the
+# public tier may be (SHERLOC_ALEMBIC_TARGET), has none of them; they are then reported as
+# unavailable instead of selected.
+OPTIONAL_FIELDS = ("cr_mask_review", "kept_by", "aicc_gain", "step_p", "fwhm_at_cap")
 
 STORED_BANDS_NOTE = (
     "Bands the batch stored at this point, down to the storage floor. The store does not "
@@ -52,8 +64,11 @@ def get_stored_bands(
         raise HTTPException(status_code=404, detail=f"Point {idx} not found in this scan")
 
     modalities = (domain,) if domain is not None else RAMAN_MODALITIES
+    present = {c["name"] for c in inspect(session.get_bind()).get_columns(FittedPeakORM.__tablename__)}
+    optional = tuple(f for f in OPTIONAL_FIELDS if f in present)
+    unavailable = [f for f in OPTIONAL_FIELDS if f not in present]
     rows = (
-        session.query(FittedPeakORM)
+        session.query(*(getattr(FittedPeakORM, f) for f in BASE_FIELDS + optional))
         .join(SpectrumORM, FittedPeakORM.spectrum_id == SpectrumORM.id)
         .filter(SpectrumORM.scan_point_id == point.id, FittedPeakORM.fit_modality.in_(modalities))
         .order_by(FittedPeakORM.fit_modality, FittedPeakORM.center_cm1)
@@ -70,15 +85,12 @@ def get_stored_bands(
             snr=r.snr,
             fit_quality=r.fit_quality,
             mineral_assignment=r.mineral_assignment,
-            kept_by=r.kept_by,
-            aicc_gain=r.aicc_gain,
-            step_p=r.step_p,
-            fwhm_at_cap=r.fwhm_at_cap,
-            cr_mask_review=r.cr_mask_review,
+            **{f: getattr(r, f) for f in optional},
             shown=r.snr is None or r.snr >= floor,
         )
         for r in rows
     ]
     return StoredBandsResponse(
-        scan_id=scan_id, point_index=idx, display_min_snr=floor, bands=bands, note=STORED_BANDS_NOTE,
+        scan_id=scan_id, point_index=idx, display_min_snr=floor, bands=bands,
+        unavailable_fields=unavailable, note=STORED_BANDS_NOTE,
     )
