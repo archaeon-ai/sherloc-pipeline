@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Workbench hydration fit reports the batch's rules.** A hydration fit in the Workbench now also
+  runs the rising-baseline rule, the pre-fit signal-to-noise gate, the fit R² gate and the storage
+  gates of each band, and shows what the batch would have done: not assessed, not fitted, no band,
+  or which bands it would store and why the others would not be. The fit itself is unchanged and
+  still shows every band. The rule reads the row before the Workbench baseline step, which the
+  client now sends as `unbaselined_intensity`. Response field `hydration_batch_check`.
+- **Stored bands at a point.** `GET /api/scans/{scan_id}/points/{idx}/stored-bands` serves the
+  stored Raman bands at one point with `kept_by`, `aicc_gain`, `step_p`, `fwhm_at_cap` and
+  `cr_mask_review`. The Workbench lists them on a single-point view and can draw one domain's
+  stored bands on the spectrum without refitting. The panel states that the database does not
+  record whether a domain was assessed at a point.
+- **Domain in Workbench links.** A `#/open` or Workbench link may carry
+  `domain=minerals|organics|hydration`: the fit step starts in that domain and its stored bands
+  are drawn.
+
+### Upgrade notes
+- **No schema change and no change to the batch.** `services/`, `core/`, `models/` and
+  `config.yaml` are unchanged, so batch fits and stored rows are unchanged.
+
 ## [7.1.3] - 2026-12-07
 
 ### Upgrade notes

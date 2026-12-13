@@ -720,6 +720,42 @@ Martian Spectral Component, *Appl. Spectrosc.* 79(6), 904–918,
 
 ---
 
+## Web HTTP API — Workbench hydration fit: the batch's rules
+
+`POST /api/process/fit` with `params.fitting.domain = "hydration"` returns the fit as before and
+adds `hydration_batch_check`: what the batch's hydration rules would do with this fit. The fit is
+not changed by it; every band the fit found is still returned.
+
+The rules, in the batch's order:
+
+1. **Rising-baseline rule** (`rising_baseline`: `status` flagged / not_flagged / not_computed / off,
+   `rise_rel`, `rise_noise`, `b_lowA`, and the two limits). It reads the row before any baseline
+   subtraction. Send that row as `unbaselined_intensity` (same length as `wavenumber`) when the
+   posted `intensity` has a baseline subtracted; without it the posted row is used. A flagged point
+   is not assessed by the batch.
+2. **Pre-fit signal-to-noise** (`prefit_snr`, threshold `fitting.hydration_prefit_min_snr`). Below it
+   the batch does not fit the point.
+3. **Fit R²** (`r2`, threshold the larger of `fitting.hydration_r2_min` and
+   `fitting.posthoc_filters.r2_min`).
+4. **Per band** (`bands`, in the order of `peaks`): `kept`, and `reasons` for a band the batch would
+   not store: center outside `fitting.hydration_center_range`, the sharpness test, SNR below
+   `fitting.store_min_snr`, FWHM below `fitting.reviewable_fwhm_min_cm1`.
+
+`outcome` is `not_assessed`, `not_fitted`, `no_band` or `stored`, with a one-line `summary`.
+`setting_differences` lists the fit settings (range, FWHM bounds, max peaks) that differ from the
+batch's. The outcome is for the posted row and settings: the batch fits the photodiode-normalized,
+ML-despiked row with no other background or baseline step.
+
+## Web HTTP API — Stored bands at one point
+
+`GET /api/scans/{scan_id}/points/{idx}/stored-bands[?domain=minerals|organics|hydration]` returns
+the stored `fitted_peaks` rows of the Raman domains at one point: center, amplitude, FWHM, area,
+SNR, fit R², assignment, `kept_by`, `aicc_gain`, `step_p`, `fwhm_at_cap`, `cr_mask_review`, and
+`shown` (false for a row below the display threshold `fitting.min_snr`). Without `domain`, all three
+domains are returned. `assessment_recorded` is false: the database has no per-point record of
+whether a domain was assessed, so a point the batch did not assess and a point where it found no
+band both return no rows. The rising-baseline flag is written to `R1_hydration_summary.csv` only.
+
 ## See Also
 
 - [README.md](../README.md) - CLI usage and examples
