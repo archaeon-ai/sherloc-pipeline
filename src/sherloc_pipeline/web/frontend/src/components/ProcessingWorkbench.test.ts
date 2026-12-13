@@ -258,6 +258,11 @@ beforeEach(() => {
     n_points: 1,
   });
   getAvg = vi.spyOn(api, 'getAverageSpectrum').mockResolvedValue(fakeSpectrum(INTENSITY_A));
+  // Stored-bands panel (single-point views): none stored unless a test says otherwise.
+  vi.spyOn(api, 'getStoredBands').mockResolvedValue({
+    schema_version: '1.0.0', scan_id: SCAN_ID, point_index: 0, display_min_snr: 3,
+    bands: [], assessment_recorded: false, note: '',
+  });
   // Anomalous pixel annotation fetch (issue #9): default to an empty list so the
   // despike-focused tests never hit the real fetch path (and the overlay
   // stays absent). The PR #11 F1 tests override this with deferred promises.
@@ -351,6 +356,31 @@ describe('ProcessingWorkbench deep links', () => {
     expect(subset).toHaveBeenCalledWith(SCAN_ID, expect.objectContaining({ point_indices: [7, 0] }));
     expect(getAvg).not.toHaveBeenCalled();
     expect(get(pointSelection)).toEqual({ mode: 'subset', indices: [7, 0], pointIdx: undefined });
+  });
+
+  it('draws the linked domain\'s stored bands on the spectrum at a point link', async () => {
+    vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(
+      fakeSpectrum([100, 140, 120], { wavenumber: [2900, 3300, 3700] }));
+    const stored = vi.spyOn(api, 'getStoredBands').mockResolvedValue({
+      schema_version: '1.0.0', scan_id: SCAN_ID, point_index: 0, display_min_snr: 3, assessment_recorded: false,
+      note: 'The store does not record whether a domain was assessed at a point.',
+      bands: [{
+        fit_modality: 'hydration', center_cm1: 3300, amplitude: 30, fwhm_cm1: 250, area: null, snr: 6,
+        fit_quality: 0.7, mineral_assignment: 'OH_str', kept_by: 'both', aicc_gain: 20, step_p: 0.001,
+        fwhm_at_cap: false, cr_mask_review: false, shown: true,
+      }],
+    });
+    reactSpy.mockClear();
+    render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '0', domain: 'hydration' } });
+    await flush();
+    await flush();
+    expect(stored).toHaveBeenCalledWith(SCAN_ID, 0);
+    const traces = reactSpy.mock.calls.at(-1)?.[1] as Array<{ name?: string; y?: (number | null)[] }>;
+    const trace = traces.find((t) => t.name === 'stored hydration bands');
+    expect(trace).toBeDefined();
+    expect(trace!.y).toHaveLength(3);
+    expect(trace!.y!.every((v) => typeof v === 'number' && Number.isFinite(v))).toBe(true);
+    expect(screen.getByTestId('stored-bands-panel').textContent).toContain('hydration: 1 stored band');
   });
 
   it('loads point zero directly', async () => {

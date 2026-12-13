@@ -14,6 +14,7 @@
     backgroundInput,
     backgroundStepRecord,
     baselineInput,
+    unbaselinedFitInput,
     baselineStepRecord,
     chainRecords,
     currentStage,
@@ -35,6 +36,8 @@
   export let isSinglePoint: boolean = false;
   export let onRegionSwitch: ((region: string) => void) | null = null;
   export let visibleRange: [number, number] | null = null;
+  // Fit domain to start in (from a viewer link).
+  export let initialDomain: string | null = null;
 
   // --- Despike method selector (issue #6) ---
   // The method is owned by the workbench (it owns the fetch); the chain only
@@ -169,6 +172,10 @@
   $: despikeInput = rawIntensity;
   $: bgInput = backgroundInput({ rawIntensity, afterDespikeIntensity, modzActive });
   $: baselineStepInput = baselineInput({ rawIntensity, afterDespikeIntensity, afterBgIntensity, modzActive, bgEnabled });
+  $: fitStepUnbaselined = unbaselinedFitInput({
+    rawIntensity, afterDespikeIntensity, afterBgIntensity, afterBaselineIntensity,
+    modzActive, bgEnabled, baselineEnabled,
+  });
   $: fitStepInput = fitInput({
     rawIntensity, afterDespikeIntensity, afterBgIntensity, afterBaselineIntensity,
     modzActive, bgEnabled, baselineEnabled,
@@ -399,6 +406,8 @@
     wavenumber={rawWavenumber}
     {wavelength}
     intensity={fitStepInput}
+    unbaselinedIntensity={fitStepUnbaselined}
+    {initialDomain}
     {onRegionSwitch}
     {inputGeneration}
     on:apply={onFitApply}

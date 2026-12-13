@@ -2,7 +2,8 @@
   import { createEventDispatcher } from 'svelte';
   import { postFit } from '../lib/api';
   import { ApiError } from '../lib/api';
-  import type { Peak, BaselineParams, FitParams, FitProvenance } from '../lib/types';
+  import type { Peak, BaselineParams, FitParams, FitProvenance, HydrationBatchCheck } from '../lib/types';
+  import { bandLine, gateLine, risingBaselineLine } from '../lib/batchCheck';
   import InfoTooltip from './InfoTooltip.svelte';
 
   const fitRef = `<div class="ref-title">Multi-Gaussian peak fitting</div>
@@ -29,6 +30,11 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   export let inputGeneration: number = 0;
   export let baselineParams: BaselineParams = { method: 'aspls', lam: 1e6, max_iter: 10 };
   export let collapsed: boolean = true;
+  // The fit input before the baseline step (null when none is applied). Sent with a
+  // hydration fit so the server's rising-baseline rule reads the row it is defined on.
+  export let unbaselinedIntensity: number[] | null = null;
+  // Domain to start in (from a viewer link); ignored when not a Raman fit domain.
+  export let initialDomain: string | null = null;
 
   const dispatch = createEventDispatcher<{
     apply: {
@@ -56,7 +62,8 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   };
 
   // Parameters
-  let domain: 'minerals' | 'organics' | 'hydration' | 'fluorescence' = 'minerals';
+  let domain: 'minerals' | 'organics' | 'hydration' | 'fluorescence' =
+    initialDomain === 'organics' || initialDomain === 'hydration' ? initialDomain : 'minerals';
   let waveMin = 700;
   let waveMax = 1200;
   let maxPeaks = 5;
@@ -69,6 +76,10 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   let error = '';
   let lastNPeaks: number | null = null;
   let lastRSquared: number | null = null;
+  let batchCheck: HydrationBatchCheck | null = null;
+  let batchCheckGeneration = -1;
+  // A check belongs to the input it was computed on: drop it when the input or domain changes.
+  $: if (batchCheck && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) batchCheck = null;
 
   $: isFluor = domain === 'fluorescence';
   $: unitLabel = domainDefaults[domain]?.unit ?? 'cm⁻¹';
@@ -117,10 +128,13 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     };
     fitting = true;
     error = '';
+    batchCheck = null;
+    const unbaselined = domain === 'hydration' ? unbaselinedIntensity : null;
     try {
       const result = await postFit({
         wavenumber: xData,
         intensity,
+        ...(unbaselined ? { unbaselined_intensity: unbaselined } : {}),
         params: {
           // Workbench is sequential: BaselineStep is the canonical baseline stage.
           // The fit step receives intensity that has already been baseline-corrected
@@ -133,6 +147,8 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       if (gen !== inputGeneration || inputIntensity !== intensity) return;
       lastNPeaks = result.n_peaks;
       lastRSquared = result.r_squared;
+      batchCheck = result.hydration_batch_check ?? null;
+      batchCheckGeneration = gen;
       const fitCurve = buildFitCurve(result.corrected, result.residual);
       dispatch('apply', {
         generation: gen,
@@ -251,6 +267,27 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
           Fit Spectrum
         {/if}
       </button>
+
+      {#if batchCheck}
+        <div class="batch-check" class:batch-check-warn={batchCheck.outcome !== 'stored'} data-testid="hydration-batch-check">
+          <div class="batch-check-title">Batch rules at this point</div>
+          <div class="batch-check-summary">{batchCheck.summary}</div>
+          <ul>
+            <li>{risingBaselineLine(batchCheck.rising_baseline)}</li>
+            <li>{gateLine(batchCheck.prefit_snr)}</li>
+            <li>{gateLine(batchCheck.r2)}</li>
+            <li>{gateLine(batchCheck.r2_storage_floor)}</li>
+            {#each batchCheck.bands as band}
+              <li>{bandLine(band)}</li>
+            {/each}
+          </ul>
+          {#if batchCheck.setting_differences.length}
+            <div class="batch-check-note">Settings that differ from the batch: {batchCheck.setting_differences.join('; ')}.</div>
+          {/if}
+          <div class="batch-check-note">{batchCheck.input_note}</div>
+          <div class="batch-check-note">{batchCheck.store_note}</div>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -361,6 +398,33 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
 
   .fit-btn {
     width: 100%;
+    margin-top: 4px;
+  }
+
+  .batch-check {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-size: 0.78rem;
+    background: var(--color-background);
+  }
+
+  .batch-check-warn {
+    border-color: var(--color-warning, #b7791f);
+  }
+
+  .batch-check-title {
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .batch-check ul {
+    margin: 4px 0;
+    padding-left: 16px;
+  }
+
+  .batch-check-note {
+    color: var(--color-text-secondary);
     margin-top: 4px;
   }
 </style>

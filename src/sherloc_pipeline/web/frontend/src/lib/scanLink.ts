@@ -25,12 +25,28 @@ export function parseLinkSelection(params: Record<string, string>): LinkSelectio
   return { mode: 'average', indices: [] };
 }
 
+// A link may name the Raman domain of the clicked detection; the Workbench then
+// starts its fit step in that domain and draws that domain's stored bands.
+export const LINK_DOMAINS = ['minerals', 'organics', 'hydration'] as const;
+export type LinkDomain = (typeof LINK_DOMAINS)[number];
+
+export function isLinkDomain(value: string | undefined): value is LinkDomain {
+  return value !== undefined && (LINK_DOMAINS as readonly string[]).includes(value);
+}
+
+export function parseLinkDomain(params: Record<string, string>): LinkDomain | undefined {
+  if (params.domain === undefined) return undefined;
+  if (!isLinkDomain(params.domain)) throw new Error(`domain must be one of ${LINK_DOMAINS.join(', ')}.`);
+  return params.domain;
+}
+
 export function parseScanLink(params: Record<string, string>) {
   if (!params.scan_name?.trim()) throw new Error('The link must include a scan_name.');
   return {
     scanName: params.scan_name,
     sol: nonnegativeInteger(params.sol, 'Sol'),
     selection: parseLinkSelection(params),
+    domain: parseLinkDomain(params),
   };
 }
 
@@ -45,9 +61,12 @@ export function validateLinkSelection(
   }
 }
 
-export function workbenchLink(scanId: string, selection: LinkSelection): string {
-  const query = selection.mode === 'average'
-    ? ''
-    : `?${selection.mode === 'point' ? 'point' : 'points'}=${selection.indices.join(',')}`;
+export function workbenchLink(scanId: string, selection: LinkSelection, domain?: LinkDomain): string {
+  const parts: string[] = [];
+  if (selection.mode !== 'average') {
+    parts.push(`${selection.mode === 'point' ? 'point' : 'points'}=${selection.indices.join(',')}`);
+  }
+  if (domain) parts.push(`domain=${domain}`);
+  const query = parts.length ? `?${parts.join('&')}` : '';
   return `#/scan/${encodeURIComponent(scanId)}/workbench${query}`;
 }

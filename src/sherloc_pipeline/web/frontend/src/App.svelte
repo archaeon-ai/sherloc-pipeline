@@ -86,7 +86,7 @@
       <ScanResolver queryParams={route.queryParams ?? {}} />
     {/key}
   {:else if route.page === 'workbench' && route.scanId}
-    {#key JSON.stringify([route.scanId, route.queryParams?.point, route.queryParams?.points])}
+    {#key JSON.stringify([route.scanId, route.queryParams?.point, route.queryParams?.points, route.queryParams?.domain])}
       <ProcessingWorkbench scanId={route.scanId} queryParams={route.queryParams ?? {}} />
     {/key}
   {:else if route.page === 'fit' && route.scanId}

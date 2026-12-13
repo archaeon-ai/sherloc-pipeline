@@ -54,7 +54,7 @@
         validateLinkSelection(link.selection, result.points);
       }
       if (!active) return;
-      const hash = workbenchLink(scan.id, link.selection);
+      const hash = workbenchLink(scan.id, link.selection, link.domain);
       // Replace the resolver entry so Back cannot immediately redirect again.
       window.history.replaceState(null, '', hash);
       currentHash.set(hash);

@@ -321,6 +321,7 @@ def create_app(
     from sherloc_pipeline.web.routes import processing as processing_routes
     from sherloc_pipeline.web.routes import scans as scan_routes
     from sherloc_pipeline.web.routes import spectra as spectra_routes
+    from sherloc_pipeline.web.routes import stored_bands as stored_bands_routes
     from sherloc_pipeline.web.routes import references as references_routes
     from sherloc_pipeline.web import ws as ws_module
     from sherloc_pipeline.web import ws_map as ws_map_module
@@ -369,6 +370,7 @@ def create_app(
 
     app.include_router(scan_routes.router, dependencies=auth_dep)
     app.include_router(spectra_routes.router, dependencies=auth_dep)
+    app.include_router(stored_bands_routes.router, dependencies=auth_dep)
     app.include_router(references_routes.router, dependencies=auth_dep)
     app.include_router(processing_routes.router, dependencies=auth_dep)
     app.include_router(plots_routes.router, dependencies=auth_dep)
