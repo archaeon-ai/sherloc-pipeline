@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.4] - 2026-12-13
+
 ### Added
 
 - **Workbench hydration fit reports the batch's rules.** A hydration fit in the Workbench now also
@@ -25,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are drawn.
 
 ### Upgrade notes
-- **No schema change and no change to the batch.** `services/`, `core/`, `models/` and
-  `config.yaml` are unchanged, so batch fits and stored rows are unchanged.
+- **No schema change.** The database head stays `dba3f925e841`.
+- **No change to the batch.** `services/`, `core/`, `models/` and `config.yaml` are unchanged,
+  so batch fits, stored rows and `config_digest` are unchanged.
 
 ## [7.1.3] - 2026-12-07
 
