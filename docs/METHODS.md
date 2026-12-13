@@ -966,5 +966,4 @@ graph TD
 
 *Document Version: 1.0.0*
 *Generated: 2026-01-25*
-*Pipeline Version: 3.0.0*
 *Git SHA: [Embedded at runtime]*
