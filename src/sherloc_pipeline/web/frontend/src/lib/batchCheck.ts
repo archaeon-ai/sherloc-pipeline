@@ -16,7 +16,9 @@ export function risingBaselineLine(rb: RisingBaselineCheck): string {
 }
 
 export function gateLine(g: BatchGate): string {
-  return `${g.name}: ${num(g.value, g.name.startsWith('fit R') ? 3 : 2)} (minimum ${g.threshold}): ${g.passes ? 'passes' : 'fails'}`;
+  const limit = g.comparison === '>' ? `must exceed ${g.threshold}` : `minimum ${g.threshold}`;
+  const value = g.value === null && g.note ? g.note : num(g.value, g.name.startsWith('fit R') ? 3 : 2);
+  return `${g.name}: ${value} (${limit}): ${g.passes ? 'passes' : 'fails'}`;
 }
 
 export function bandLine(b: BandBatchCheck): string {

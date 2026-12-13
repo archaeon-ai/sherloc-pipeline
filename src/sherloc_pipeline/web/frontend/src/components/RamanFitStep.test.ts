@@ -11,8 +11,9 @@ const CHECK: HydrationBatchCheck = {
   outcome: 'not_assessed',
   summary: 'The batch would not assess hydration at this point.',
   rising_baseline: { status: 'flagged', rise_rel: 1.4, rise_noise: 8, b_lowA: 1, rr_cut: 0.923, rise_noise_min: 2, note: '' },
-  prefit_snr: { name: 'pre-fit signal-to-noise', value: 9, threshold: 2, passes: true },
-  r2: { name: 'fit R²', value: 0.8, threshold: 0.25, passes: true },
+  prefit_snr: { name: 'pre-fit signal-to-noise', value: 9, threshold: 2, comparison: '>=', passes: true, note: '' },
+  r2: { name: 'fit R²', value: 0.8, threshold: 0.25, comparison: '>=', passes: true, note: '' },
+  r2_storage_floor: { name: 'fit R² storage floor', value: 0.8, threshold: 0, comparison: '>', passes: true, note: '' },
   bands: [{ center_cm1: 3400, kept: false, reasons: [] }],
   setting_differences: [],
   input_note: 'The rules read the row the Workbench fitted.',
@@ -49,6 +50,7 @@ describe('RamanFitStep hydration batch rules', () => {
     const text = getByTestId('hydration-batch-check').textContent!;
     expect(text).toContain('would not assess hydration');
     expect(text).toContain('Rising baseline: flagged');
+    expect(text).toContain('fit R² storage floor: 0.800 (must exceed 0): passes');
     expect(text).toContain('does not record whether the batch assessed');
     expect(applied).toHaveBeenCalledTimes(1);  // warn and mark: the fit is still applied
   });

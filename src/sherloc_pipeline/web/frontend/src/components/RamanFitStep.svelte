@@ -276,6 +276,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
             <li>{risingBaselineLine(batchCheck.rising_baseline)}</li>
             <li>{gateLine(batchCheck.prefit_snr)}</li>
             <li>{gateLine(batchCheck.r2)}</li>
+            <li>{gateLine(batchCheck.r2_storage_floor)}</li>
             {#each batchCheck.bands as band}
               <li>{bandLine(band)}</li>
             {/each}

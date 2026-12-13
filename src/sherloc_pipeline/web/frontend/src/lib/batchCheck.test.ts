@@ -23,7 +23,12 @@ describe('batch rules lines', () => {
   });
 
   it('formats gates and bands', () => {
-    expect(gateLine({ name: 'fit R²', value: 0.2, threshold: 0.25, passes: false })).toBe('fit R²: 0.200 (minimum 0.25): fails');
+    expect(gateLine({ name: 'fit R²', value: 0.2, threshold: 0.25, comparison: '>=', passes: false, note: '' }))
+      .toBe('fit R²: 0.200 (minimum 0.25): fails');
+    expect(gateLine({ name: 'fit R² storage floor', value: 0.25, threshold: 0.25, comparison: '>', passes: false, note: '' }))
+      .toBe('fit R² storage floor: 0.250 (must exceed 0.25): fails');
+    expect(gateLine({ name: 'pre-fit signal-to-noise', value: null, threshold: 2, comparison: '>=', passes: false, note: 'only 9 channel(s)' }))
+      .toBe('pre-fit signal-to-noise: only 9 channel(s) (minimum 2): fails');
     expect(bandLine({ center_cm1: 2900, kept: false, reasons: ['center outside 3000-3900 cm-1'] }))
       .toBe('Band at 2900 cm⁻¹: not stored (center outside 3000-3900 cm-1)');
     expect(bandLine({ center_cm1: 3400, kept: true, reasons: [] })).toBe('Band at 3400 cm⁻¹: the batch would store it');

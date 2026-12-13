@@ -733,10 +733,11 @@ The rules, in the batch's order:
    subtraction. Send that row as `unbaselined_intensity` (same length as `wavenumber`) when the
    posted `intensity` has a baseline subtracted; without it the posted row is used. A flagged point
    is not assessed by the batch.
-2. **Pre-fit signal-to-noise** (`prefit_snr`, threshold `fitting.hydration_prefit_min_snr`). Below it
-   the batch does not fit the point.
-3. **Fit R²** (`r2`, threshold the larger of `fitting.hydration_r2_min` and
-   `fitting.posthoc_filters.r2_min`).
+2. **Pre-fit gate** (`prefit_snr`). The batch does not fit a point with fewer than 10 channels in
+   the hydration fit range (no value; `note` says so), nor one whose signal-to-noise ratio is
+   below `fitting.hydration_prefit_min_snr`.
+3. **Fit R²**: `r2`, at least `fitting.hydration_r2_min`; then `r2_storage_floor`, which R² must
+   exceed (`fitting.posthoc_filters.r2_min`). Each gate carries `comparison` (`>=` or `>`).
 4. **Per band** (`bands`, in the order of `peaks`): `kept`, and `reasons` for a band the batch would
    not store: center outside `fitting.hydration_center_range`, the sharpness test, SNR below
    `fitting.store_min_snr`, FWHM below `fitting.reviewable_fwhm_min_cm1`.

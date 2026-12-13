@@ -276,7 +276,10 @@ export interface BatchGate {
   name: string;
   value: number | null;
   threshold: number;
+  // '>=': at least the threshold; '>': must exceed it.
+  comparison: '>=' | '>';
   passes: boolean;
+  note: string;
 }
 
 export interface BandBatchCheck {
@@ -291,6 +294,7 @@ export interface HydrationBatchCheck {
   rising_baseline: RisingBaselineCheck;
   prefit_snr: BatchGate;
   r2: BatchGate;
+  r2_storage_floor: BatchGate;
   bands: BandBatchCheck[];
   setting_differences: string[];
   input_note: string;
