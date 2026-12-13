@@ -756,6 +756,9 @@ SNR, fit R², assignment, `kept_by`, `aicc_gain`, `step_p`, `fwhm_at_cap`, `cr_m
 domains are returned. `assessment_recorded` is false: the database has no per-point record of
 whether a domain was assessed, so a point the batch did not assess and a point where it found no
 band both return no rows. The rising-baseline flag is written to `R1_hydration_summary.csv` only.
+On a database held at a revision before those columns were added (the public tier may run at
+`b7e4f3a9c1d2`), the route selects only the columns the table has; `unavailable_fields` lists the
+missing ones, which are null in every band. At the current head it is empty.
 
 ## See Also
 

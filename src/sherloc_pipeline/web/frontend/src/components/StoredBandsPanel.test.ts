@@ -35,6 +35,27 @@ describe('StoredBandsPanel', () => {
     expect((container.querySelector('#sb-draw') as HTMLSelectElement).value).toBe('hydration');
   });
 
+  it('names the fields the database does not record', async () => {
+    getStoredBands.mockResolvedValue({
+      ...RESPONSE,
+      unavailable_fields: ['cr_mask_review', 'kept_by', 'aicc_gain', 'step_p', 'fwhm_at_cap'],
+      bands: [{ ...RESPONSE.bands[0], kept_by: null, aicc_gain: null, step_p: null, fwhm_at_cap: null, cr_mask_review: null }],
+    });
+    const { getByTestId } = render(StoredBandsPanel, { props: { scanId: 'scan-1', pointIdx: 4 } });
+    await waitFor(() => expect(getByTestId('stored-bands-unavailable').textContent).toContain(
+      'does not record cr_mask_review, kept_by, aicc_gain, step_p, fwhm_at_cap'));
+    const text = getByTestId('stored-bands-panel').textContent!;
+    expect(text).toContain('hydration: 1 stored band');
+    expect(text).not.toContain('kept by');
+  });
+
+  it('adds no such line when every field is recorded', async () => {
+    getStoredBands.mockResolvedValue({ ...RESPONSE, unavailable_fields: [] });
+    const { getByTestId, queryByTestId } = render(StoredBandsPanel, { props: { scanId: 'scan-1', pointIdx: 4 } });
+    await waitFor(() => expect(getByTestId('stored-bands-panel').textContent).toContain('hydration: 1 stored band'));
+    expect(queryByTestId('stored-bands-unavailable')).toBeNull();
+  });
+
   it('shows nothing on an average view', () => {
     const { queryByTestId } = render(StoredBandsPanel, { props: { scanId: 'scan-1', pointIdx: null } });
     expect(queryByTestId('stored-bands-panel')).toBeNull();
