@@ -11,10 +11,11 @@ The rules, in the batch's order:
 
 1. the rising-baseline rule (``core.rising_baseline``), read from the row
    before any baseline subtraction; a flagged point is not assessed;
-2. the pre-fit signal-to-noise gate (``hydration_prefit_min_snr``); a point
-   below it is not fitted;
-3. the point R2 gate (``hydration_r2_min``) and the store's R2 floor
-   (``posthoc_filters.r2_min``, R2 must exceed it);
+2. the pre-fit gate: at least 10 channels in the hydration fit range, then a
+   signal-to-noise ratio of at least ``hydration_prefit_min_snr``; a point
+   that fails either is not fitted;
+3. the point R2 gate (R2 at least ``hydration_r2_min``) and the store's R2 floor
+   (R2 must exceed ``posthoc_filters.r2_min``);
 4. per band: the center range and the sharpness test of the batch worker,
    then the store's gates (``_PersistGate``: SNR at least ``store_min_snr``,
    FWHM at least ``reviewable_fwhm_min_cm1``, sharpness, center range).
@@ -44,6 +45,10 @@ from sherloc_pipeline.web.schemas import (
 
 #: The batch worker's endpoint-averaging width for the hydration seed signal.
 _N_EDGE = 5
+
+#: The batch worker does not fit a point with fewer channels than this in the hydration
+#: fit range (``services.fitting._fit_point_hydration``).
+_MIN_HYDRATION_CHANNELS = 10
 
 STORE_NOTE = (
     "The store does not record whether the batch assessed hydration at a point. "
@@ -131,22 +136,35 @@ def hydration_batch_check(
     rb = _rising_baseline(config, x, y_unbaselined)
 
     # 2. Pre-fit signal-to-noise gate, as the batch worker computes it on its fit input.
+    # The worker first requires enough channels in the fit range; with fewer it does not fit.
     oh_mask = (x >= roi[0]) & (x <= roi[1])
+    n_oh = int(np.count_nonzero(oh_mask))
     prefit_value: Optional[float] = None
-    prefit_pass = True
-    if np.count_nonzero(oh_mask) >= 10:
+    prefit_note = ""
+    if n_oh < _MIN_HYDRATION_CHANNELS:
+        prefit_pass = False
+        prefit_note = (f"only {n_oh} channel(s) in {_fmt(roi[0])}-{_fmt(roi[1])} cm-1; the batch needs "
+                       f"{_MIN_HYDRATION_CHANNELS} to fit")
+    else:
+        prefit_pass = True
         y_bl = hydration_seed_signal(y_fit_input[oh_mask], _N_EDGE)
         window = fit_cfg.get("hydration_noise_window", (2000.0, 2100.0))
         noise = hydration_noise(x, y_fit_input, window, x[oh_mask], y_bl)
         if noise > 0:
             prefit_value = float(np.max(y_bl)) / noise
             prefit_pass = prefit_value >= prefit_min
-    prefit = BatchGateDTO(name="pre-fit signal-to-noise", value=prefit_value, threshold=prefit_min, passes=prefit_pass)
+        else:
+            prefit_note = "noise is zero; the batch applies no pre-fit gate then"
+    prefit = BatchGateDTO(name="pre-fit signal-to-noise", value=prefit_value, threshold=prefit_min,
+                          passes=prefit_pass, note=prefit_note)
 
-    # 3. Point R2: the worker's gate, then the store's floor (R2 must exceed it).
+    # 3. Point R2: the worker's gate (at least hydration_r2_min), then the store's floor
+    #    (R2 must exceed posthoc_filters.r2_min).
     r2 = float(fit_result.r2)
-    r2_pass = r2 >= r2_min and r2 > r2_floor
-    r2_gate = BatchGateDTO(name="fit R²", value=r2, threshold=max(r2_min, r2_floor), passes=r2_pass)
+    r2_gate = BatchGateDTO(name="fit R²", value=r2, threshold=r2_min, passes=r2 >= r2_min)
+    r2_floor_gate = BatchGateDTO(name="fit R² storage floor", value=r2, threshold=r2_floor, comparison=">",
+                                 passes=r2 > r2_floor)
+    r2_pass = r2_gate.passes and r2_floor_gate.passes
 
     # 4. Per band: the worker's center range and sharpness test, then the store's gates.
     gate = _PersistGate(
@@ -180,13 +198,17 @@ def hydration_batch_check(
             "The batch would not assess hydration at this point: its baseline rises steeply below "
             f"{_fmt(_rb_range_hi(config))} cm-1 (rising-baseline rule), so it stores no hydration band here.")
     elif not prefit_pass:
-        outcome, summary = "not_fitted", (
-            f"The batch would not fit hydration at this point: the pre-fit signal-to-noise ratio "
-            f"{prefit_value:.2f} is below {_fmt(prefit_min)}.")
-    elif not r2_pass:
+        reason = prefit_note if prefit_value is None else (
+            f"the pre-fit signal-to-noise ratio {prefit_value:.2f} is below {_fmt(prefit_min)}")
+        outcome, summary = "not_fitted", f"The batch would not fit hydration at this point: {reason}."
+    elif not r2_gate.passes:
         outcome, summary = "no_band", (
             f"The batch would store no hydration band from this fit: R² {r2:.3f} is below the batch's "
-            f"minimum {_fmt(max(r2_min, r2_floor))}.")
+            f"minimum {_fmt(r2_min)}.")
+    elif not r2_floor_gate.passes:
+        outcome, summary = "no_band", (
+            f"The batch would store no hydration band from this fit: R² {r2:.3f} does not exceed the "
+            f"storage floor {_fmt(r2_floor)}.")
     elif n_kept == 0:
         outcome, summary = "no_band", (
             "The batch would store no hydration band from this fit: each band fails a rule listed below."
@@ -209,6 +231,7 @@ def hydration_batch_check(
     )
     return HydrationBatchCheckDTO(
         outcome=outcome, summary=summary, rising_baseline=rb, prefit_snr=prefit, r2=r2_gate,
+        r2_storage_floor=r2_floor_gate,
         bands=bands, setting_differences=differences, input_note=input_note, store_note=STORE_NOTE,
     )
 

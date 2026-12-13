@@ -167,3 +167,60 @@ def test_rule_off_in_configuration():
                                   fit_range=[2800, 3900], fwhm_bounds=[50, 300], max_peaks=2)
     assert check.rising_baseline.status == "off"
     assert check.outcome == "stored"
+
+
+def test_r2_at_the_worker_minimum_passes_and_at_the_storage_floor_fails():
+    """The worker needs R2 >= hydration_r2_min; the store needs R2 > posthoc_filters.r2_min."""
+    cfg = copy.deepcopy(load_config())
+    y = _spectra()["0"]
+    at_min = hydration_batch_check(cfg, X, y, y, SimpleNamespace(peaks=[_peak(3400.0, 5.0)], r2=0.25),
+                                   fit_range=[2800, 3900], fwhm_bounds=[50, 300], max_peaks=2)
+    assert at_min.r2.passes and at_min.r2.comparison == ">=" and at_min.outcome == "stored"
+    cfg.fitting = {**cfg.fitting, "posthoc_filters": {**cfg.fitting["posthoc_filters"], "r2_min": 0.25}}
+    at_floor = hydration_batch_check(cfg, X, y, y, SimpleNamespace(peaks=[_peak(3400.0, 5.0)], r2=0.25),
+                                     fit_range=[2800, 3900], fwhm_bounds=[50, 300], max_peaks=2)
+    assert at_floor.r2.passes
+    assert not at_floor.r2_storage_floor.passes and at_floor.r2_storage_floor.comparison == ">"
+    assert at_floor.outcome == "no_band" and "does not exceed the storage floor 0.25" in at_floor.summary
+
+
+def _sparse_axis():
+    """A dense noise window and a strong band, but only nine channels in 2800-3900 cm-1."""
+    rng = np.random.default_rng(11)
+    x = np.concatenate([np.arange(1900.0, 2300.0, 5.0), np.linspace(2850.0, 3850.0, 9)])
+    y = 100.0 + rng.normal(0.0, 1.0, size=x.size) + 400.0 * np.exp(-0.5 * ((x - 3400.0) / 150.0) ** 2)
+    return x, y
+
+
+def test_too_few_hydration_channels_is_not_fitted_as_in_the_batch(tmp_path):
+    from sherloc_pipeline.services.fitting import _fit_point_hydration
+
+    x, y = _sparse_axis()
+    fit_cfg = copy.deepcopy(load_config()).fitting
+    roi = (2800.0, 3900.0)
+    mask = (x >= roi[0]) & (x <= roi[1])
+    assert int(mask.sum()) == 9
+    batch = _fit_point_hydration({"point_idx": 0, "y": y}, x=x, fit_cfg_oh=dict(fit_cfg), oh_roi=roi, oh_plot=roi,
+                                 oh_mask=mask, plot_mask_oh=mask, n_edge=5, prefit_min_snr=2.0, r2_min=0.25,
+                                 center_lo=3000.0, center_hi=3900.0, out_dir=str(tmp_path),
+                                 sol="1", target="sample", scan="scan")
+    assert batch["summary_row"]["oh_detected"] is False and batch["summary_row"]["oh_r2"] == ""
+
+    # A band the store's gates would otherwise keep: the channel count alone must stop it.
+    check = hydration_batch_check(copy.deepcopy(load_config()), x, y, y,
+                                  SimpleNamespace(peaks=[_peak(3400.0, 50.0)], r2=0.99),
+                                  fit_range=list(roi), fwhm_bounds=[50, 300], max_peaks=2)
+    assert check.outcome == "not_fitted" and not check.prefit_snr.passes
+    assert check.prefit_snr.value is None and "only 9 channel(s)" in check.prefit_snr.note
+    assert not check.bands[0].kept
+
+
+@pytest.mark.asyncio
+async def test_route_reports_a_sparse_axis_as_not_fitted(shipped_fit_client):
+    x, y = _sparse_axis()
+    response = await shipped_fit_client.post("/api/process/fit", json={
+        "wavenumber": x.tolist(), "intensity": y.tolist(), "params": {"fitting": PRESET}})
+    assert response.status_code == 200, response.text
+    check = response.json()["hydration_batch_check"]
+    assert check["outcome"] == "not_fitted"
+    assert not any(b["kept"] for b in check["bands"])

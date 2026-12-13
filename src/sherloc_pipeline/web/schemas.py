@@ -519,12 +519,18 @@ class RisingBaselineCheckDTO(BaseModel):
 
 
 class BatchGateDTO(BaseModel):
-    """One point-level batch gate: its value, threshold and result."""
+    """One point-level batch gate: its value, threshold and result.
+
+    ``comparison`` is how the value must compare with the threshold to pass: ``">="`` (at
+    least) or ``">"`` (must exceed). ``note`` says why there is no value, when there is none.
+    """
 
     name: str
     value: Optional[float] = None
     threshold: float
+    comparison: Literal[">=", ">"] = ">="
     passes: bool
+    note: str = ""
 
 
 class BandBatchCheckDTO(BaseModel):
@@ -543,6 +549,7 @@ class HydrationBatchCheckDTO(BaseModel):
     rising_baseline: RisingBaselineCheckDTO
     prefit_snr: BatchGateDTO
     r2: BatchGateDTO
+    r2_storage_floor: BatchGateDTO
     bands: List[BandBatchCheckDTO]
     setting_differences: List[str] = Field(default_factory=list)
     input_note: str
