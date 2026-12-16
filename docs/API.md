@@ -730,8 +730,9 @@ The hydration fit models Gaussians plus a straight line over the fit range. `bas
 line, and `corrected` is the posted row minus it. `residual` and `r_squared` describe the line plus
 the bands returned in `peaks`: a component the fit dropped (below `fitting.min_amp` or the display
 signal-to-noise `fitting.min_display_snr`, or merged into a neighbor) is not in the model. With no
-band returned, `r_squared` is null. Each band's `fit_quality` is the same `r_squared`. The fit's own
-R² over all its components, which the batch's gates use, is `hydration_batch_check.r2.value`.
+band returned, `r_squared` is null. Each band's `fit_quality` is the same `r_squared`, and its
+`quality` is judged on it. The fit's own R² over all its components, which the batch's gates use, is
+`hydration_batch_check.r2.value`.
 
 The rules, in the batch's order:
 
