@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spectrum it was fitted to, and nothing in the interface related the stored bands to an
   interactive fit of the same point (issue #277). A link's `domain=` still starts the fit step in
   that domain but no longer draws stored bands. The `stored-bands` API route is unchanged.
+- **Workbench batch-rules box hidden.** The "Batch rules at this point" box under a hydration fit
+  (added in 7.1.4) is hidden until the Workbench can relate fit results to the batch more clearly
+  (issue #277). The hydration fit no longer sends `unbaselined_intensity`, which only the box used;
+  the fit is unchanged, and the API still accepts that field and returns `hydration_batch_check`.
 
 ### Fixed
 

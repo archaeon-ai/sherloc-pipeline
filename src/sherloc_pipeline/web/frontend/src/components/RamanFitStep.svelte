@@ -76,6 +76,10 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   let error = '';
   let lastNPeaks: number | null = null;
   let lastRSquared: number | null = null;
+  // The batch-rules box under a hydration fit is hidden (issue #277). While it is
+  // hidden the fit no longer sends the row before the baseline step, which only
+  // the box used; the server still returns `hydration_batch_check`.
+  const SHOW_BATCH_CHECK = false;
   let batchCheck: HydrationBatchCheck | null = null;
   let batchCheckGeneration = -1;
   // A check belongs to the input it was computed on: drop it when the input or domain changes.
@@ -129,7 +133,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     fitting = true;
     error = '';
     batchCheck = null;
-    const unbaselined = domain === 'hydration' ? unbaselinedIntensity : null;
+    const unbaselined = SHOW_BATCH_CHECK && domain === 'hydration' ? unbaselinedIntensity : null;
     try {
       const result = await postFit({
         wavenumber: xData,
@@ -268,7 +272,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
         {/if}
       </button>
 
-      {#if batchCheck}
+      {#if SHOW_BATCH_CHECK && batchCheck}
         <div class="batch-check" class:batch-check-warn={batchCheck.outcome !== 'stored'} data-testid="hydration-batch-check">
           <div class="batch-check-title">Batch rules at this point</div>
           <div class="batch-check-summary">{batchCheck.summary}</div>

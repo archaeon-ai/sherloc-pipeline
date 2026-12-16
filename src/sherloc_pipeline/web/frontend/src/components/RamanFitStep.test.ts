@@ -30,29 +30,25 @@ function response(check: HydrationBatchCheck | null): FitResponse {
   };
 }
 
-describe('RamanFitStep hydration batch rules', () => {
+describe('RamanFitStep hydration batch rules (hidden)', () => {
   beforeEach(() => postFit.mockReset());
 
-  it('sends the row before the baseline step and shows what the batch would do, keeping the fit', async () => {
+  it('hides the batch-rules box under a hydration fit and keeps the fit (issue #277)', async () => {
     postFit.mockResolvedValue(response(CHECK));
-    const unbaselined = [5, 6, 7, 8];
-    const { getByText, getByTestId, component } = render(RamanFitStep, {
-      props: { wavenumber: [2800, 3000, 3200, 3400], intensity: [1, 1, 1, 1], unbaselinedIntensity: unbaselined,
+    const { getByText, queryByTestId, component } = render(RamanFitStep, {
+      props: { wavenumber: [2800, 3000, 3200, 3400], intensity: [1, 1, 1, 1], unbaselinedIntensity: [5, 6, 7, 8],
                initialDomain: 'hydration', collapsed: false },
     });
     const applied = vi.fn();
     component.$on('apply', applied);
     await fireEvent.click(getByText('Fit Spectrum'));
-    await waitFor(() => expect(getByTestId('hydration-batch-check')).toBeTruthy());
+    await waitFor(() => expect(applied).toHaveBeenCalledTimes(1));
     const body = postFit.mock.calls[0][0];
-    expect(body.unbaselined_intensity).toBe(unbaselined);
     expect(body.params.fitting.domain).toBe('hydration');
-    const text = getByTestId('hydration-batch-check').textContent!;
-    expect(text).toContain('would not assess hydration');
-    expect(text).toContain('Rising baseline: flagged');
-    expect(text).toContain('fit R² storage floor: 0.800 (must exceed 0): passes');
-    expect(text).toContain('does not record whether the batch assessed');
-    expect(applied).toHaveBeenCalledTimes(1);  // warn and mark: the fit is still applied
+    // The row before the baseline step fed only the hidden box, so it is not sent.
+    expect(body.unbaselined_intensity).toBeUndefined();
+    expect(queryByTestId('hydration-batch-check')).toBeNull();
+    expect(document.body.textContent).not.toContain('Batch rules at this point');
   });
 
   it('does not send the row for other domains and shows no box', async () => {
