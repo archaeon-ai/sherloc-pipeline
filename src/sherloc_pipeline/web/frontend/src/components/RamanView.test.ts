@@ -462,3 +462,36 @@ it('renders R2 channel annotations on the active wavelength axis', async () => {
   expect(layout.xaxis2.range).toEqual([640, 4200]);
   expect(layout.xaxis2.autorange).toBe(false);
 });
+
+describe('RamanView hydration fit drawing', () => {
+  const wavenumber = Array.from({ length: 401 }, (_, i) => 640 + i * 10);   // 640..4640
+  const line = wavenumber.map((x) => (x >= 2800 && x <= 3900 ? 100 + 0.1 * (x - 2800) : 0));
+  const intensity = wavenumber.map((x, i) => line[i] + 5);
+
+  it('draws a hydration band on the fitted line and the residual over the fit range only', async () => {
+    render(RamanView, {
+      props: {
+        wavenumber, intensity, rawIntensity: intensity, stage: 'raman_fitted',
+        baseline: line, baselineRange: [2800, 3900], fitRange: [2800, 3900],
+        fitCurve: line, residual: wavenumber.map(() => 5), showResidual: true,
+        peaks: [fakePeak({ center_cm1: 3400, amplitude: 50, fwhm_cm1: 200, fit_modality: 'hydration',
+                           mineral_assignment: 'OH_stretch' })],
+      },
+    });
+    await flush();
+    const traces = lastTraces() as Array<{ name?: string; x?: number[]; y?: number[] }>;
+    const band = traces.find((t) => t.name === 'OH_stretch')!;
+    // Each drawn point is the Gaussian plus the line under it.
+    const sigma = 200 / (2 * Math.sqrt(2 * Math.log(2)));
+    band.x!.forEach((x, j) => {
+      const gaussian = 50 * Math.exp(-0.5 * ((x - 3400) / sigma) ** 2);
+      expect(band.y![j] - gaussian).toBeCloseTo(100 + 0.1 * (x - 2800), 6);
+    });
+    // The curve stays between the first and last channels in the fit range.
+    expect(Math.max(...band.x!)).toBeLessThanOrEqual(3900);
+    expect(Math.min(...band.x!)).toBeGreaterThanOrEqual(2800);
+    const residual = traces.find((t) => t.name === 'residual')!;
+    expect(Math.min(...residual.x!)).toBeGreaterThanOrEqual(2800);
+    expect(Math.max(...residual.x!)).toBeLessThanOrEqual(3900);
+  });
+});

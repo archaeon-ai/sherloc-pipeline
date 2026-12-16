@@ -1,4 +1,17 @@
 <script lang="ts">
+  // Linear interpolation of ys (on the ascending or descending axis xs) at x.
+  function interpolate(xs: number[], ys: number[], x: number): number {
+    const n = xs.length;
+    if (n === 0) return 0;
+    const asc = xs[n - 1] >= xs[0];
+    for (let i = 0; i < n - 1; i++) {
+      const x0 = xs[i], x1 = xs[i + 1];
+      if ((asc && x >= x0 && x <= x1) || (!asc && x <= x0 && x >= x1)) {
+        return x1 === x0 ? ys[i] : ys[i] + (ys[i + 1] - ys[i]) * (x - x0) / (x1 - x0);
+      }
+    }
+    return (asc ? x < xs[0] : x > xs[0]) ? ys[0] : ys[n - 1];
+  }
   import { onMount, afterUpdate, onDestroy, createEventDispatcher } from 'svelte';
   import type { AnomalousPixel, Peak } from '../lib/types';
   import { buildPeakElements } from '../lib/spectrumLabels';
@@ -357,8 +370,12 @@
         const a = peak.amplitude;
         const color = peakColors[pi % peakColors.length];
         // Generate curve over ±4*FWHM around center
-        const lo = Math.max(c - 4 * peak.fwhm_cm1, fitRange ? fitRange[0] : 640);
-        const hi = Math.min(c + 4 * peak.fwhm_cm1, fitRange ? fitRange[1] : 4200);
+        // A hydration band is fitted on a straight line over the fit range: draw it on that
+        // line, and only between the first and last channels the fit used.
+        const onLine = peak.fit_modality === 'hydration' && baseline !== null && baseline.length === wavenumber.length;
+        const fitted = onLine && fitRange ? wavenumber.filter((x) => x >= fitRange![0] && x <= fitRange![1]) : [];
+        const lo = Math.max(c - 4 * peak.fwhm_cm1, fitted.length ? Math.min(...fitted) : fitRange ? fitRange[0] : 640);
+        const hi = Math.min(c + 4 * peak.fwhm_cm1, fitted.length ? Math.max(...fitted) : fitRange ? fitRange[1] : 4200);
         const nPts = 200;
         const step = (hi - lo) / nPts;
         const pX: number[] = [];
@@ -368,7 +385,7 @@
           pX.push(xj);
           // Gaussian: a * exp(-0.5 * ((x - c) / sigma)^2)
           const z = (xj - c) / sigma;
-          pY.push(a * Math.exp(-0.5 * z * z));
+          pY.push(a * Math.exp(-0.5 * z * z) + (onLine ? interpolate(wavenumber, baseline!, xj) : 0));
         }
         traces.push({
           x: pX,
@@ -491,9 +508,13 @@
 
     if (showResidual && showOverlayResidual && residual) {
       // Subplot: main spectrum + residual below
+      // The residual exists only where the model was fitted: draw it over the fit range.
+      const residualIdx = fitRange
+        ? wavenumber.map((x, i) => ({ x, i })).filter(({ x }) => x >= fitRange![0] && x <= fitRange![1]).map(({ i }) => i)
+        : wavenumber.map((_, i) => i);
       const residualTrace: Plotly.Data = {
-        x: xData,
-        y: residual,
+        x: residualIdx.map((i) => xData[i]),
+        y: residualIdx.map((i) => residual[i]),
         type: 'scatter',
         mode: 'lines',
         name: 'residual',

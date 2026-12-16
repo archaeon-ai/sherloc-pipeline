@@ -611,7 +611,7 @@ it.each(['processing chain', 'fitting workspace'])('renders hydration controls i
   expect.soft(ui.queryByRole('combobox', { name: /Model Selection/i })).not.toBeInTheDocument();
 });
 
-it('keeps the joint hydration baseline in the fitted snapshot', async () => {
+it('draws a hydration fit on the posted spectrum: line as baseline, line plus Gaussians as fit', async () => {
   const wavenumber = [2800, 3075, 3350, 3625, 3900];
   vi.spyOn(api, 'postBaseline').mockResolvedValue({
     schema_version: '1', raw: INTENSITY_A, wavenumber,
@@ -638,7 +638,14 @@ it('keeps the joint hydration baseline in the fitted snapshot', async () => {
     params: expect.objectContaining({ fitting: expect.objectContaining({ model_selection: 'aicc', max_peaks: 2 }) }),
   }));
   await waitFor(() => expect(stateUpdate.mock.calls.at(-1)![0].stage).toBe('raman_fitted'));
-  expect(stateUpdate.mock.calls.at(-1)![0].artifacts.baseline).toEqual(INTENSITY_A);
+  const fitted = stateUpdate.mock.calls.at(-1)![0];
+  // Nothing is subtracted: the processed trace is the row the fit was given.
+  expect(fitted.raman.intensity).toEqual([1, 2, 3, 4, 5]);
+  // The fitted line is the baseline, over the fit range only.
+  expect(fitted.artifacts.baseline).toEqual([1, 2, 3, 4, 5]);
+  expect(fitted.artifacts.baselineRange).toEqual([2800, 3900]);
+  // The fit is line plus Gaussians (no Gaussians here, so the line).
+  expect(fitted.artifacts.fitCurve).toEqual([1, 2, 3, 4, 5]);
 });
 
 describe('Workbench peak fit model selection', () => {
