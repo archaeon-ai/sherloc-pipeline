@@ -76,14 +76,16 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   let error = '';
   let lastNPeaks: number | null = null;
   let lastRSquared: number | null = null;
-  // The batch-rules box under a hydration fit is hidden (issue #277). While it is
-  // hidden the fit no longer sends the row before the baseline step, which only
-  // the box used; the server still returns `hydration_batch_check`.
+  // The batch-rules box under a hydration fit is hidden (issue #277); the server
+  // still returns `hydration_batch_check`.
   const SHOW_BATCH_CHECK = false;
+  // Set when a hydration fit is refused because the rising-baseline rule flags the point.
+  let refused = '';
   let batchCheck: HydrationBatchCheck | null = null;
   let batchCheckGeneration = -1;
   // A check belongs to the input it was computed on: drop it when the input or domain changes.
   $: if (batchCheck && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) batchCheck = null;
+  $: if (refused && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) refused = '';
 
   $: isFluor = domain === 'fluorescence';
   $: unitLabel = domainDefaults[domain]?.unit ?? 'cm⁻¹';
@@ -132,8 +134,10 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     };
     fitting = true;
     error = '';
+    refused = '';
     batchCheck = null;
-    const unbaselined = SHOW_BATCH_CHECK && domain === 'hydration' ? unbaselinedIntensity : null;
+    // The rising-baseline rule reads the row before the baseline step.
+    const unbaselined = domain === 'hydration' ? unbaselinedIntensity : null;
     try {
       const result = await postFit({
         wavenumber: xData,
@@ -149,6 +153,15 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
         },
       });
       if (gen !== inputGeneration || inputIntensity !== intensity) return;
+      // As in the batch, a point the rising-baseline rule flags is not assessed for
+      // hydration: no fit is applied and no band is reported.
+      if (domain === 'hydration' && result.hydration_batch_check?.rising_baseline.status === 'flagged') {
+        refused = 'Rising baseline: hydration not assessed.';
+        batchCheckGeneration = gen;
+        lastNPeaks = null;
+        lastRSquared = null;
+        return;
+      }
       lastNPeaks = result.n_peaks;
       lastRSquared = result.r_squared;
       batchCheck = result.hydration_batch_check ?? null;
@@ -205,6 +218,9 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     <div class="step-body">
       {#if error}
         <div class="step-error">{error}</div>
+      {/if}
+      {#if refused}
+        <div class="step-refused" data-testid="hydration-refused">{refused}</div>
       {/if}
 
       <div class="param-group">
@@ -403,6 +419,11 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   .fit-btn {
     width: 100%;
     margin-top: 4px;
+  }
+
+  .step-refused {
+    font-size: 0.8rem;
+    color: var(--color-text-secondary);
   }
 
   .batch-check {

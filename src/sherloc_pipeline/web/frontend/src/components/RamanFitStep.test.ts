@@ -33,8 +33,25 @@ function response(check: HydrationBatchCheck | null): FitResponse {
 describe('RamanFitStep hydration batch rules (hidden)', () => {
   beforeEach(() => postFit.mockReset());
 
-  it('hides the batch-rules box under a hydration fit and keeps the fit (issue #277)', async () => {
+  it('refuses a hydration fit at a point the rising-baseline rule flags, as the batch does', async () => {
     postFit.mockResolvedValue(response(CHECK));
+    const { getByText, getByTestId, queryByTestId, component } = render(RamanFitStep, {
+      props: { wavenumber: [2800, 3000, 3200, 3400], intensity: [1, 1, 1, 1], unbaselinedIntensity: [5, 6, 7, 8],
+               initialDomain: 'hydration', collapsed: false },
+    });
+    const applied = vi.fn();
+    component.$on('apply', applied);
+    await fireEvent.click(getByText('Fit Spectrum'));
+    await waitFor(() => expect(getByTestId('hydration-refused')).toBeTruthy());
+    expect(getByTestId('hydration-refused').textContent).toBe('Rising baseline: hydration not assessed.');
+    // The rule reads the row before the baseline step, so that row is sent.
+    expect(postFit.mock.calls[0][0].unbaselined_intensity).toEqual([5, 6, 7, 8]);
+    expect(applied).not.toHaveBeenCalled();
+    expect(queryByTestId('hydration-batch-check')).toBeNull();
+  });
+
+  it('hides the batch-rules box under a hydration fit and keeps the fit (issue #277)', async () => {
+    postFit.mockResolvedValue(response({ ...CHECK, rising_baseline: { ...CHECK.rising_baseline, status: 'not_flagged' } }));
     const { getByText, queryByTestId, component } = render(RamanFitStep, {
       props: { wavenumber: [2800, 3000, 3200, 3400], intensity: [1, 1, 1, 1], unbaselinedIntensity: [5, 6, 7, 8],
                initialDomain: 'hydration', collapsed: false },
@@ -45,8 +62,6 @@ describe('RamanFitStep hydration batch rules (hidden)', () => {
     await waitFor(() => expect(applied).toHaveBeenCalledTimes(1));
     const body = postFit.mock.calls[0][0];
     expect(body.params.fitting.domain).toBe('hydration');
-    // The row before the baseline step fed only the hidden box, so it is not sent.
-    expect(body.unbaselined_intensity).toBeUndefined();
     expect(queryByTestId('hydration-batch-check')).toBeNull();
     expect(document.body.textContent).not.toContain('Batch rules at this point');
   });
