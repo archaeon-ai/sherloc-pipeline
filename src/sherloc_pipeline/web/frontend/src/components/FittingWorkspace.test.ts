@@ -42,7 +42,9 @@ describe('Fitting workspace model selection', () => {
 });
 
 describe('Fitting workspace fit R²', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it.each([[0.8, true], [null, false]])('shows the Peak Results R² only when there is one (r_squared=%s)', async (r2, shown) => {
     vi.spyOn(globalThis, 'fetch')

@@ -48,12 +48,17 @@
   export let title: string = '';
   export let height: number = 420;
   export let fitRange: [number, number] | null = null;
+  // Unit of fitRange: a fluorescence fit is made on wavelength (nm).
+  export let fitRangeUnit: 'cm-1' | 'nm' = 'cm-1';
   export let wavelength: number[] | null = null;
   export let region: string = 'R1';
 
   // Use wavelength for x-axis on non-R1 regions
   $: useWavelength = region !== 'R1' && wavelength !== null && wavelength.length > 0;
   $: xData = useWavelength ? wavelength! : wavenumber;
+  // The channel values fitRange is expressed in.
+  $: fitAxis = fitRangeUnit === 'nm' && wavelength !== null && wavelength.length === wavenumber.length
+    ? wavelength : wavenumber;
   $: xUnit = useWavelength ? 'nm' : 'cm\u207B\u00B9';
   $: xLabel = `${useWavelength ? 'Wavelength' : 'Raman Shift'} (${xUnit})`;
 
@@ -245,8 +250,8 @@
       let fitY = fitCurve;
       if (fitRange) {
         const indices: number[] = [];
-        for (let i = 0; i < wavenumber.length; i++) {
-          if (wavenumber[i] >= fitRange[0] && wavenumber[i] <= fitRange[1]) {
+        for (let i = 0; i < fitAxis.length; i++) {
+          if (fitAxis[i] >= fitRange[0] && fitAxis[i] <= fitRange[1]) {
             indices.push(i);
           }
         }
@@ -510,7 +515,7 @@
       // Subplot: main spectrum + residual below
       // The residual exists only where the model was fitted: draw it over the fit range.
       const residualIdx = fitRange
-        ? wavenumber.map((x, i) => ({ x, i })).filter(({ x }) => x >= fitRange![0] && x <= fitRange![1]).map(({ i }) => i)
+        ? fitAxis.map((x, i) => ({ x, i })).filter(({ x }) => x >= fitRange![0] && x <= fitRange![1]).map(({ i }) => i)
         : wavenumber.map((_, i) => i);
       const residualTrace: Plotly.Data = {
         x: residualIdx.map((i) => xData[i]),
@@ -561,8 +566,11 @@
           tickcolor: '#cbd5e1',
           domain: [0, 1],
           anchor: 'y2' as Plotly.YAxisName,
-          range: [640, 4200],
-          autorange: false,
+          // On the wavelength axis the residual shares the spectrum's x range; on the
+          // Raman-shift axis it keeps the Raman range.
+          ...(useWavelength
+            ? { range: mainLayout.xaxis?.range, autorange: mainLayout.xaxis?.autorange ?? true }
+            : { range: [640, 4200], autorange: false }),
         },
         yaxis2: {
           title: { text: 'Residual', font: { size: 12 } },

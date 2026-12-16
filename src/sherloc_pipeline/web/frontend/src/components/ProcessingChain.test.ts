@@ -646,6 +646,29 @@ it('draws a hydration fit on the posted spectrum: line as baseline, line plus Ga
   expect(fitted.artifacts.baselineRange).toEqual([2800, 3900]);
   // The fit is line plus Gaussians (no Gaussians here, so the line).
   expect(fitted.artifacts.fitCurve).toEqual([1, 2, 3, 4, 5]);
+  expect(fitted.artifacts.fitRangeUnit).toBe('cm-1');
+});
+
+it('records a fluorescence fit range in nm', async () => {
+  const wavelength = [270, 285, 305, 330, 360];
+  vi.spyOn(api, 'postFit').mockResolvedValue({
+    schema_version: '1', peaks: [], n_peaks: 0, r_squared: 0.8, wavenumber: wavelength,
+    model_selection_method: 'aicc', corrected: INTENSITY_A, residual: [0, 0, 0, 0, 0], baseline: [0, 0, 0, 0, 0],
+    provenance: { params_used: {}, config_hash: 'synthetic-fit', calibration_version: null,
+      intensity_unit: null, wavenumber_unit: 'nm' },
+  });
+  const stateUpdate = vi.fn();
+  const { container, component } = render(ProcessingChain, {
+    props: { wavenumber: WAVENUMBER_A, wavelength, intensity: INTENSITY_A },
+  });
+  component.$on('stateUpdate', e => stateUpdate(e.detail));
+  const card = getStepCard(container, '4. Peak Fit');
+  await fireEvent.click(card.querySelector('.step-header')!);
+  await fireEvent.change(card.querySelector('#rf-domain')!, { target: { value: 'fluorescence' } });
+  await fireEvent.click(card.querySelector('.btn-primary')!);
+  expect(vi.mocked(api.postFit).mock.calls[0][0].wavenumber).toEqual(wavelength);
+  await waitFor(() => expect(stateUpdate.mock.calls.at(-1)![0].stage).toBe('raman_fitted'));
+  expect(stateUpdate.mock.calls.at(-1)![0].artifacts.fitRangeUnit).toBe('nm');
 });
 
 describe('Workbench peak fit model selection', () => {

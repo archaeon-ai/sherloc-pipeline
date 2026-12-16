@@ -347,6 +347,7 @@
         rSquared: d.rSquared,
         modelSelectionMethod: d.modelSelectionMethod,
         fitRange: d.params.wavenumber_range as [number, number],
+        fitRangeUnit: d.params.domain === 'fluorescence' ? 'nm' : 'cm-1',
       },
       {
         step: 'raman_fit',

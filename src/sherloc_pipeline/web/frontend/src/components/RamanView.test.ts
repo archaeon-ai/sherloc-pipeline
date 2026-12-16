@@ -459,6 +459,29 @@ it('renders R2 channel annotations on the active wavelength axis', async () => {
   expect(traces.find((trace: { name: string }) => trace.name === 'Anomalous pixels (Jakubek et al. 2025, Supplemental Tables S3 and S4) · 1')).toMatchObject({ x: [325], y: [3] });
   expect(traces.find((trace: { name: string }) => trace.name === 'ML-masked (1)').hovertemplate).toContain('nm');
   expect(traces.find((trace: { name: string }) => trace.name === 'fit')).toBeTruthy();
+  // On the wavelength axis the residual subplot shares the spectrum's x range.
+  expect(layout.xaxis2.range).toEqual(layout.xaxis.range);
+  expect(layout.xaxis2.autorange).toBe(layout.xaxis.autorange);
+});
+
+it('draws a fluorescence fit and its residual over the wavelength fit range', async () => {
+  render(RamanView, { region: 'R123', wavenumber: [800, 900, 1000, 1100], wavelength: [270, 285, 305, 360],
+    intensity: [1, 2, 3, 4], stage: 'raman_fitted', fitCurve: [9, 8, 7, 6], residual: [1, 2, 3, 4],
+    showResidual: true, fitRange: [276, 357], fitRangeUnit: 'nm' });
+  await flush();
+  const [, traces, layout] = reactSpy.mock.calls.at(-1)!;
+  const named = (name: string) => traces.find((trace: { name: string }) => trace.name === name);
+  expect(named('fit')).toMatchObject({ x: [285, 305], y: [8, 7] });
+  expect(named('residual')).toMatchObject({ x: [285, 305], y: [2, 3] });
+  expect(layout.xaxis2.range).toEqual(layout.xaxis.range);
+});
+
+it('keeps the Raman range on the residual subplot of the Raman-shift axis', async () => {
+  render(RamanView, { wavenumber: [800, 900, 1000], intensity: [1, 2, 3], stage: 'raman_fitted',
+    fitCurve: [2, 2, 2], residual: [0, 0, 0], showResidual: true, fitRange: [850, 1000] });
+  await flush();
+  const [, traces, layout] = reactSpy.mock.calls.at(-1)!;
+  expect(traces.find((trace: { name: string }) => trace.name === 'residual')).toMatchObject({ x: [900, 1000] });
   expect(layout.xaxis2.range).toEqual([640, 4200]);
   expect(layout.xaxis2.autorange).toBe(false);
 });

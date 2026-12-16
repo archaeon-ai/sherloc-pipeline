@@ -159,7 +159,8 @@
   $: baselineOverlay = (currentState?.artifacts?.baseline as number[] | undefined) ?? null;
   $: appliedBaselineRange =
     (currentState?.artifacts?.baselineRange as [number, number] | undefined) ?? null;
-  $: rSquared = (currentState?.artifacts?.rSquared as number | undefined) ?? null;
+  $: rSquared = currentState?.artifacts?.rSquared ?? null;
+  $: fitRangeUnit = currentState?.artifacts?.fitRangeUnit ?? 'cm-1';
   $: modelMethod = (currentState?.artifacts?.modelSelectionMethod as string | undefined) ?? null;
   $: fitRange = (currentState?.artifacts?.fitRange as [number, number] | undefined) ?? null;
   $: undoAvailable = $undoStack.length > 0;
@@ -799,6 +800,7 @@
                 {selectedPointIdx}
                 nPoints={scan?.n_points ?? 0}
                 {fitRange}
+                {fitRangeUnit}
                 wavelength={spectrum?.wavelength ?? null}
                 region={selectedRegion}
                 {averagingMethod}

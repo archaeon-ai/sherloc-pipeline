@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Workbench plot title follows the selected point.** After opening a link to one point and then
   selecting another, the title kept the first point's number. It now names the selected point.
+- **Workbench fluorescence fit drawn on its wavelength range.** A fluorescence fit's range is in nm,
+  but the Workbench compared it with the Raman-shift values, so the fit curve was not drawn. The fit
+  curve and the residual are now limited to the fit range on the axis the fit was made on, and on
+  the wavelength axis the residual subplot shares the spectrum's x range.
 
 ## [7.1.4] - 2026-12-13
 
