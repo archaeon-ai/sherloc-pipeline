@@ -16,8 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that domain but no longer draws stored bands. The `stored-bands` API route is unchanged.
 - **Workbench batch-rules box hidden.** The "Batch rules at this point" box under a hydration fit
   (added in 7.1.4) is hidden until the Workbench can relate fit results to the batch more clearly
-  (issue #277). The hydration fit no longer sends `unbaselined_intensity`, which only the box used;
-  the fit is unchanged, and the API still accepts that field and returns `hydration_batch_check`.
+  (issue #277). The API still returns `hydration_batch_check`.
+- **Workbench hydration fit refused at a flagged point.** As in the batch, a point that the
+  rising-baseline rule flags is not assessed for hydration: the Workbench applies no fit there and
+  shows "Rising baseline: hydration not assessed." The fit step sends `unbaselined_intensity` so
+  the server can apply the rule.
+- **Workbench hydration fit drawn as fitted.** The hydration fit models Gaussians plus a straight
+  line over the fit range and subtracts nothing. The Workbench now draws the spectrum as posted,
+  the fitted line as the baseline over the fit range, and the line plus the kept bands as the fit;
+  each band's Gaussian is drawn on the line between the first and last fitted channels. The
+  residual is drawn over the fit range only, in every domain.
+- **Hydration fit response describes the curve drawn.** The model, the residual, `r_squared` and
+  each band's `fit_quality` in a hydration fit response now come from the kept bands only:
+  components the fit drops (below the minimum amplitude or display signal-to-noise, or merged into
+  a neighbor) are not drawn. With no band kept, the fit drawn is the line and `r_squared` is null,
+  so no R² is shown. The fit's own R² (all components, the value the batch's hydration gates use)
+  is still returned in `hydration_batch_check.r2`. Batch fits and stored rows are unchanged.
 
 ### Fixed
 
