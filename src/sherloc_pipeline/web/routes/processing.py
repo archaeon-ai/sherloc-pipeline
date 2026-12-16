@@ -330,7 +330,8 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
                     sharpness_ratio=sharpness_ratio,
                     pass_sharpness=getattr(p, "pass_sharpness", None),
                     quality=classify_fit_quality(
-                        r_squared=fit_result.r2,
+                        # Judged on the R2 shown beside it (the drawn curve's, for hydration).
+                        r_squared=drawn_r2 if domain == "hydration" else fit_result.r2,
                         fwhm=p.fwhm,
                         modality=domain,
                         fwhm_bounds=(fit_cfg["fit_fwhm_min_initial_cm1"], fit_cfg["fwhm_max_cm1"]),

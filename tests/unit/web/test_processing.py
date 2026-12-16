@@ -1303,7 +1303,8 @@ async def test_hydration_model_is_the_line_plus_kept_bands(synthetic_fit_client,
     monkeypatch.setattr(processing, "fit_hydration_spectrum", hydration_fit)
     response = await client.post("/api/process/fit", json={
         "wavenumber": x.tolist(), "intensity": y.tolist(),
-        "params": {"fitting": {"domain": "hydration", "wavenumber_range": [2800, 3900]}, "baseline": None},
+        "params": {"fitting": {"domain": "hydration", "wavenumber_range": [2800, 3900],
+                               "fwhm_bounds": [50, 300]}, "baseline": None},
     })
     assert response.status_code == 200, response.text
     result = response.json()
@@ -1318,6 +1319,10 @@ async def test_hydration_model_is_the_line_plus_kept_bands(synthetic_fit_client,
         assert result["r_squared"] == pytest.approx(r2_drawn, abs=1e-12)
         assert result["r_squared"] != pytest.approx(0.12)
         assert result["peaks"][0]["fit_quality"] == pytest.approx(r2_drawn, abs=1e-12)
+        # The quality badge is judged on that same R2: at least 0.8 here, so "pass",
+        # where the fit's own R2 (0.12) would give "review".
+        assert r2_drawn >= 0.8
+        assert result["peaks"][0]["quality"] == "pass"
     else:
         assert result["r_squared"] is None
     # The fit's own R2, which the batch gates on, is still carried in the batch check.
