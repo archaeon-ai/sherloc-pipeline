@@ -279,6 +279,15 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
                 )
                 baseline = baseline + line
                 corrected = corrected - line
+                # The model drawn and the residual are the line plus the bands kept:
+                # components the fit dropped (below the minimum amplitude or display
+                # SNR, or merged into a neighbor) are not reported, so they are not drawn.
+                kept = np.array([[p.m_cm1, p.a, p.fwhm] for p in fit_result.peaks], dtype=float).ravel()
+                lo, hi = fit_params_schema.wavenumber_range
+                in_range = (x >= lo) & (x <= hi)
+                y_model_full = np.zeros_like(x, dtype=float)
+                if kept.size:
+                    y_model_full[in_range] = multi_gaussian(x[in_range], kept)
             else:
                 fit_result, y_model_full = fit_spectrum(x, corrected, fit_cfg)
         except Exception as exc:
