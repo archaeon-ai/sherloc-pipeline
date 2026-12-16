@@ -40,3 +40,24 @@ describe('Fitting workspace model selection', () => {
     });
   });
 });
+
+describe('Fitting workspace fit R²', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([[0.8, true], [null, false]])('shows the Peak Results R² only when there is one (r_squared=%s)', async (r2, shown) => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ scan: { target: 'Sample' } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ wavenumber: [800, 900, 1000], intensity: [10, 15, 11] })));
+    vi.spyOn(api, 'postFit').mockResolvedValue({
+      schema_version: '1', peaks: [], n_peaks: 0, r_squared: r2, model_selection_method: 'aicc',
+      residual: [0, 0, 0], baseline: [0, 0, 0], corrected: [10, 15, 11], wavenumber: [800, 900, 1000],
+      provenance: { params_used: {}, config_hash: null, calibration_version: null, wavenumber_unit: 'cm-1', intensity_unit: null },
+    } as never);
+    render(FittingWorkspace, { props: { scanId: 'sample' } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Fit Spectrum' }));
+    await screen.findByText('Peak Results');
+    const text = document.body.textContent!.replace(/\s+/g, ' ');
+    if (shown) expect(text).toContain('R² = 0.8000 | aicc');
+    else expect(text).not.toContain('R² =');
+  });
+});

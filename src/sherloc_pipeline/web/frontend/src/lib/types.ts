@@ -366,7 +366,8 @@ export interface FitResponse {
   schema_version: string;
   peaks: Peak[];
   n_peaks: number;
-  r_squared: number;
+  // Null when a hydration fit keeps no band: there is no fitted curve to describe.
+  r_squared: number | null;
   model_selection_method: string;
   residual: number[];
   baseline: number[];

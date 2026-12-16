@@ -43,7 +43,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       residual: number[];
       corrected: number[];
       baseline: number[];
-      rSquared: number;
+      rSquared: number | null;
       modelSelectionMethod: string;
       fitWavenumber: number[];
       params: FitParams;

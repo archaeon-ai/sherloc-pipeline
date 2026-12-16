@@ -1450,3 +1450,28 @@ it('renders the spectrum and export controls without the retired desk', async ()
   expect(screen.queryByLabelText('Evidence desk')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Pin current trace' })).toBeNull();
 });
+
+describe('ProcessingWorkbench fit R² display', () => {
+  it.each([[0.8, true], [null, false]])('shows the fit R² in the header and the step chip only when there is one (r_squared=%s)', async (r2, shown) => {
+    vi.spyOn(api, 'postFit').mockResolvedValue({ ...fakeFit(), r_squared: r2 });
+    const { container } = render(ProcessingWorkbench, { scanId: SCAN_ID });
+    await flush();
+    const card = Array.from(container.querySelectorAll('.step-title'))
+      .find(el => el.textContent?.trim() === '4. Peak Fit')!.closest('.step-card')!;
+    await fireEvent.click(card.querySelector('.step-header')!);
+    await fireEvent.click(card.querySelector('.btn-primary')!);
+    await flush();
+    const badges = Array.from(card.querySelectorAll('.step-badge')).map(el => el.textContent?.trim());
+    expect(badges).toContain('0 peaks');
+    const text = container.textContent ?? '';
+    if (shown) {
+      expect(badges).toContain('R²=0.800');
+      expect(text.replace(/\s+/g, ' ')).toContain('R² = 0.8000 | aicc');
+    } else {
+      // No fitted curve to describe: neither the chip nor the header shows an R², nor the method.
+      expect(badges.some(b => b?.startsWith('R²'))).toBe(false);
+      expect(text).not.toContain('R² =');
+      expect(text).not.toContain('| aicc');
+    }
+  });
+});

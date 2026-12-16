@@ -199,9 +199,11 @@
           <div class="card" style="margin-top: 16px">
             <div class="card-header flex items-center justify-between">
               <span>Peak Results</span>
-              <span class="mono" style="font-size: 0.8rem; color: var(--color-text-secondary)">
-                R&sup2; = {fitResult.r_squared.toFixed(4)} | {fitResult.model_selection_method}
-              </span>
+              {#if fitResult.r_squared !== null}
+                <span class="mono" style="font-size: 0.8rem; color: var(--color-text-secondary)">
+                  R&sup2; = {fitResult.r_squared.toFixed(4)} | {fitResult.model_selection_method}
+                </span>
+              {/if}
             </div>
             <div class="card-body">
               <PeakTable peaks={fitResult.peaks} />

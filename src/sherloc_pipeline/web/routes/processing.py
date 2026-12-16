@@ -13,7 +13,9 @@ from fastapi import APIRouter, HTTPException, Request
 from scipy import interpolate
 
 from sherloc_pipeline.core.baseline import BaselineParams, fit_baseline
-from sherloc_pipeline.core.fitting import fit_hydration_spectrum, fit_spectrum, hydration_parsimony, multi_gaussian
+from sherloc_pipeline.core.fitting import (
+    compute_r2, fit_hydration_spectrum, fit_spectrum, hydration_parsimony, multi_gaussian,
+)
 from sherloc_pipeline.core.fluor_fitting import fit_fluorescence_spectrum
 from sherloc_pipeline.core.fluor_id import assign_fluor_group
 from sherloc_pipeline.core.mineral_id import (
@@ -271,6 +273,7 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
         else:
             fit_cfg["parsimony"] = {**base_parsimony, "model_selection": "aicc"}
 
+        drawn_r2 = None
         try:
             if domain == "hydration":
                 fit_input = corrected
@@ -288,6 +291,11 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
                 y_model_full = np.zeros_like(x, dtype=float)
                 if kept.size:
                     y_model_full[in_range] = multi_gaussian(x[in_range], kept)
+                # The R2 reported is that of the curve drawn; with no band kept there is
+                # no fit to describe, so none is reported. The fit's own R2 (all
+                # components, the value the batch gates on) stays in hydration_batch_check.
+                drawn_r2 = (float(compute_r2(corrected[in_range], y_model_full[in_range]))
+                            if kept.size else None)
             else:
                 fit_result, y_model_full = fit_spectrum(x, corrected, fit_cfg)
         except Exception as exc:
@@ -316,7 +324,7 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
                     fwhm_cm1=p.fwhm,
                     area=p.area,
                     snr=p.snr,
-                    fit_quality=fit_result.r2,
+                    fit_quality=drawn_r2 if domain == "hydration" else fit_result.r2,
                     mineral_assignment=assignment,
                     fit_modality=domain,
                     sharpness_ratio=sharpness_ratio,
@@ -332,7 +340,7 @@ def process_fit(request: Request, body: FitRequest) -> FitResponse:
                 )
             )
 
-        r_squared = fit_result.r2
+        r_squared = drawn_r2 if domain == "hydration" else fit_result.r2
         model_selection_method = "aicc" if domain == "hydration" else fit_params_schema.model_selection
         if domain == "hydration":
             hydration_check = _hydration_batch_check(config, body, x, y, fit_input, fit_result, fit_params_schema)

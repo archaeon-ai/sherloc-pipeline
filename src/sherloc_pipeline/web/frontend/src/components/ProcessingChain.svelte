@@ -316,7 +316,7 @@
     residual: number[];
     corrected: number[];
     baseline: number[];
-    rSquared: number;
+    rSquared: number | null;
     modelSelectionMethod: string;
     fitWavenumber: number[];
     params: FitParams;

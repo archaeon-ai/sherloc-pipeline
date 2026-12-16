@@ -1284,7 +1284,7 @@ async def test_hydration_returns_joint_line_and_aicc_provenance(synthetic_fit_cl
 async def test_hydration_model_is_the_line_plus_kept_bands(synthetic_fit_client, monkeypatch, kept_count):
     """A component the fit dropped (below the display gates, or merged) is not drawn: the
     residual is the line-removed row minus the kept bands only, over the fit range."""
-    from sherloc_pipeline.core.fitting import gaussian
+    from sherloc_pipeline.core.fitting import compute_r2, gaussian
     from sherloc_pipeline.web.routes import processing
 
     client, _ = synthetic_fit_client
@@ -1312,3 +1312,32 @@ async def test_hydration_model_is_the_line_plus_kept_bands(synthetic_fit_client,
     drawn = corrected - np.array(result["residual"])
     expected = gaussian(x, 3400.0, 30.0, 200.0) * in_range if kept_count else np.zeros_like(x)
     np.testing.assert_allclose(drawn, expected, atol=1e-9)
+    # The R2 reported is that of the curve drawn; with no band kept, none is reported.
+    if kept_count:
+        r2_drawn = compute_r2(corrected[in_range], expected[in_range])
+        assert result["r_squared"] == pytest.approx(r2_drawn, abs=1e-12)
+        assert result["r_squared"] != pytest.approx(0.12)
+        assert result["peaks"][0]["fit_quality"] == pytest.approx(r2_drawn, abs=1e-12)
+    else:
+        assert result["r_squared"] is None
+    # The fit's own R2, which the batch gates on, is still carried in the batch check.
+    assert result["hydration_batch_check"]["r2"]["value"] == pytest.approx(0.12)
+
+
+@pytest.mark.asyncio
+async def test_hydration_r2_equals_the_fit_r2_when_every_component_is_kept(synthetic_fit_client):
+    """Through the real fitter: when no component is dropped, the curve drawn is the fitted
+    model, so the R2 reported is the fit's own R2."""
+    client, _ = synthetic_fit_client
+    x = np.linspace(1950, 3900, 300)
+    noise = np.random.default_rng(3).normal(0.0, 1.0, x.shape)
+    y = 20 + .02 * (x - 2800) + 25 * np.exp(-4 * np.log(2) * ((x - 3300) / 200) ** 2) + noise
+    response = await client.post("/api/process/fit", json={
+        "wavenumber": x.tolist(), "intensity": y.tolist(),
+        "params": {"fitting": {"domain": "hydration", "wavenumber_range": [2800, 3900],
+                               "fwhm_bounds": [50, 300], "max_peaks": 1}, "baseline": None},
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["n_peaks"] == 1, "precondition: the band is kept"
+    assert result["r_squared"] == pytest.approx(result["hydration_batch_check"]["r2"]["value"], abs=1e-9)
