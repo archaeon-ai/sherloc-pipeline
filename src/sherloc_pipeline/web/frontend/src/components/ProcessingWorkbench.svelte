@@ -73,6 +73,11 @@
   const linkDomain: string | null = isLinkDomain(queryParams.domain) ? queryParams.domain : null;
   let storedCurve: (number | null)[] | null = null;
   let storedCurveLabel = 'stored bands';
+  // The stored-bands panel and its trace are hidden until the stored bands are
+  // drawn consistently with the spectrum shown and with the interactive fit
+  // (issue #277). While hidden, the panel never mounts, so no stored bands are
+  // fetched and no trace is drawn; a link's domain= still selects the fit domain.
+  const SHOW_STORED_BANDS = false;
 
   // Averaging method
   let averagingMethod: 'mean' | 'trim_mean' | 'median' = 'trim_mean';
@@ -547,16 +552,26 @@
     }
   }
 
-  function getPlotTitle(): string {
-    const base = `${scan?.target ?? 'Unknown'} Sol ${scan?.sol_number ?? ''} ${scan?.scan_name ?? ''}`;
-    if (selectionMode === 'point' && selectedPointIdx !== null) {
-      return `${base} — Point ${selectedPointIdx}`;
+  // The selection is passed in so that the reactive statement below reruns
+  // whenever the selected point changes; a bare call in the markup would keep
+  // the title of the point the page opened on.
+  function getPlotTitle(
+    scanInfo: typeof scan,
+    mode: typeof selectionMode,
+    pointIdx: number | null,
+    indices: number[],
+  ): string {
+    const base = `${scanInfo?.target ?? 'Unknown'} Sol ${scanInfo?.sol_number ?? ''} ${scanInfo?.scan_name ?? ''}`;
+    if (mode === 'point' && pointIdx !== null) {
+      return `${base} — Point ${pointIdx}`;
     }
-    if (selectionMode === 'subset') {
-      return `${base} — ${selectedIndices.length} pts`;
+    if (mode === 'subset') {
+      return `${base} — ${indices.length} pts`;
     }
     return base;
   }
+
+  $: plotTitle = getPlotTitle(scan, selectionMode, selectedPointIdx, selectedIndices);
 </script>
 
 <div class="page-container">
@@ -777,7 +792,7 @@
                 {residual}
                 showRaw={currentStage !== 'raw'}
                 showResidual={showFit && residual !== null}
-                title={getPlotTitle()}
+                title={plotTitle}
                 height={480}
                 {selectionMode}
                 {selectedIndices}
@@ -814,15 +829,17 @@
           </div>
         {/if}
 
-        <StoredBandsPanel
-          {scanId}
-          pointIdx={committedPointIdx}
-          wavenumber={currentWavenumber}
-          intensity={currentIntensity}
-          {linkDomain}
-          bind:curve={storedCurve}
-          bind:curveLabel={storedCurveLabel}
-        />
+        {#if SHOW_STORED_BANDS}
+          <StoredBandsPanel
+            {scanId}
+            pointIdx={committedPointIdx}
+            wavenumber={currentWavenumber}
+            intensity={currentIntensity}
+            {linkDomain}
+            bind:curve={storedCurve}
+            bind:curveLabel={storedCurveLabel}
+          />
+        {/if}
 
         <!-- ACI Viewer -->
         <div class="card" style="margin-top: 16px">

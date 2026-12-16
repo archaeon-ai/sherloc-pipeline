@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Workbench stored-bands display hidden.** The "Stored bands at point N" panel and the dashed
+  stored-bands trace on the spectrum (added in 7.1.4) are hidden: the trace was not drawn on the
+  spectrum it was fitted to, and nothing in the interface related the stored bands to an
+  interactive fit of the same point (issue #277). A link's `domain=` still starts the fit step in
+  that domain but no longer draws stored bands. The `stored-bands` API route is unchanged.
+
+### Fixed
+
+- **Workbench plot title follows the selected point.** After opening a link to one point and then
+  selecting another, the title kept the first point's number. It now names the selected point.
+
 ## [7.1.4] - 2026-12-13
 
 ### Added

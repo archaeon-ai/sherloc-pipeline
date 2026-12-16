@@ -358,29 +358,45 @@ describe('ProcessingWorkbench deep links', () => {
     expect(get(pointSelection)).toEqual({ mode: 'subset', indices: [7, 0], pointIdx: undefined });
   });
 
-  it('draws the linked domain\'s stored bands on the spectrum at a point link', async () => {
+  it('hides the stored bands at a point link that names a domain (issue #277)', async () => {
     vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(
       fakeSpectrum([100, 140, 120], { wavenumber: [2900, 3300, 3700] }));
-    const stored = vi.spyOn(api, 'getStoredBands').mockResolvedValue({
-      schema_version: '1.0.0', scan_id: SCAN_ID, point_index: 0, display_min_snr: 3, assessment_recorded: false,
-      note: 'The store does not record whether a domain was assessed at a point.',
-      bands: [{
-        fit_modality: 'hydration', center_cm1: 3300, amplitude: 30, fwhm_cm1: 250, area: null, snr: 6,
-        fit_quality: 0.7, mineral_assignment: 'OH_str', kept_by: 'both', aicc_gain: 20, step_p: 0.001,
-        fwhm_at_cap: false, cr_mask_review: false, shown: true,
-      }],
-    });
+    const stored = vi.spyOn(api, 'getStoredBands');
     reactSpy.mockClear();
     render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '0', domain: 'hydration' } });
     await flush();
     await flush();
-    expect(stored).toHaveBeenCalledWith(SCAN_ID, 0);
-    const traces = reactSpy.mock.calls.at(-1)?.[1] as Array<{ name?: string; y?: (number | null)[] }>;
-    const trace = traces.find((t) => t.name === 'stored hydration bands');
-    expect(trace).toBeDefined();
-    expect(trace!.y).toHaveLength(3);
-    expect(trace!.y!.every((v) => typeof v === 'number' && Number.isFinite(v))).toBe(true);
-    expect(screen.getByTestId('stored-bands-panel').textContent).toContain('hydration: 1 stored band');
+    expect(reactSpy.mock.calls.length).toBeGreaterThan(0);
+    const traces = reactSpy.mock.calls.at(-1)?.[1] as Array<{ name?: string }>;
+    expect(traces.some((t) => /stored/.test(t.name ?? ''))).toBe(false);
+    expect(screen.queryByTestId('stored-bands-panel')).toBeNull();
+    expect(stored).not.toHaveBeenCalled();
+  });
+
+  it('titles the plot with the point selected after the link\'s point', async () => {
+    vi.mocked(api.getScanPoints).mockResolvedValue({
+      schema_version: '1.0.0', scan_id: SCAN_ID,
+      points: [fakePoint(0), fakePoint(7)], n_points: 2,
+    });
+    vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(fakeSpectrum(INTENSITY_A));
+    const { container } = render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '7' } });
+    await flush();
+    const titleOf = () => (reactSpy.mock.calls.at(-1)?.[2] as { title?: { text?: string } }).title?.text;
+    expect(titleOf()).toMatch(/Point 7$/);
+    const chip = (label: string) => {
+      const found = Array.from(container.querySelectorAll<HTMLButtonElement>('.point-chip'))
+        .find((button) => button.textContent?.trim() === label);
+      expect(found, `no point chip for index ${label}`).toBeDefined();
+      return found!;
+    };
+    // The chips toggle membership: adding 0 and then removing 7 leaves point 0 alone.
+    await fireEvent.click(chip('0'));
+    await flush();
+    expect(titleOf()).toMatch(/2 pts$/);
+    await fireEvent.click(chip('7'));
+    await flush();
+    await flush();
+    expect(titleOf()).toMatch(/Point 0$/);
   });
 
   it('loads point zero directly', async () => {
