@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.5] - 2026-12-16
+
 ### Changed
 
 - **Workbench stored-bands display hidden.** The "Stored bands at point N" panel and the dashed
@@ -41,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   but the Workbench compared it with the Raman-shift values, so the fit curve was not drawn. The fit
   curve and the residual are now limited to the fit range on the axis the fit was made on, and on
   the wavelength axis the residual subplot shares the spectrum's x range.
+
+### Upgrade notes
+- **No schema change.** The database head stays `dba3f925e841`.
+- **No change to the batch.** `services/`, `core/`, `models/` and `config.yaml` are unchanged,
+  so batch fits, stored rows and `config_digest` are unchanged.
 
 ## [7.1.4] - 2026-12-13
 
