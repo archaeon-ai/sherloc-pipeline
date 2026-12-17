@@ -1277,3 +1277,72 @@ async def test_hydration_returns_joint_line_and_aicc_provenance(synthetic_fit_cl
     np.testing.assert_allclose(np.array(result["baseline"])[roi], line[roi], atol=1e-6)
     np.testing.assert_allclose(np.array(result["corrected"])[roi], band[roi], atol=1e-6)
     np.testing.assert_allclose(np.array(result["residual"])[roi], 0, atol=1e-6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kept_count", [0, 1])
+async def test_hydration_model_is_the_line_plus_kept_bands(synthetic_fit_client, monkeypatch, kept_count):
+    """A component the fit dropped (below the display gates, or merged) is not drawn: the
+    residual is the line-removed row minus the kept bands only, over the fit range."""
+    from sherloc_pipeline.core.fitting import compute_r2, gaussian
+    from sherloc_pipeline.web.routes import processing
+
+    client, _ = synthetic_fit_client
+    x = np.linspace(2000.0, 4000.0, 201)
+    in_range = (x >= 2800) & (x <= 3900)
+    line = np.where(in_range, 10 + 0.01 * (x - 2800), 0.0)
+    kept = SimpleNamespace(m_cm1=3400.0, a=30.0, fwhm=200.0, area=0.0, snr=9.0,
+                           sharpness_ratio=1.0, pass_sharpness=True)
+    dropped = gaussian(x, 3100.0, 2.0, 150.0) * in_range
+    model = dropped + (gaussian(x, 3400.0, 30.0, 200.0) * in_range if kept_count else 0.0)
+    y = line + model + 3.0
+
+    def hydration_fit(xx, yy, cfg, roi):
+        return SimpleNamespace(peaks=[kept] if kept_count else [], r2=0.12), model.copy(), line.copy()
+
+    monkeypatch.setattr(processing, "fit_hydration_spectrum", hydration_fit)
+    response = await client.post("/api/process/fit", json={
+        "wavenumber": x.tolist(), "intensity": y.tolist(),
+        "params": {"fitting": {"domain": "hydration", "wavenumber_range": [2800, 3900],
+                               "fwhm_bounds": [50, 300]}, "baseline": None},
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["n_peaks"] == kept_count
+    corrected = np.array(result["corrected"])
+    drawn = corrected - np.array(result["residual"])
+    expected = gaussian(x, 3400.0, 30.0, 200.0) * in_range if kept_count else np.zeros_like(x)
+    np.testing.assert_allclose(drawn, expected, atol=1e-9)
+    # The R2 reported is that of the curve drawn; with no band kept, none is reported.
+    if kept_count:
+        r2_drawn = compute_r2(corrected[in_range], expected[in_range])
+        assert result["r_squared"] == pytest.approx(r2_drawn, abs=1e-12)
+        assert result["r_squared"] != pytest.approx(0.12)
+        assert result["peaks"][0]["fit_quality"] == pytest.approx(r2_drawn, abs=1e-12)
+        # The quality badge is judged on that same R2: at least 0.8 here, so "pass",
+        # where the fit's own R2 (0.12) would give "review".
+        assert r2_drawn >= 0.8
+        assert result["peaks"][0]["quality"] == "pass"
+    else:
+        assert result["r_squared"] is None
+    # The fit's own R2, which the batch gates on, is still carried in the batch check.
+    assert result["hydration_batch_check"]["r2"]["value"] == pytest.approx(0.12)
+
+
+@pytest.mark.asyncio
+async def test_hydration_r2_equals_the_fit_r2_when_every_component_is_kept(synthetic_fit_client):
+    """Through the real fitter: when no component is dropped, the curve drawn is the fitted
+    model, so the R2 reported is the fit's own R2."""
+    client, _ = synthetic_fit_client
+    x = np.linspace(1950, 3900, 300)
+    noise = np.random.default_rng(3).normal(0.0, 1.0, x.shape)
+    y = 20 + .02 * (x - 2800) + 25 * np.exp(-4 * np.log(2) * ((x - 3300) / 200) ** 2) + noise
+    response = await client.post("/api/process/fit", json={
+        "wavenumber": x.tolist(), "intensity": y.tolist(),
+        "params": {"fitting": {"domain": "hydration", "wavenumber_range": [2800, 3900],
+                               "fwhm_bounds": [50, 300], "max_peaks": 1}, "baseline": None},
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["n_peaks"] == 1, "precondition: the band is kept"
+    assert result["r_squared"] == pytest.approx(result["hydration_batch_check"]["r2"]["value"], abs=1e-9)

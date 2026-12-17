@@ -26,7 +26,8 @@ export function parseLinkSelection(params: Record<string, string>): LinkSelectio
 }
 
 // A link may name the Raman domain of the clicked detection; the Workbench then
-// starts its fit step in that domain and draws that domain's stored bands.
+// starts its fit step in that domain. (Drawing that domain's stored bands is
+// hidden until issue #277 is resolved.)
 export const LINK_DOMAINS = ['minerals', 'organics', 'hydration'] as const;
 export type LinkDomain = (typeof LINK_DOMAINS)[number];
 

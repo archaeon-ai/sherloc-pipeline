@@ -366,7 +366,8 @@ export interface FitResponse {
   schema_version: string;
   peaks: Peak[];
   n_peaks: number;
-  r_squared: number;
+  // Null when a hydration fit keeps no band: there is no fitted curve to describe.
+  r_squared: number | null;
   model_selection_method: string;
   residual: number[];
   baseline: number[];
@@ -673,9 +674,12 @@ export interface ProcessingArtifacts {
   fitCurve?: number[];
   peaks?: Peak[];
   residual?: number[];
-  rSquared?: number;
+  // Null when a hydration fit keeps no band.
+  rSquared?: number | null;
   modelSelectionMethod?: string;
   fitRange?: [number, number];
+  // Unit of fitRange: nm for a fluorescence fit (fitted on wavelength), else cm-1.
+  fitRangeUnit?: 'cm-1' | 'nm';
 }
 
 export interface ExportTrace {

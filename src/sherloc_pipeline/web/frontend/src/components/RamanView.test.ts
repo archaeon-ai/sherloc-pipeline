@@ -459,6 +459,66 @@ it('renders R2 channel annotations on the active wavelength axis', async () => {
   expect(traces.find((trace: { name: string }) => trace.name === 'Anomalous pixels (Jakubek et al. 2025, Supplemental Tables S3 and S4) · 1')).toMatchObject({ x: [325], y: [3] });
   expect(traces.find((trace: { name: string }) => trace.name === 'ML-masked (1)').hovertemplate).toContain('nm');
   expect(traces.find((trace: { name: string }) => trace.name === 'fit')).toBeTruthy();
+  // On the wavelength axis the residual subplot is linked to the spectrum's x axis.
+  expect(layout.xaxis2.matches).toBe('x');
+  expect(layout.xaxis2.range).toBeUndefined();
+});
+
+it('draws a fluorescence fit and its residual over the wavelength fit range', async () => {
+  render(RamanView, { region: 'R123', wavenumber: [800, 900, 1000, 1100], wavelength: [270, 285, 305, 360],
+    intensity: [1, 2, 3, 4], stage: 'raman_fitted', fitCurve: [9, 8, 7, 6], residual: [1, 2, 3, 4],
+    showResidual: true, fitRange: [276, 357], fitRangeUnit: 'nm' });
+  await flush();
+  const [, traces, layout] = reactSpy.mock.calls.at(-1)!;
+  const named = (name: string) => traces.find((trace: { name: string }) => trace.name === name);
+  expect(named('fit')).toMatchObject({ x: [285, 305], y: [8, 7] });
+  expect(named('residual')).toMatchObject({ x: [285, 305], y: [2, 3] });
+  // With the automatic x range, the residual still shares the spectrum's horizontal scale.
+  expect(layout.xaxis.autorange).toBe(true);
+  expect(layout.xaxis2.matches).toBe('x');
+  expect(layout.xaxis2.autorange).toBeUndefined();
+});
+
+it('keeps the Raman range on the residual subplot of the Raman-shift axis', async () => {
+  render(RamanView, { wavenumber: [800, 900, 1000], intensity: [1, 2, 3], stage: 'raman_fitted',
+    fitCurve: [2, 2, 2], residual: [0, 0, 0], showResidual: true, fitRange: [850, 1000] });
+  await flush();
+  const [, traces, layout] = reactSpy.mock.calls.at(-1)!;
+  expect(traces.find((trace: { name: string }) => trace.name === 'residual')).toMatchObject({ x: [900, 1000] });
   expect(layout.xaxis2.range).toEqual([640, 4200]);
   expect(layout.xaxis2.autorange).toBe(false);
+  expect(layout.xaxis2.matches).toBeUndefined();
+});
+
+describe('RamanView hydration fit drawing', () => {
+  const wavenumber = Array.from({ length: 401 }, (_, i) => 640 + i * 10);   // 640..4640
+  const line = wavenumber.map((x) => (x >= 2800 && x <= 3900 ? 100 + 0.1 * (x - 2800) : 0));
+  const intensity = wavenumber.map((x, i) => line[i] + 5);
+
+  it('draws a hydration band on the fitted line and the residual over the fit range only', async () => {
+    render(RamanView, {
+      props: {
+        wavenumber, intensity, rawIntensity: intensity, stage: 'raman_fitted',
+        baseline: line, baselineRange: [2800, 3900], fitRange: [2800, 3900],
+        fitCurve: line, residual: wavenumber.map(() => 5), showResidual: true,
+        peaks: [fakePeak({ center_cm1: 3400, amplitude: 50, fwhm_cm1: 200, fit_modality: 'hydration',
+                           mineral_assignment: 'OH_stretch' })],
+      },
+    });
+    await flush();
+    const traces = lastTraces() as Array<{ name?: string; x?: number[]; y?: number[] }>;
+    const band = traces.find((t) => t.name === 'OH_stretch')!;
+    // Each drawn point is the Gaussian plus the line under it.
+    const sigma = 200 / (2 * Math.sqrt(2 * Math.log(2)));
+    band.x!.forEach((x, j) => {
+      const gaussian = 50 * Math.exp(-0.5 * ((x - 3400) / sigma) ** 2);
+      expect(band.y![j] - gaussian).toBeCloseTo(100 + 0.1 * (x - 2800), 6);
+    });
+    // The curve stays between the first and last channels in the fit range.
+    expect(Math.max(...band.x!)).toBeLessThanOrEqual(3900);
+    expect(Math.min(...band.x!)).toBeGreaterThanOrEqual(2800);
+    const residual = traces.find((t) => t.name === 'residual')!;
+    expect(Math.min(...residual.x!)).toBeGreaterThanOrEqual(2800);
+    expect(Math.max(...residual.x!)).toBeLessThanOrEqual(3900);
+  });
 });

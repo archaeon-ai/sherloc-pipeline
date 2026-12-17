@@ -726,6 +726,14 @@ Martian Spectral Component, *Appl. Spectrosc.* 79(6), 904–918,
 adds `hydration_batch_check`: what the batch's hydration rules would do with this fit. The fit is
 not changed by it; every band the fit found is still returned.
 
+The hydration fit models Gaussians plus a straight line over the fit range. `baseline` carries that
+line, and `corrected` is the posted row minus it. `residual` and `r_squared` describe the line plus
+the bands returned in `peaks`: a component the fit dropped (below `fitting.min_amp` or the display
+signal-to-noise `fitting.min_display_snr`, or merged into a neighbor) is not in the model. With no
+band returned, `r_squared` is null. Each band's `fit_quality` is the same `r_squared`, and its
+`quality` is judged on it. The fit's own R² over all its components, which the batch's gates use, is
+`hydration_batch_check.r2.value`.
+
 The rules, in the batch's order:
 
 1. **Rising-baseline rule** (`rising_baseline`: `status` flagged / not_flagged / not_computed / off,

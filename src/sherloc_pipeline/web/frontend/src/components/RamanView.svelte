@@ -1,4 +1,17 @@
 <script lang="ts">
+  // Linear interpolation of ys (on the ascending or descending axis xs) at x.
+  function interpolate(xs: number[], ys: number[], x: number): number {
+    const n = xs.length;
+    if (n === 0) return 0;
+    const asc = xs[n - 1] >= xs[0];
+    for (let i = 0; i < n - 1; i++) {
+      const x0 = xs[i], x1 = xs[i + 1];
+      if ((asc && x >= x0 && x <= x1) || (!asc && x <= x0 && x >= x1)) {
+        return x1 === x0 ? ys[i] : ys[i] + (ys[i + 1] - ys[i]) * (x - x0) / (x1 - x0);
+      }
+    }
+    return (asc ? x < xs[0] : x > xs[0]) ? ys[0] : ys[n - 1];
+  }
   import { onMount, afterUpdate, onDestroy, createEventDispatcher } from 'svelte';
   import type { AnomalousPixel, Peak } from '../lib/types';
   import { buildPeakElements } from '../lib/spectrumLabels';
@@ -35,12 +48,17 @@
   export let title: string = '';
   export let height: number = 420;
   export let fitRange: [number, number] | null = null;
+  // Unit of fitRange: a fluorescence fit is made on wavelength (nm).
+  export let fitRangeUnit: 'cm-1' | 'nm' = 'cm-1';
   export let wavelength: number[] | null = null;
   export let region: string = 'R1';
 
   // Use wavelength for x-axis on non-R1 regions
   $: useWavelength = region !== 'R1' && wavelength !== null && wavelength.length > 0;
   $: xData = useWavelength ? wavelength! : wavenumber;
+  // The channel values fitRange is expressed in.
+  $: fitAxis = fitRangeUnit === 'nm' && wavelength !== null && wavelength.length === wavenumber.length
+    ? wavelength : wavenumber;
   $: xUnit = useWavelength ? 'nm' : 'cm\u207B\u00B9';
   $: xLabel = `${useWavelength ? 'Wavelength' : 'Raman Shift'} (${xUnit})`;
 
@@ -232,8 +250,8 @@
       let fitY = fitCurve;
       if (fitRange) {
         const indices: number[] = [];
-        for (let i = 0; i < wavenumber.length; i++) {
-          if (wavenumber[i] >= fitRange[0] && wavenumber[i] <= fitRange[1]) {
+        for (let i = 0; i < fitAxis.length; i++) {
+          if (fitAxis[i] >= fitRange[0] && fitAxis[i] <= fitRange[1]) {
             indices.push(i);
           }
         }
@@ -357,8 +375,12 @@
         const a = peak.amplitude;
         const color = peakColors[pi % peakColors.length];
         // Generate curve over ±4*FWHM around center
-        const lo = Math.max(c - 4 * peak.fwhm_cm1, fitRange ? fitRange[0] : 640);
-        const hi = Math.min(c + 4 * peak.fwhm_cm1, fitRange ? fitRange[1] : 4200);
+        // A hydration band is fitted on a straight line over the fit range: draw it on that
+        // line, and only between the first and last channels the fit used.
+        const onLine = peak.fit_modality === 'hydration' && baseline !== null && baseline.length === wavenumber.length;
+        const fitted = onLine && fitRange ? wavenumber.filter((x) => x >= fitRange![0] && x <= fitRange![1]) : [];
+        const lo = Math.max(c - 4 * peak.fwhm_cm1, fitted.length ? Math.min(...fitted) : fitRange ? fitRange[0] : 640);
+        const hi = Math.min(c + 4 * peak.fwhm_cm1, fitted.length ? Math.max(...fitted) : fitRange ? fitRange[1] : 4200);
         const nPts = 200;
         const step = (hi - lo) / nPts;
         const pX: number[] = [];
@@ -368,7 +390,7 @@
           pX.push(xj);
           // Gaussian: a * exp(-0.5 * ((x - c) / sigma)^2)
           const z = (xj - c) / sigma;
-          pY.push(a * Math.exp(-0.5 * z * z));
+          pY.push(a * Math.exp(-0.5 * z * z) + (onLine ? interpolate(wavenumber, baseline!, xj) : 0));
         }
         traces.push({
           x: pX,
@@ -491,9 +513,13 @@
 
     if (showResidual && showOverlayResidual && residual) {
       // Subplot: main spectrum + residual below
+      // The residual exists only where the model was fitted: draw it over the fit range.
+      const residualIdx = fitRange
+        ? fitAxis.map((x, i) => ({ x, i })).filter(({ x }) => x >= fitRange![0] && x <= fitRange![1]).map(({ i }) => i)
+        : wavenumber.map((_, i) => i);
       const residualTrace: Plotly.Data = {
-        x: xData,
-        y: residual,
+        x: residualIdx.map((i) => xData[i]),
+        y: residualIdx.map((i) => residual[i]),
         type: 'scatter',
         mode: 'lines',
         name: 'residual',
@@ -540,8 +566,12 @@
           tickcolor: '#cbd5e1',
           domain: [0, 1],
           anchor: 'y2' as Plotly.YAxisName,
-          range: [640, 4200],
-          autorange: false,
+          // On the wavelength axis the residual is linked to the spectrum's x axis, so the
+          // two share one horizontal scale whether the range is set or automatic; on the
+          // Raman-shift axis it keeps the Raman range.
+          ...(useWavelength
+            ? { matches: 'x' as Plotly.AxisName }
+            : { range: [640, 4200], autorange: false }),
         },
         yaxis2: {
           title: { text: 'Residual', font: { size: 12 } },
