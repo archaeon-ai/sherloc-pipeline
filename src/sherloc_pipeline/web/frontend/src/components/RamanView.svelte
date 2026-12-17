@@ -566,10 +566,11 @@
           tickcolor: '#cbd5e1',
           domain: [0, 1],
           anchor: 'y2' as Plotly.YAxisName,
-          // On the wavelength axis the residual shares the spectrum's x range; on the
+          // On the wavelength axis the residual is linked to the spectrum's x axis, so the
+          // two share one horizontal scale whether the range is set or automatic; on the
           // Raman-shift axis it keeps the Raman range.
           ...(useWavelength
-            ? { range: mainLayout.xaxis?.range, autorange: mainLayout.xaxis?.autorange ?? true }
+            ? { matches: 'x' as Plotly.AxisName }
             : { range: [640, 4200], autorange: false }),
         },
         yaxis2: {

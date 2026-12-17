@@ -459,9 +459,9 @@ it('renders R2 channel annotations on the active wavelength axis', async () => {
   expect(traces.find((trace: { name: string }) => trace.name === 'Anomalous pixels (Jakubek et al. 2025, Supplemental Tables S3 and S4) · 1')).toMatchObject({ x: [325], y: [3] });
   expect(traces.find((trace: { name: string }) => trace.name === 'ML-masked (1)').hovertemplate).toContain('nm');
   expect(traces.find((trace: { name: string }) => trace.name === 'fit')).toBeTruthy();
-  // On the wavelength axis the residual subplot shares the spectrum's x range.
-  expect(layout.xaxis2.range).toEqual(layout.xaxis.range);
-  expect(layout.xaxis2.autorange).toBe(layout.xaxis.autorange);
+  // On the wavelength axis the residual subplot is linked to the spectrum's x axis.
+  expect(layout.xaxis2.matches).toBe('x');
+  expect(layout.xaxis2.range).toBeUndefined();
 });
 
 it('draws a fluorescence fit and its residual over the wavelength fit range', async () => {
@@ -473,7 +473,10 @@ it('draws a fluorescence fit and its residual over the wavelength fit range', as
   const named = (name: string) => traces.find((trace: { name: string }) => trace.name === name);
   expect(named('fit')).toMatchObject({ x: [285, 305], y: [8, 7] });
   expect(named('residual')).toMatchObject({ x: [285, 305], y: [2, 3] });
-  expect(layout.xaxis2.range).toEqual(layout.xaxis.range);
+  // With the automatic x range, the residual still shares the spectrum's horizontal scale.
+  expect(layout.xaxis.autorange).toBe(true);
+  expect(layout.xaxis2.matches).toBe('x');
+  expect(layout.xaxis2.autorange).toBeUndefined();
 });
 
 it('keeps the Raman range on the residual subplot of the Raman-shift axis', async () => {
@@ -484,6 +487,7 @@ it('keeps the Raman range on the residual subplot of the Raman-shift axis', asyn
   expect(traces.find((trace: { name: string }) => trace.name === 'residual')).toMatchObject({ x: [900, 1000] });
   expect(layout.xaxis2.range).toEqual([640, 4200]);
   expect(layout.xaxis2.autorange).toBe(false);
+  expect(layout.xaxis2.matches).toBeUndefined();
 });
 
 describe('RamanView hydration fit drawing', () => {
