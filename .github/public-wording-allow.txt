@@ -5,6 +5,7 @@
 .github/public-wording-allow.txt | * | * | each entry quotes the text it allows
 * | host | bmsis.org | the maintainer's published contact address
 tests/architecture/test_fixture_provenance.py | sol-ceiling | * | invented sols that test the archive envelope check
+.secrets.baseline | tool-attribution | OpenAI | part of a detect-secrets plugin name, OpenAIDetector
 
 # The check's own patterns and tests spell out what the rules look for; each
 # entry names one such text, so anything else added to these files is checked.
