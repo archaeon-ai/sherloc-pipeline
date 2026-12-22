@@ -286,7 +286,7 @@
     <Table_Delimited>
       <local_identifier>spatial_x_y</local_identifier>
       <parsing_standard_id>PDS DSV 1</parsing_standard_id>
-      <offset unit="byte">283</offset>
+      <offset unit="byte">289</offset>
       <records>25</records>
       <record_delimiter>Carriage-Return Line-Feed</record_delimiter>
       <field_delimiter>Comma</field_delimiter>
@@ -306,7 +306,7 @@
     <Table_Delimited>
       <local_identifier>scanner_err</local_identifier>
       <parsing_standard_id>PDS DSV 1</parsing_standard_id>
-      <offset unit="byte">643</offset>
+      <offset unit="byte">654</offset>
       <records>25</records>
       <record_delimiter>Carriage-Return Line-Feed</record_delimiter>
       <field_delimiter>Comma</field_delimiter>
@@ -326,7 +326,7 @@
     <Table_Delimited>
       <local_identifier>scanner_current</local_identifier>
       <parsing_standard_id>PDS DSV 1</parsing_standard_id>
-      <offset unit="byte">841</offset>
+      <offset unit="byte">852</offset>
       <records>25</records>
       <record_delimiter>Carriage-Return Line-Feed</record_delimiter>
       <field_delimiter>Comma</field_delimiter>
