@@ -48,6 +48,25 @@ class TestNPeaksFitting:
         assert isinstance(fit_result, FitResult)
         assert len(fit_result.peaks) <= 2
 
+    def test_n_peaks_does_not_limit_later_fits(self, test_context):
+        """The limit of one fit must not stay in the shared config."""
+        service = SpectralService(context=test_context)
+        raman_shift = np.linspace(600, 1300, 700)
+        intensity = 20 + sum(
+            height * np.exp(-((raman_shift - center) ** 2) / 150)
+            for center, height in ((800, 500), (900, 400), (1000, 350), (1100, 300))
+        )
+        spectrum_df = pd.DataFrame({"raman_shift": raman_shift, "intensity": intensity})
+
+        def count(**limit):
+            fit_result, _ = service._apply_fitting(spectrum_df, fit_range=(700, 1200), **limit)
+            return len(fit_result.peaks)
+
+        before = count()
+        assert before == 4
+        assert count(n_peaks=1) == 1
+        assert count() == before
+
     def test_n_peaks_one(self, test_context):
         """n_peaks=1 should fit at most one peak."""
         service = SpectralService(context=test_context)

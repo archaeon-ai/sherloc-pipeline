@@ -2498,12 +2498,13 @@ class SpectralService:
             "r_squared_min": fitting_config.get("r_squared_min", 0.25),
             "peak_separation_cm1": fitting_config.get("peak_separation_cm1", 25),
             "min_amp_sigma_multiplier": fitting_config.get("min_amp_sigma_multiplier", 0.3),
-            "parsimony": fitting_config.get("parsimony", {
+            # A copy: the n_peaks limit below belongs to this fit, not to the shared config.
+            "parsimony": dict(fitting_config.get("parsimony", {
                 "use_aicc": True,
                 "aicc_min_peaks": 1,
                 "aicc_max_peaks": 5,
                 "aicc_improve_threshold": 0.0,
-            }),
+            })),
         }
         
         # For single-peak mode, override max_peaks to 1
