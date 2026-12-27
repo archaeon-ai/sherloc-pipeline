@@ -2,13 +2,14 @@
 
 import contextvars
 import copy
+import sys
 import threading
 
 import pytest
 from typer.testing import CliRunner
 
 from sherloc_pipeline.cli import app as cli
-from sherloc_pipeline.config import get_config
+from sherloc_pipeline.config import begin_command_config, get_config
 
 ALL = ["--model-selection", "ftest", "--trim-pct", "7", "--despike-method", "none", "--allow-missing-background"]
 
@@ -101,3 +102,40 @@ def test_overlapping_commands_keep_their_own_overrides(first_ends_first, monkeyp
     assert seen["Second"] == expected("aicc", despike={"method": "none"})
     assert seen["Plain"] == as_loaded
     assert get_config() is config and (config.preprocessing, config.fitting) == as_loaded
+
+
+def test_a_command_may_end_while_its_config_is_read():
+    """End the command just before each line of get_config() in turn."""
+    shared = get_config()
+
+    def read(end_before):
+        command = contextvars.copy_context()
+        end = command.run(begin_command_config)
+        own = command.run(get_config)
+        callback = command.run(contextvars.copy_context)
+        line = 0
+
+        def trace(frame, event, _):
+            nonlocal line
+            if frame.f_code is not get_config.__code__:
+                return None
+            if event == "line":
+                line += 1
+                if line == end_before:
+                    command.run(end)
+            return trace
+
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            got = callback.run(get_config)
+        finally:
+            sys.settrace(before)
+        assert got is own or got is shared
+        return got is own, line
+
+    kept, lines = read(end_before=0)
+    assert kept and lines >= 3
+    results = [read(end_before=n)[0] for n in range(1, lines + 1)]
+    assert results[0] is False  # it ended before the read
+    assert results[-1] is True  # it ended after the read

@@ -15,6 +15,7 @@ import os
 import yaml
 from contextvars import ContextVar
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable, Dict, Any, List, Optional
 from dataclasses import dataclass
 
@@ -230,16 +231,18 @@ _config = None
 
 # Holds the running command's own copy, while it has override flags. A context
 # variable, so that commands in other threads of the process do not see it; a
-# list, emptied at the end, so that no callback scheduled meanwhile keeps it.
-_command_config: ContextVar[List[Config]] = ContextVar("command_config", default=[])
+# slot, emptied at the end, so that no callback scheduled meanwhile keeps it.
+_command_config: ContextVar[SimpleNamespace] = ContextVar(
+    "command_config", default=SimpleNamespace(config=None)
+)
 
 
 def get_config() -> Config:
     """Get the running command's own configuration if it has one, else the global instance."""
     global _config
-    own = _command_config.get()
-    if own:
-        return own[0]
+    own = _command_config.get().config  # read once: another thread may empty the slot
+    if own is not None:
+        return own
     if _config is None:
         _config = load_config()
     return _config
@@ -253,11 +256,11 @@ def begin_command_config() -> Callable[[], None]:
     is never written.
     A thread started meanwhile sees the global instance: hand it the config.
     """
-    own = [copy.deepcopy(get_config())]
-    token = _command_config.set(own)
+    slot = SimpleNamespace(config=copy.deepcopy(get_config()))
+    token = _command_config.set(slot)
 
     def end() -> None:
-        own.clear()
+        slot.config = None
         _command_config.reset(token)
 
     return end
