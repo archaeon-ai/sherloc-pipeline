@@ -1,5 +1,6 @@
 """An override flag lasts for its command, not for the rest of the process."""
 
+import contextvars
 import copy
 import threading
 
@@ -18,7 +19,7 @@ def test_overrides_end_with_the_command(flags, fails, monkeypatch):
     config = get_config()
     as_loaded = copy.deepcopy((config.preprocessing, config.fitting))
     sections = config.preprocessing, config.fitting
-    seen = []
+    seen, callbacks = [], []
 
     class Service:
         def __init__(self, **_):
@@ -26,6 +27,7 @@ def test_overrides_end_with_the_command(flags, fails, monkeypatch):
 
         def run_full_pipeline(self, **_):
             seen.append(copy.deepcopy((get_config().preprocessing, get_config().fitting)))
+            callbacks.append(contextvars.copy_context())  # as loop.call_soon() keeps it
             raise RuntimeError("stop") if fails else SystemExit(0)
 
     monkeypatch.setattr(cli, "PipelineService", Service)
@@ -34,6 +36,7 @@ def test_overrides_end_with_the_command(flags, fails, monkeypatch):
     CliRunner().invoke(cli.app, command + flags)
     assert seen[0] != as_loaded  # the command itself runs with its override
     assert get_config() is config
+    assert callbacks[0].run(get_config) is config
     assert (config.preprocessing, config.fitting) == as_loaded
     assert config.preprocessing is sections[0] and config.fitting is sections[1]
 
