@@ -45,6 +45,18 @@ def test_overrides_end_with_the_command(flags, fails, monkeypatch):
     assert seen[1] == as_loaded  # and the next command without it
 
 
+@pytest.mark.parametrize("command", [
+    ["process-new", "no-such-folder"],
+    ["plot", "--sol", "921", "--target", "Target", "--scan", "detail_1", "--points", "no-number"],
+])
+def test_overrides_end_with_the_other_commands(command):
+    config = get_config()
+    as_loaded = copy.deepcopy((config.preprocessing, config.fitting))
+    result = CliRunner().invoke(cli.app, command + ["--despike-method", "modz"])
+    assert result.exit_code != 0 and "Despike method override: modz" in result.output
+    assert get_config() is config and (config.preprocessing, config.fitting) == as_loaded
+
+
 @pytest.mark.parametrize("first_ends_first", [True, False])
 def test_overlapping_commands_keep_their_own_overrides(first_ends_first, monkeypatch):
     config = get_config()

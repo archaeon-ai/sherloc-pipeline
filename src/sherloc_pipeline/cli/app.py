@@ -24,7 +24,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 import sys
-import click
 import typer
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
@@ -79,20 +78,21 @@ class DespikeMethod(str, Enum):
     none = "none"
 
 
-def _config_for_override():
+def _config_for_override(ctx: Optional[typer.Context]):
     """The config an override flag writes to: a copy that ends with the command.
 
     Every service the command constructs afterwards sees the copy; no later or
-    overlapping command or fit in the same process does. Outside a command
-    there is nothing to end, and the flag writes to the shared config.
+    overlapping command or fit in the same process does. ``ctx`` is the
+    command's own context, handed over because Typer may run on its private
+    copy of Click, which ``click.get_current_context()`` does not know. With
+    None there is no command to end, and the flag writes to the shared config.
     """
-    ctx = click.get_current_context(silent=True)
     if ctx is not None:
         ctx.call_on_close(begin_command_config())
     return get_config()
 
 
-def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> None:
+def _apply_despike_method_override(ctx: Optional[typer.Context], despike_method: Optional[DespikeMethod]) -> None:
     """Override config preprocessing.despike.method from CLI --despike-method.
 
     None means "defer to config" (CLI > config > default "ml").
@@ -102,12 +102,12 @@ def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> N
     """
     if despike_method is None:
         return
-    despike_cfg = _config_for_override().preprocessing.setdefault('despike', {})
+    despike_cfg = _config_for_override(ctx).preprocessing.setdefault('despike', {})
     despike_cfg['method'] = despike_method.value
     console.print(f"[cyan]Despike method override: {despike_method.value}[/cyan]")
 
 
-def _apply_allow_missing_background(allow: bool) -> None:
+def _apply_allow_missing_background(ctx: Optional[typer.Context], allow: bool) -> None:
     """--allow-missing-background: run without background subtraction on averages.
 
     Sets preprocessing.background_subtraction.allow_missing on the command's
@@ -115,22 +115,22 @@ def _apply_allow_missing_background(allow: bool) -> None:
     """
     if not allow:
         return
-    _config_for_override().preprocessing.setdefault('background_subtraction', {})['allow_missing'] = True
+    _config_for_override(ctx).preprocessing.setdefault('background_subtraction', {})['allow_missing'] = True
     console.print("[yellow]Background subtraction may be skipped (--allow-missing-background); the run records it.[/yellow]")
 
 
-def _apply_trim_pct_override(trim_pct: Optional[float]) -> None:
+def _apply_trim_pct_override(ctx: Optional[typer.Context], trim_pct: Optional[float]) -> None:
     """Override config trim_mean_baseline_pct from CLI --trim-pct flag."""
     if trim_pct is None:
         return
     if trim_pct < 0 or trim_pct > 50:
         console.print(f"[red]--trim-pct must be between 0 and 50, got {trim_pct}[/red]")
         raise typer.Exit(code=1)
-    _config_for_override().preprocessing['trim_mean_baseline_pct'] = trim_pct / 100.0
+    _config_for_override(ctx).preprocessing['trim_mean_baseline_pct'] = trim_pct / 100.0
     console.print(f"[cyan]Trim override: {trim_pct}% per tail[/cyan]")
 
 
-def _apply_model_selection_override(model_selection: Optional[str]) -> None:
+def _apply_model_selection_override(ctx: Optional[typer.Context], model_selection: Optional[str]) -> None:
     """Override config parsimony.model_selection from CLI --model-selection flag.
 
     Default (config.yaml): "aicc". Override to "ftest" for sequential
@@ -145,7 +145,7 @@ def _apply_model_selection_override(model_selection: Optional[str]) -> None:
             f"got {model_selection!r}[/red]"
         )
         raise typer.Exit(code=1)
-    fitting_cfg = _config_for_override().fitting
+    fitting_cfg = _config_for_override(ctx).fitting
     parsimony = fitting_cfg.setdefault("parsimony", {})
     parsimony["model_selection"] = model_selection
     console.print(f"[cyan]Model selection override: {model_selection}[/cyan]")
@@ -199,10 +199,10 @@ def full_pipeline(
         _logging.basicConfig(stream=sys.stderr)
 
     try:
-        _apply_trim_pct_override(trim_pct)
-        _apply_model_selection_override(model_selection)
-        _apply_despike_method_override(despike_method)
-        _apply_allow_missing_background(allow_missing_background)
+        _apply_trim_pct_override(ctx, trim_pct)
+        _apply_model_selection_override(ctx, model_selection)
+        _apply_despike_method_override(ctx, despike_method)
+        _apply_allow_missing_background(ctx, allow_missing_background)
         service = PipelineService(console=console)
         result = service.run_full_pipeline(
             sol=sol,
@@ -547,7 +547,7 @@ def plot_cmd(
         _logging.basicConfig(stream=sys.stderr)
 
     try:
-        _apply_despike_method_override(despike_method)
+        _apply_despike_method_override(ctx, despike_method)
 
         # Parse --points if provided
         parsed_points: Optional[list[int]] = None
@@ -1103,10 +1103,10 @@ def process_new_cmd(
         # The shared override helpers use the module console; route their
         # messages without changing other commands' or later invocations' IO.
         with redirect_stdout(sys.stderr if json_mode else sys.stdout):
-            _apply_trim_pct_override(trim_pct)
-            _apply_model_selection_override(model_selection)
-            _apply_despike_method_override(despike_method)
-            _apply_allow_missing_background(allow_missing_background)
+            _apply_trim_pct_override(ctx, trim_pct)
+            _apply_model_selection_override(ctx, model_selection)
+            _apply_despike_method_override(ctx, despike_method)
+            _apply_allow_missing_background(ctx, allow_missing_background)
         path = Path(path).absolute()
 
         if not path.exists():
@@ -2987,10 +2987,10 @@ def refit_cmd(
         fail(f"--model-selection must be one of ['aicc', 'ftest'], got {model_selection!r}")
     # The override helpers print to stdout; keep stdout for the JSON document.
     with contextlib.redirect_stdout(sys.stderr) if json_mode else contextlib.nullcontext():
-        _apply_trim_pct_override(trim_pct)
-        _apply_model_selection_override(model_selection)
-        _apply_despike_method_override(despike_method)
-        _apply_allow_missing_background(allow_missing_background)
+        _apply_trim_pct_override(ctx, trim_pct)
+        _apply_model_selection_override(ctx, model_selection)
+        _apply_despike_method_override(ctx, despike_method)
+        _apply_allow_missing_background(ctx, allow_missing_background)
 
     config = get_runtime_config()
     paths_cfg = config.paths if isinstance(getattr(config, "paths", None), dict) else {}
