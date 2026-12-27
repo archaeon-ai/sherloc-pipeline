@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `--allow-missing-background` were written into the shared configuration, so later or overlapping
   commands and fits in the same Python process ran with them.
 
+### Security
+
+- **Locked dependencies updated to versions without the known vulnerabilities reported for the old
+  ones.** In `requirements-lock.txt`: anyio 4.14.2, certifi 2026.11.20, cryptography 51.0.1, idna 3.22,
+  mako 1.4.3, pillow 13.0.0, pyjwt 2.15.1, python-multipart 0.0.37, starlette 1.11.2, urllib3 2.8.1.
+  The version ranges in `pyproject.toml` are unchanged.
+
 ## [7.1.5] - 2026-12-16
 
 ### Changed

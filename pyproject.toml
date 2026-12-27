@@ -76,6 +76,8 @@ dev = [
     "pytest>=7.3",
     "pytest-asyncio>=0.23.0",
     "pytest-httpx>=0.30.0",
+    # pytest-httpx leaves the choice of client to its user and fails to load without one.
+    "httpx>=0.24.0",
     "ruff>=0.1.0",
     "pre-commit>=3.6.0",
     # R2 (S3-compatible) test backend for the v4.1.7 ACI resolver
