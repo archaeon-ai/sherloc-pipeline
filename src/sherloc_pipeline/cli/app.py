@@ -14,6 +14,7 @@ Provides commands:
     - db-stats: Show database statistics
 """
 
+import copy
 import json
 import math
 import os
@@ -24,6 +25,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 import sys
+import click
 import typer
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
@@ -78,6 +80,28 @@ class DespikeMethod(str, Enum):
     none = "none"
 
 
+def _restore_config_after_command() -> None:
+    """Give the shared config its values back when the running command ends.
+
+    The override flags write into the config singleton so that every service of
+    the command sees them. Without this, a later command or fit in the same
+    process would keep them. Outside a command there is nothing to end, and the
+    override stays.
+    """
+    ctx = click.get_current_context(silent=True)
+    if ctx is None:
+        return
+    config = get_config()
+    saved = [(section, copy.deepcopy(section)) for section in (config.preprocessing, config.fitting)]
+
+    def restore() -> None:
+        for section, values in saved:
+            section.clear()
+            section.update(values)
+
+    ctx.call_on_close(restore)
+
+
 def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> None:
     """Override config preprocessing.despike.method from CLI --despike-method.
 
@@ -88,6 +112,7 @@ def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> N
     """
     if despike_method is None:
         return
+    _restore_config_after_command()
     despike_cfg = get_config().preprocessing.setdefault('despike', {})
     despike_cfg['method'] = despike_method.value
     console.print(f"[cyan]Despike method override: {despike_method.value}[/cyan]")
@@ -101,6 +126,7 @@ def _apply_allow_missing_background(allow: bool) -> None:
     """
     if not allow:
         return
+    _restore_config_after_command()
     get_config().preprocessing.setdefault('background_subtraction', {})['allow_missing'] = True
     console.print("[yellow]Background subtraction may be skipped (--allow-missing-background); the run records it.[/yellow]")
 
@@ -112,6 +138,7 @@ def _apply_trim_pct_override(trim_pct: Optional[float]) -> None:
     if trim_pct < 0 or trim_pct > 50:
         console.print(f"[red]--trim-pct must be between 0 and 50, got {trim_pct}[/red]")
         raise typer.Exit(code=1)
+    _restore_config_after_command()
     get_config().preprocessing['trim_mean_baseline_pct'] = trim_pct / 100.0
     console.print(f"[cyan]Trim override: {trim_pct}% per tail[/cyan]")
 
@@ -131,6 +158,7 @@ def _apply_model_selection_override(model_selection: Optional[str]) -> None:
             f"got {model_selection!r}[/red]"
         )
         raise typer.Exit(code=1)
+    _restore_config_after_command()
     fitting_cfg = get_config().fitting
     parsimony = fitting_cfg.setdefault("parsimony", {})
     parsimony["model_selection"] = model_selection

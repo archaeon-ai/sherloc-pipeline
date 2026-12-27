@@ -125,7 +125,8 @@ class TestCliDispatch:
                   "--despike-method", "modz"],
         )
         assert result.exit_code != 0  # path validation fails afterwards
-        assert get_config().preprocessing['despike']['method'] == "modz"
+        assert "Despike method override: modz" in result.output
+        assert get_config().preprocessing['despike']['method'] == "ml"  # and it ended with the command
 
     def test_process_new_dispatches_effective_method(
         self, monkeypatch, tmp_path, fixtures_path

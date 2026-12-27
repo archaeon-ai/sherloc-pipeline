@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **An `n_peaks` limit applies to its own fit only.** It was written into the shared configuration, so
   later automatic Raman fits in the same Python process kept the limit.
+- **An override flag applies to its own command only.** `--model-selection`, `--trim-pct`, `--despike-method`
+  and `--allow-missing-background` stayed in the shared configuration for later commands and fits in the same
+  Python process.
 
 ## [7.1.5] - 2026-12-16
 
