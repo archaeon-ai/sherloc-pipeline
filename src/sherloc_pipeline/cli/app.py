@@ -14,7 +14,6 @@ Provides commands:
     - db-stats: Show database statistics
 """
 
-import copy
 import json
 import math
 import os
@@ -39,7 +38,7 @@ from sherloc_pipeline.services.errors import SherlocServiceError
 from sherloc_pipeline.services.ingestion import IngestionService, IngestionError
 from sherloc_pipeline.services.pds_ingestion import PDSIngestionService, PDSIngestionError
 from sherloc_pipeline.services.pixl_ingestion import PixliseIngestionService, PixliseIngestionError
-from sherloc_pipeline.config import get_config
+from sherloc_pipeline.config import begin_command_config, get_config
 from sherloc_pipeline.models.schemas.cli import CLIResult, CLIError
 from sherloc_pipeline import __version__ as _pipeline_version
 
@@ -80,40 +79,30 @@ class DespikeMethod(str, Enum):
     none = "none"
 
 
-def _restore_config_after_command() -> None:
-    """Give the shared config its values back when the running command ends.
+def _config_for_override():
+    """The config an override flag writes to: a copy that ends with the command.
 
-    The override flags write into the config singleton so that every service of
-    the command sees them. Without this, a later command or fit in the same
-    process would keep them. Outside a command there is nothing to end, and the
-    override stays.
+    Every service the command constructs afterwards sees the copy; no later or
+    overlapping command or fit in the same process does. Outside a command
+    there is nothing to end, and the flag writes to the shared config.
     """
     ctx = click.get_current_context(silent=True)
-    if ctx is None:
-        return
-    config = get_config()
-    saved = [(section, copy.deepcopy(section)) for section in (config.preprocessing, config.fitting)]
-
-    def restore() -> None:
-        for section, values in saved:
-            section.clear()
-            section.update(values)
-
-    ctx.call_on_close(restore)
+    if ctx is not None:
+        ctx.call_on_close(begin_command_config())
+    return get_config()
 
 
 def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> None:
     """Override config preprocessing.despike.method from CLI --despike-method.
 
     None means "defer to config" (CLI > config > default "ml").
-    The mutation targets the shared config singleton, the
-    same mechanism as --trim-pct, so it propagates to every service the
-    command constructs afterwards.
+    The mutation targets the command's own config, the same mechanism as
+    --trim-pct, so it propagates to every service the command constructs
+    afterwards.
     """
     if despike_method is None:
         return
-    _restore_config_after_command()
-    despike_cfg = get_config().preprocessing.setdefault('despike', {})
+    despike_cfg = _config_for_override().preprocessing.setdefault('despike', {})
     despike_cfg['method'] = despike_method.value
     console.print(f"[cyan]Despike method override: {despike_method.value}[/cyan]")
 
@@ -121,13 +110,12 @@ def _apply_despike_method_override(despike_method: Optional[DespikeMethod]) -> N
 def _apply_allow_missing_background(allow: bool) -> None:
     """--allow-missing-background: run without background subtraction on averages.
 
-    Sets preprocessing.background_subtraction.allow_missing on the shared
-    config singleton; the run then records that it was not applied.
+    Sets preprocessing.background_subtraction.allow_missing on the command's
+    own config; the run then records that it was not applied.
     """
     if not allow:
         return
-    _restore_config_after_command()
-    get_config().preprocessing.setdefault('background_subtraction', {})['allow_missing'] = True
+    _config_for_override().preprocessing.setdefault('background_subtraction', {})['allow_missing'] = True
     console.print("[yellow]Background subtraction may be skipped (--allow-missing-background); the run records it.[/yellow]")
 
 
@@ -138,8 +126,7 @@ def _apply_trim_pct_override(trim_pct: Optional[float]) -> None:
     if trim_pct < 0 or trim_pct > 50:
         console.print(f"[red]--trim-pct must be between 0 and 50, got {trim_pct}[/red]")
         raise typer.Exit(code=1)
-    _restore_config_after_command()
-    get_config().preprocessing['trim_mean_baseline_pct'] = trim_pct / 100.0
+    _config_for_override().preprocessing['trim_mean_baseline_pct'] = trim_pct / 100.0
     console.print(f"[cyan]Trim override: {trim_pct}% per tail[/cyan]")
 
 
@@ -158,8 +145,7 @@ def _apply_model_selection_override(model_selection: Optional[str]) -> None:
             f"got {model_selection!r}[/red]"
         )
         raise typer.Exit(code=1)
-    _restore_config_after_command()
-    fitting_cfg = get_config().fitting
+    fitting_cfg = _config_for_override().fitting
     parsimony = fitting_cfg.setdefault("parsimony", {})
     parsimony["model_selection"] = model_selection
     console.print(f"[cyan]Model selection override: {model_selection}[/cyan]")

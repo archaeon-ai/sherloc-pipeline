@@ -1,6 +1,7 @@
 """An override flag lasts for its command, not for the rest of the process."""
 
 import copy
+import threading
 
 import pytest
 from typer.testing import CliRunner
@@ -38,3 +39,62 @@ def test_overrides_end_with_the_command(flags, fails, monkeypatch):
 
     CliRunner().invoke(cli.app, command)
     assert seen[1] == as_loaded  # and the next command without it
+
+
+@pytest.mark.parametrize("first_ends_first", [True, False])
+def test_overlapping_commands_keep_their_own_overrides(first_ends_first, monkeypatch):
+    config = get_config()
+    as_loaded = copy.deepcopy((config.preprocessing, config.fitting))
+    started, may_end, seen = {}, {}, {}
+
+    class Service:
+        def __init__(self, **_):
+            self.config = get_config()
+
+        def run_full_pipeline(self, *, target, **_):
+            started[target].set()
+            assert may_end[target].wait(30)
+            assert get_config() is self.config
+            seen[target] = copy.deepcopy((self.config.preprocessing, self.config.fitting))
+            raise SystemExit(0)
+
+    monkeypatch.setattr(cli, "PipelineService", Service)
+
+    def command(target, *flags):
+        started[target], may_end[target] = threading.Event(), threading.Event()
+        # Not CliRunner: it swaps sys.stdout for the whole process.
+        args = ["full-pipeline", "0921", target, "detail_1", *flags]
+
+        def run():
+            with pytest.raises(SystemExit):
+                cli.app(args)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        assert started[target].wait(30)
+        return target, thread
+
+    def end(target, thread):
+        may_end[target].set()
+        thread.join(30)
+        assert not thread.is_alive()
+
+    first = command("First", "--model-selection", "ftest", "--trim-pct", "7")
+    second = command("Second", "--model-selection", "aicc", "--despike-method", "none")
+    plain = command("Plain")
+    for running in (first, second) if first_ends_first else (second, first):
+        end(*running)
+        assert (config.preprocessing, config.fitting) == as_loaded
+    end(*plain)
+
+    def expected(selection, **preprocessing):
+        pre, fit = copy.deepcopy(as_loaded)
+        fit["parsimony"]["model_selection"] = selection
+        for key, value in preprocessing.items():
+            pre[key] = {**pre[key], **value} if isinstance(value, dict) else value
+        return pre, fit
+
+    assert seen["First"] == expected("ftest", trim_mean_baseline_pct=0.07)
+    assert seen["Second"] == expected("aicc", despike={"method": "none"})
+    assert seen["Plain"] == as_loaded
+    assert get_config() is config and (config.preprocessing, config.fitting) == as_loaded
