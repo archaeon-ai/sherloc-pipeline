@@ -10,10 +10,13 @@ Path resolution order (§3.2.1):
     3. Config value from config.yaml (relative or absolute)
 """
 
+import copy
 import os
 import yaml
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from types import SimpleNamespace
+from typing import Callable, Dict, Any, List, Optional
 from dataclasses import dataclass
 
 from sherloc_pipeline.core.pds_constants import PDS_DEFAULT_CACHE_DIR
@@ -226,13 +229,41 @@ def load_config(config_file: Path = None) -> Config:
 # Global config instance
 _config = None
 
+# Holds the running command's own copy, while it has override flags. A context
+# variable, so that commands in other threads of the process do not see it; a
+# slot, emptied at the end, so that no callback scheduled meanwhile keeps it.
+_command_config: ContextVar[SimpleNamespace] = ContextVar(
+    "command_config", default=SimpleNamespace(config=None)
+)
+
 
 def get_config() -> Config:
-    """Get global configuration instance."""
+    """Get the running command's own configuration if it has one, else the global instance."""
     global _config
+    own = _command_config.get().config  # read once: another thread may empty the slot
+    if own is not None:
+        return own
     if _config is None:
         _config = load_config()
     return _config
+
+
+def begin_command_config() -> Callable[[], None]:
+    """Give the running command its own copy of the configuration.
+
+    Until the returned function is called, get_config() returns the copy in
+    this thread (and async task) only; afterwards nowhere. The global instance
+    is never written.
+    A thread started meanwhile sees the global instance: hand it the config.
+    """
+    slot = SimpleNamespace(config=copy.deepcopy(get_config()))
+    token = _command_config.set(slot)
+
+    def end() -> None:
+        slot.config = None
+        _command_config.reset(token)
+
+    return end
 
 
 def reset_config():

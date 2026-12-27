@@ -35,12 +35,12 @@ class TestApplyDespikeMethodOverride:
 
     def test_none_is_noop(self):
         original = get_config().preprocessing['despike'].get('method')
-        _apply_despike_method_override(None)
+        _apply_despike_method_override(None, None)
         assert get_config().preprocessing['despike'].get('method') == original
 
     @pytest.mark.parametrize("method", list(DespikeMethod))
     def test_valid_override_sets_config(self, method):
-        _apply_despike_method_override(method)
+        _apply_despike_method_override(None, method)
         assert get_config().preprocessing['despike']['method'] == method.value
 
     def test_override_outranks_shipped_default(self):
@@ -49,14 +49,14 @@ class TestApplyDespikeMethodOverride:
         from sherloc_pipeline.services.preprocessing import resolve_despike_method
 
         assert resolve_despike_method(None, get_config()) == "ml"
-        _apply_despike_method_override(DespikeMethod.modz)
+        _apply_despike_method_override(None, DespikeMethod.modz)
         assert resolve_despike_method(None, get_config()) == "modz"
 
     def test_override_survives_missing_despike_block(self):
         """setdefault path: a config without a despike block still accepts
         the override."""
         get_config().preprocessing.pop('despike', None)
-        _apply_despike_method_override(DespikeMethod.none)
+        _apply_despike_method_override(None, DespikeMethod.none)
         assert get_config().preprocessing['despike']['method'] == "none"
 
 
@@ -125,7 +125,8 @@ class TestCliDispatch:
                   "--despike-method", "modz"],
         )
         assert result.exit_code != 0  # path validation fails afterwards
-        assert get_config().preprocessing['despike']['method'] == "modz"
+        assert "Despike method override: modz" in result.output
+        assert get_config().preprocessing['despike']['method'] == "ml"  # and it ended with the command
 
     def test_process_new_dispatches_effective_method(
         self, monkeypatch, tmp_path, fixtures_path

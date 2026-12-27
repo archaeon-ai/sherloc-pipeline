@@ -21,31 +21,31 @@ class TestApplyTrimPctOverride:
 
     def test_none_is_noop(self):
         original = get_config().preprocessing['trim_mean_baseline_pct']
-        _apply_trim_pct_override(None)
+        _apply_trim_pct_override(None, None)
         assert get_config().preprocessing['trim_mean_baseline_pct'] == original
 
     def test_valid_override_sets_config(self):
-        _apply_trim_pct_override(8.0)
+        _apply_trim_pct_override(None, 8.0)
         assert get_config().preprocessing['trim_mean_baseline_pct'] == 0.08
 
     def test_zero_accepted(self):
-        _apply_trim_pct_override(0.0)
+        _apply_trim_pct_override(None, 0.0)
         assert get_config().preprocessing['trim_mean_baseline_pct'] == 0.0
 
     def test_negative_rejected(self):
         with pytest.raises(typer.Exit):
-            _apply_trim_pct_override(-1.0)
+            _apply_trim_pct_override(None, -1.0)
 
     def test_over_50_rejected(self):
         with pytest.raises(typer.Exit):
-            _apply_trim_pct_override(51.0)
+            _apply_trim_pct_override(None, 51.0)
 
     def test_boundary_50_accepted(self):
-        _apply_trim_pct_override(50.0)
+        _apply_trim_pct_override(None, 50.0)
         assert get_config().preprocessing['trim_mean_baseline_pct'] == 0.50
 
     def test_fractional_accepted(self):
-        _apply_trim_pct_override(8.5)
+        _apply_trim_pct_override(None, 8.5)
         assert get_config().preprocessing['trim_mean_baseline_pct'] == 0.085
 
 
