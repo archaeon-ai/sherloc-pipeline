@@ -1,0 +1,1472 @@
+{
+  "$defs": {
+    "Account": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "subject": {
+          "minLength": 1,
+          "title": "Subject",
+          "type": "string"
+        },
+        "tier": {
+          "enum": [
+            "team",
+            "public",
+            "offline"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "synthetic": {
+          "title": "Synthetic",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "subject",
+        "tier",
+        "synthetic"
+      ],
+      "title": "Account",
+      "type": "object"
+    },
+    "Axes": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/DisplayAxis"
+        },
+        "y": {
+          "$ref": "#/$defs/DisplayAxis"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "Axes",
+      "type": "object"
+    },
+    "CSV": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "const": "spectra.csv",
+          "title": "Filename",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Columns",
+          "type": "array",
+          "const": [
+            "node_id",
+            "kind",
+            "trace_order",
+            "index",
+            "channel",
+            "x",
+            "x_unit",
+            "wavelength_nm",
+            "raman_shift_cm_1",
+            "y_unit",
+            "level",
+            "input_y",
+            "despiked_y",
+            "background_scaled",
+            "after_background",
+            "baseline",
+            "y",
+            "fit_line",
+            "fit_y",
+            "residual",
+            "scale",
+            "offset",
+            "plot_y",
+            "plot_fit_y",
+            "schema_version"
+          ]
+        },
+        "rows": {
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        },
+        "float_precision": {
+          "title": "Float Precision",
+          "type": "string"
+        },
+        "delimiter": {
+          "const": ",",
+          "title": "Delimiter",
+          "type": "string"
+        },
+        "newline": {
+          "const": "CRLF",
+          "title": "Newline",
+          "type": "string"
+        },
+        "missing": {
+          "const": "",
+          "title": "Missing",
+          "type": "string"
+        },
+        "rtol": {
+          "const": 1e-12,
+          "title": "Rtol",
+          "type": "number"
+        },
+        "atol": {
+          "const": 1e-12,
+          "title": "Atol",
+          "type": "number"
+        }
+      },
+      "required": [
+        "filename",
+        "sha256",
+        "columns",
+        "rows",
+        "float_precision",
+        "delimiter",
+        "newline",
+        "missing",
+        "rtol",
+        "atol"
+      ],
+      "title": "CSV",
+      "type": "object"
+    },
+    "Display": {
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "items": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+            "type": "string"
+          },
+          "title": "Order",
+          "type": "array"
+        },
+        "active_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Active Id",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "stack",
+            "overlay"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Style"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "gap_fraction": {
+          "title": "Gap Fraction",
+          "type": "number"
+        },
+        "gap": {
+          "title": "Gap",
+          "type": "number"
+        },
+        "peak_match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeakMatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axes": {
+          "$ref": "#/$defs/Axes"
+        },
+        "grid": {
+          "$ref": "#/$defs/Grid"
+        },
+        "legend": {
+          "$ref": "#/$defs/Legend"
+        },
+        "fit_style": {
+          "$ref": "#/$defs/Stroke"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        }
+      },
+      "required": [
+        "order",
+        "active_id",
+        "mode",
+        "rows",
+        "gap_fraction",
+        "gap",
+        "peak_match",
+        "axes",
+        "grid",
+        "legend",
+        "fit_style",
+        "page"
+      ],
+      "title": "Display",
+      "type": "object"
+    },
+    "DisplayAxis": {
+      "additionalProperties": false,
+      "properties": {
+        "limits": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Limits",
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "auto",
+            "explicit"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "increasing",
+            "decreasing"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "show_ticks": {
+          "title": "Show Ticks",
+          "type": "boolean"
+        },
+        "show_numbers": {
+          "title": "Show Numbers",
+          "type": "boolean"
+        },
+        "ticks": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Ticks",
+          "type": "array"
+        },
+        "numbers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Numbers",
+          "type": "array"
+        },
+        "step": {
+          "exclusiveMinimum": 0,
+          "title": "Step",
+          "type": "number"
+        }
+      },
+      "required": [
+        "limits",
+        "mode",
+        "direction",
+        "label",
+        "unit",
+        "show_ticks",
+        "show_numbers",
+        "ticks",
+        "numbers",
+        "step"
+      ],
+      "title": "DisplayAxis",
+      "type": "object"
+    },
+    "Fit": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "refused",
+            "empty",
+            "failed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "request": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Request",
+          "type": "object"
+        },
+        "provenance": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Provenance"
+        },
+        "n_peaks": {
+          "minimum": 0,
+          "title": "N Peaks",
+          "type": "integer"
+        },
+        "peaks": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Peaks",
+          "type": "array"
+        },
+        "r_squared": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "R Squared"
+        },
+        "model_selection_method": {
+          "anyOf": [
+            {
+              "enum": [
+                "aicc",
+                "f-test"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Model Selection Method"
+        },
+        "hydration_batch_check": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Hydration Batch Check"
+        },
+        "residual_column": {
+          "anyOf": [
+            {
+              "const": "residual",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Residual Column"
+        },
+        "model_column": {
+          "anyOf": [
+            {
+              "const": "fit_y",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Model Column"
+        },
+        "basis": {
+          "title": "Basis",
+          "type": "string"
+        },
+        "interval_indices": {
+          "anyOf": [
+            {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Interval Indices"
+        }
+      },
+      "required": [
+        "schema_version",
+        "status",
+        "request",
+        "provenance",
+        "n_peaks",
+        "peaks",
+        "r_squared",
+        "model_selection_method",
+        "hydration_batch_check",
+        "residual_column",
+        "model_column",
+        "basis",
+        "interval_indices"
+      ],
+      "title": "Fit",
+      "type": "object"
+    },
+    "Grid": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "both"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "line": {
+          "enum": [
+            "solid",
+            "dotted"
+          ],
+          "title": "Line",
+          "type": "string"
+        },
+        "color": {
+          "pattern": "^#[A-Fa-f0-9]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "width_pt": {
+          "exclusiveMinimum": 0,
+          "title": "Width Pt",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode",
+        "line",
+        "color",
+        "width_pt"
+      ],
+      "title": "Grid",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "Legend": {
+      "additionalProperties": false,
+      "properties": {
+        "row_numbers": {
+          "title": "Row Numbers",
+          "type": "boolean"
+        },
+        "visible": {
+          "title": "Visible",
+          "type": "boolean"
+        },
+        "position": {
+          "enum": [
+            "below",
+            "above",
+            "right"
+          ],
+          "title": "Position",
+          "type": "string"
+        },
+        "content": {
+          "enum": [
+            "numbers",
+            "names",
+            "names_and_path"
+          ],
+          "title": "Content",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/LegendItem"
+            },
+            "type": "array"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "bottom_mm": {
+          "title": "Bottom Mm",
+          "type": "number"
+        },
+        "line_pitch_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Line Pitch Mm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "row_numbers",
+        "visible",
+        "position",
+        "content",
+        "lines",
+        "bottom_mm",
+        "line_pitch_mm"
+      ],
+      "title": "Legend",
+      "type": "object"
+    },
+    "LegendItem": {
+      "additionalProperties": false,
+      "properties": {
+        "artist": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Artist",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artist",
+        "text"
+      ],
+      "title": "LegendItem",
+      "type": "object"
+    },
+    "Measurement": {
+      "additionalProperties": false,
+      "properties": {
+        "left_index": {
+          "minimum": 0,
+          "title": "Left Index",
+          "type": "integer"
+        },
+        "right_index": {
+          "minimum": 0,
+          "title": "Right Index",
+          "type": "integer"
+        },
+        "peak_index": {
+          "minimum": 0,
+          "title": "Peak Index",
+          "type": "integer"
+        },
+        "peak_x": {
+          "title": "Peak X",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        }
+      },
+      "required": [
+        "left_index",
+        "right_index",
+        "peak_index",
+        "peak_x",
+        "height"
+      ],
+      "title": "Measurement",
+      "type": "object"
+    },
+    "NativeAxis": {
+      "additionalProperties": false,
+      "properties": {
+        "quantity": {
+          "enum": [
+            "raman_shift",
+            "wavelength"
+          ],
+          "title": "Quantity",
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "cm-1",
+            "nm"
+          ],
+          "title": "Unit",
+          "type": "string"
+        },
+        "x_sha256_le_f64": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "X Sha256 Le F64",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "range": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Range",
+          "type": "array"
+        },
+        "median_spacing": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Median Spacing"
+        },
+        "repeated_adjacent": {
+          "minimum": 0,
+          "title": "Repeated Adjacent",
+          "type": "integer"
+        },
+        "break_before": {
+          "description": "Zero-based start indices of later continuous segments, in native order",
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Break Before",
+          "type": "array"
+        },
+        "reported_resolution": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reported Resolution"
+        },
+        "calibration_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Calibration Version"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "enum": [
+                "R1",
+                "R123"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Region"
+        }
+      },
+      "required": [
+        "quantity",
+        "unit",
+        "x_sha256_le_f64",
+        "source",
+        "range",
+        "median_spacing",
+        "repeated_adjacent",
+        "break_before",
+        "reported_resolution",
+        "calibration_version",
+        "region"
+      ],
+      "title": "NativeAxis",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "point",
+            "subset",
+            "scan",
+            "group",
+            "reference",
+            "background"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "parents": {
+          "items": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+            "type": "string"
+          },
+          "title": "Parents",
+          "type": "array"
+        },
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "source": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "Authorized source metadata, identity and processing provenance.",
+          "title": "Source",
+          "type": "object"
+        },
+        "selection": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "Requested selection, actual contributors and omissions, or native reference key",
+          "title": "Selection",
+          "type": "object"
+        },
+        "axis": {
+          "$ref": "#/$defs/NativeAxis"
+        },
+        "y_unit": {
+          "enum": [
+            "counts",
+            "au",
+            "unknown",
+            "other"
+          ],
+          "title": "Y Unit",
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "norm",
+            "base",
+            "bkg_base",
+            "dark",
+            "mixed",
+            "supplied"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "curve_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for inputs used only to calculate a visible row",
+          "title": "Curve Sha256"
+        },
+        "input_sha256_le_f64": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Sha256 Le F64",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "parents",
+        "count",
+        "source",
+        "selection",
+        "axis",
+        "y_unit",
+        "level",
+        "steps",
+        "fit",
+        "warnings",
+        "curve_sha256",
+        "input_sha256_le_f64"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Notes": {
+      "additionalProperties": false,
+      "properties": {
+        "synthetic": {
+          "title": "Synthetic",
+          "type": "boolean"
+        },
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "publications": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Publications",
+          "type": "array"
+        },
+        "example_limits": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Example Limits",
+          "type": "array"
+        },
+        "hash_definition": {
+          "title": "Hash Definition",
+          "type": "string"
+        }
+      },
+      "required": [
+        "synthetic",
+        "caption",
+        "publications",
+        "example_limits",
+        "hash_definition"
+      ],
+      "title": "Notes",
+      "type": "object"
+    },
+    "Output": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "pattern": "^[A-Za-z0-9_-]+\\.(png|svg|pdf|eps|tiff)$",
+          "title": "Filename",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "png",
+            "svg",
+            "pdf",
+            "eps",
+            "tiff"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "width_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Width Mm",
+          "type": "number"
+        },
+        "height_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Height Mm",
+          "type": "number"
+        },
+        "dpi": {
+          "anyOf": [
+            {
+              "maximum": 1200,
+              "minimum": 72,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Dpi"
+        },
+        "pixels": {
+          "anyOf": [
+            {
+              "items": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pixels"
+        }
+      },
+      "required": [
+        "filename",
+        "format",
+        "width_mm",
+        "height_mm",
+        "dpi",
+        "pixels"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "Page": {
+      "additionalProperties": false,
+      "properties": {
+        "height_mode": {
+          "enum": [
+            "auto",
+            "explicit"
+          ],
+          "title": "Height Mode",
+          "type": "string"
+        },
+        "width_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Width Mm",
+          "type": "number"
+        },
+        "height_mm": {
+          "exclusiveMinimum": 0,
+          "title": "Height Mm",
+          "type": "number"
+        },
+        "margins_lbrt_mm": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Margins Lbrt Mm",
+          "type": "array"
+        },
+        "axes_width_pt": {
+          "exclusiveMinimum": 0,
+          "title": "Axes Width Pt",
+          "type": "number"
+        },
+        "tick_length_pt": {
+          "exclusiveMinimum": 0,
+          "title": "Tick Length Pt",
+          "type": "number"
+        },
+        "text_pt": {
+          "exclusiveMinimum": 0,
+          "title": "Text Pt",
+          "type": "number"
+        },
+        "font": {
+          "title": "Font",
+          "type": "string"
+        },
+        "font_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Font Sha256",
+          "type": "string"
+        },
+        "ink": {
+          "pattern": "^#[A-Fa-f0-9]{6}$",
+          "title": "Ink",
+          "type": "string"
+        },
+        "paper": {
+          "pattern": "^#[A-Fa-f0-9]{6}$",
+          "title": "Paper",
+          "type": "string"
+        },
+        "color_space": {
+          "enum": [
+            "RGB",
+            "CMYK"
+          ],
+          "title": "Color Space",
+          "type": "string"
+        }
+      },
+      "required": [
+        "height_mode",
+        "width_mm",
+        "height_mm",
+        "margins_lbrt_mm",
+        "axes_width_pt",
+        "tick_length_pt",
+        "text_pt",
+        "font",
+        "font_sha256",
+        "ink",
+        "paper",
+        "color_space"
+      ],
+      "title": "Page",
+      "type": "object"
+    },
+    "PeakMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "const": "endpoint-chord/1",
+          "title": "Rule",
+          "type": "string"
+        },
+        "interval": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Interval",
+          "type": "array"
+        },
+        "anchor_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Anchor Id",
+          "type": "string"
+        },
+        "participants": {
+          "items": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+            "type": "string"
+          },
+          "title": "Participants",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "interval",
+        "anchor_id",
+        "participants"
+      ],
+      "title": "PeakMatch",
+      "type": "object"
+    },
+    "Software": {
+      "additionalProperties": false,
+      "properties": {
+        "pipeline": {
+          "title": "Pipeline",
+          "type": "string"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Commit"
+        },
+        "python": {
+          "title": "Python",
+          "type": "string"
+        },
+        "renderer": {
+          "title": "Renderer",
+          "type": "string"
+        },
+        "versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Versions",
+          "type": "object"
+        }
+      },
+      "required": [
+        "pipeline",
+        "commit",
+        "python",
+        "renderer",
+        "versions"
+      ],
+      "title": "Software",
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Operation",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Ordered parent IDs or earlier column names on this node",
+          "items": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "not_applicable",
+            "refused",
+            "failed",
+            "not_run",
+            "partial"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "results": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Results",
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "inputs",
+        "status",
+        "parameters",
+        "results"
+      ],
+      "title": "Step",
+      "type": "object"
+    },
+    "Stroke": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "pattern": "^#[A-Fa-f0-9]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "width_pt": {
+          "maximum": 3,
+          "minimum": 0.3,
+          "title": "Width Pt",
+          "type": "number"
+        },
+        "line": {
+          "enum": [
+            "solid",
+            "longdash",
+            "shortdash",
+            "dot",
+            "dashdot"
+          ],
+          "title": "Line",
+          "type": "string"
+        }
+      },
+      "required": [
+        "color",
+        "width_pt",
+        "line"
+      ],
+      "title": "Stroke",
+      "type": "object"
+    },
+    "Style": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "pattern": "^#[A-Fa-f0-9]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "width_pt": {
+          "maximum": 3,
+          "minimum": 0.3,
+          "title": "Width Pt",
+          "type": "number"
+        },
+        "line": {
+          "enum": [
+            "solid",
+            "longdash",
+            "shortdash",
+            "dot",
+            "dashdot"
+          ],
+          "title": "Line",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "line_mode": {
+          "enum": [
+            "auto",
+            "manual"
+          ],
+          "title": "Line Mode",
+          "type": "string"
+        },
+        "color_mode": {
+          "enum": [
+            "auto",
+            "manual"
+          ],
+          "title": "Color Mode",
+          "type": "string"
+        },
+        "palette_slot": {
+          "minimum": 0,
+          "title": "Palette Slot",
+          "type": "integer"
+        },
+        "keep_own_settings": {
+          "title": "Keep Own Settings",
+          "type": "boolean"
+        },
+        "order": {
+          "minimum": 1,
+          "title": "Order",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "scale": {
+          "exclusiveMinimum": 0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "scale_source": {
+          "enum": [
+            "native",
+            "manual",
+            "peak"
+          ],
+          "title": "Scale Source",
+          "type": "string"
+        },
+        "auto_offset": {
+          "title": "Auto Offset",
+          "type": "number"
+        },
+        "manual_offset": {
+          "title": "Manual Offset",
+          "type": "number"
+        },
+        "offset": {
+          "title": "Offset",
+          "type": "number"
+        },
+        "measurement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Measurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color",
+        "width_pt",
+        "line",
+        "id",
+        "line_mode",
+        "color_mode",
+        "palette_slot",
+        "keep_own_settings",
+        "order",
+        "label",
+        "scale",
+        "scale_source",
+        "auto_offset",
+        "manual_offset",
+        "offset",
+        "measurement"
+      ],
+      "title": "Style",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A comparison document accompanying native samples and publication figures.",
+  "properties": {
+    "schema_version": {
+      "const": "sherloc-comparison/1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "export_id": {
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+      "title": "Export Id",
+      "type": "string"
+    },
+    "created_utc": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$",
+      "title": "Created Utc",
+      "type": "string"
+    },
+    "analysis_started_utc": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$",
+      "title": "Analysis Started Utc",
+      "type": "string"
+    },
+    "analysis_completed_utc": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$",
+      "title": "Analysis Completed Utc",
+      "type": "string"
+    },
+    "account": {
+      "$ref": "#/$defs/Account"
+    },
+    "software": {
+      "$ref": "#/$defs/Software"
+    },
+    "configuration": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Configuration",
+      "type": "object"
+    },
+    "csv": {
+      "$ref": "#/$defs/CSV"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "minItems": 1,
+      "title": "Nodes",
+      "type": "array"
+    },
+    "display": {
+      "$ref": "#/$defs/Display"
+    },
+    "outputs": {
+      "items": {
+        "$ref": "#/$defs/Output"
+      },
+      "minItems": 1,
+      "title": "Outputs",
+      "type": "array"
+    },
+    "notes": {
+      "$ref": "#/$defs/Notes"
+    }
+  },
+  "required": [
+    "schema_version",
+    "export_id",
+    "created_utc",
+    "analysis_started_utc",
+    "analysis_completed_utc",
+    "account",
+    "software",
+    "configuration",
+    "csv",
+    "nodes",
+    "display",
+    "outputs",
+    "notes"
+  ],
+  "title": "Comparison",
+  "type": "object"
+}
