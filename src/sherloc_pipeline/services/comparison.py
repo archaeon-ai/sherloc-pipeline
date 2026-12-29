@@ -2,6 +2,7 @@
 
 import hashlib
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 
@@ -53,14 +54,16 @@ class ResolvedRow:
     wavenumber: list[float]
     path: list[str]
     source_digest: str
+    parents: tuple["ResolvedRow", ...] = ()
 
-    @property
+    @cached_property
     def result_digest(self):
         return digest(
             {
                 "source_digest": self.source_digest,
                 "node": self.node.model_dump(exclude={"id", "label", "curve_sha256"}),
                 "y": array_sha256(self.y),
+                "inputs": [row.result_digest for row in self.parents],
             }
         )
 
@@ -169,3 +172,161 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
         input_sha256_le_f64=array_sha256(y),
     )
     return ResolvedRow(node, wn, y, channels, wl, wn, path, provenance["source_digest"])
+
+
+METHODS = {"mean": "Mean", "median": "Median", "trim_mean": "Trimmed mean"}
+
+
+def reduction_info(average, n, effective, m):
+    """Report the actual cut, including the pipeline's plain mean fallback."""
+    method = average["method"]
+    cut = m if n > 2 * m else 0
+    return {
+        "method": method,
+        "requested_trim_pct": average.get("trim_pct"),
+        "effective_trim_pct_per_tail": effective,
+        "m_trimmed_per_tail": m,
+        "cut_per_tail": cut,
+        "plain_mean_fallback": method == "trim_mean" and cut == 0,
+    }
+
+
+def average_row(row_id, selector, recipe, scan, points, spectrum, parents):
+    """Retain processed contributors, including omissions and partial coverage."""
+    prov = spectrum["provenance"]
+    count = len(parents)
+    if not count or len({p.node.id for p in parents}) != count:
+        raise ValueError("Expected distinct contributors")
+    requested = selector.get("point_indices", list(points))
+    actual = [parent.node.source["point"]["point_index"] for parent in parents]
+    missing = sorted(set(requested) - set(actual))
+    n_requested = (
+        len(requested) if selector["kind"] == "subset" else max(len(requested), scan["n_points"])
+    )
+    info = reduction_info(
+        selector["average"],
+        count,
+        spectrum["effective_trim_pct_per_tail"],
+        spectrum["m_trimmed_per_tail"],
+    )
+    step = next(s for s in prov["processing_chain"] if s["step"] == "aggregate")
+    stored = prov["source_processing"]["spectrum_type"] == "laser_normalized"
+    masks = [s for parent in parents for s in parent.node.steps if s.operation == "despike"]
+    covered = sum(s.status == "applied" for s in masks)
+    normalized = sum(parent.node.level == "norm" for parent in parents)
+    path, steps, warnings = [], [], []
+    if masks:
+        status = "applied" if covered == count else "partial" if covered else "not_applicable"
+        if covered:
+            path.append("ML" if covered == count else f"ML {covered}/{count}")
+        if covered < count:
+            warnings.append(f"Stored masks applied to {covered}/{count} points")
+        steps.append(
+            Step(
+                operation="despike",
+                inputs=[],
+                status=status,
+                parameters={"method": "ml", "scope": "per_contributor"},
+                results={
+                    "covered": covered,
+                    "n_points": count,
+                    "missing_regions": spectrum["despike_missing_regions"],
+                },
+            )
+        )
+    level = "norm" if normalized == count else "mixed" if normalized else "dark"
+    path.append(
+        {
+            "norm": "norm",
+            "mixed": f"Mixed · LN {normalized}/{count}",
+            "dark": "Dark · LN unavailable",
+        }[level]
+    )
+    if level == "mixed":
+        warnings.append("Some points have no positive photodiode mean.")
+    steps.append(
+        Step(
+            operation="laser_normalization",
+            inputs=[],
+            status={"norm": "applied", "mixed": "partial", "dark": "not_applicable"}[level],
+            parameters={"basis": "stored" if stored else "scan_max_photodiode"},
+            results={"normalized": normalized, "n_points": count},
+        )
+    )
+    if n_requested > count:
+        warnings.append(f"{count} of {n_requested} requested points used")
+    method = METHODS[info["method"]]
+    path.append("Mean" if info["plain_mean_fallback"] else method)
+    if info["plain_mean_fallback"]:
+        warnings.append("No values removed. Mean used.")
+    elif info["method"] == "trim_mean" and info["requested_trim_pct"] == 0:
+        warnings.append(
+            "Zero percent still trims at least one value per tail. For no trimming use Mean."
+        )
+    ids = [parent.node.id for parent in parents]
+    steps.append(
+        Step(
+            operation="aggregate",
+            inputs=ids,
+            status="applied",
+            parameters=selector["average"],
+            results={**step, **info, "n_requested": n_requested, "omitted_indices": missing},
+        )
+    )
+    selection = {
+        **prov["selection"],
+        "selector": selector,
+        "recipe": recipe,
+        "contributor_indices": actual,
+        "omitted_indices": missing,
+        "n_requested": n_requested,
+        "n_used": count,
+        "average": info,
+        "laser_normalized": normalized,
+        "stored_normalization": stored,
+        "ml_covered": covered if masks else None,
+    }
+    suffix = (
+        "scan" if selector["kind"] == "scan" else f"{count} point" + ("s" if count != 1 else "")
+    )
+    label = f"{scan['target'] or 'Unnamed target'} · {scan['sol_number']} · {suffix}"
+    y = spectrum["intensity"]
+    source = {
+        "scan": scan,
+        "spectrum_type": prov["source_processing"]["spectrum_type"],
+        "provenance": prov,
+        "identity": {
+            "scan_name": scan["scan_name"],
+            "sol": scan["sol_number"],
+            "point_indices": selector.get("point_indices", "all"),
+        },
+    }
+    first = parents[0]
+    node = Node(
+        id=row_id,
+        kind=selector["kind"],
+        label=label,
+        parents=ids,
+        count=len(y),
+        source=source,
+        selection=selection,
+        axis=first.node.axis,
+        y_unit=first.node.y_unit,
+        level=level,
+        steps=steps,
+        fit=None,
+        warnings=warnings,
+        curve_sha256=None,
+        input_sha256_le_f64=array_sha256(y),
+    )
+    return ResolvedRow(
+        node,
+        first.x,
+        y,
+        first.channel_indices,
+        first.wavelength,
+        first.wavenumber,
+        path,
+        prov["source_digest"],
+        parents,
+    )

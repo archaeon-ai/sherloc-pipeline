@@ -1219,3 +1219,39 @@ def get_subset_average(
     return average_spectrum(
         scan, inputs, method, body.averaging_method, body.trim_pct, request.app.state.config,
     )
+
+
+def average_contributors(scan: ScanORM, inputs: AverageInputs, result: dict):
+    """Yield point inputs from this reduction, including its actual ML coverage.
+
+    A fresh point request can apply a different stored-mask decision for
+    R123. Use the prepared arrays and per-region evidence from this read.
+    """
+    rows, masks = {}, {}
+    for sp, idx in inputs.axis_rows:
+        rows.setdefault(idx, []).append((sp, idx))
+    for mask in inputs.despike.lineage:
+        masks.setdefault(mask["point_index"], []).append(mask)
+    chain = result["provenance"]["processing_chain"]
+    laser = next((s for s in chain if s["step"] == "laser_normalization"), {})
+    for idx, values in zip(inputs.indices, inputs.stacked, strict=True):
+        lineage = masks.get(idx, [])
+        channels = sorted({c for m in lineage for c in m["applied_channels"]})
+        applied = [mask["method"] for mask in lineage if mask["applied"]]
+        method = applied[0] if len(set(applied)) == 1 else "mixed" if applied else None
+        provenance = build_spectrum_provenance(
+            scan, rows[idx], inputs.axes, inputs.region, inputs.spectrum_type,
+            "point", [idx], [idx], values,
+            normalization_applied=str(idx) in laser.get("factors", {}),
+            max_photodiode=inputs.max_photodiode, despike_applied=bool(applied),
+            despike_method=method, despike_lineage=lineage,
+            masked_positions=_channels_to_served_positions(channels, result["channel_indices"]),
+            wavelength_filter=_wavelength_filter_info(inputs.region),
+        )
+        yield idx, {
+            "wavenumber": result["wavenumber"], "wavelength": result["wavelength"],
+            "channel_indices": result["channel_indices"], "intensity": numpy_to_list(values),
+            "spectrum_type": inputs.spectrum_type, "provenance": provenance,
+            "despike_applied": bool(applied), "despike_missing_regions": inputs.despike.missing_regions,
+            "n_masked_channels": len(channels),
+        }

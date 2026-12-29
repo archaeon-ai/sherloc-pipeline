@@ -54,9 +54,9 @@ def _signals(sol, n, shots):
         ]
 
 
-def add_synthetic_scans(session: Session) -> None:
+def add_synthetic_scans(session: Session, scans=SCANS) -> None:
     """Populate an empty test session. The caller owns its transaction."""
-    for i, (target, sol, n, shots) in enumerate(SCANS):
+    for i, (target, sol, n, shots) in enumerate(scans):
         name = f"synthetic_detail_{i % 3 + 1}"
         scan = ScanORM(
             id=synthetic_id(sol),
