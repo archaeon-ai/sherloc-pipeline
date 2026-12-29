@@ -2,7 +2,7 @@
 
 import logging
 import zlib
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import List, Optional
 
@@ -31,7 +31,7 @@ from sherloc_pipeline.core.preprocessing import (
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.spectra import resolve_spectrum_type as _resolve_spectrum_type
 from sherloc_pipeline.services.cr_masks import PARENT_SPECTRUM_TYPE, CRMaskService
-from sherloc_pipeline.services.spectrum_axes import resolve_spectrum_axes
+from sherloc_pipeline.services.spectrum_axes import SpectrumAxes, resolve_spectrum_axes
 from sherloc_pipeline.services.spectrum_provenance import build_spectrum_provenance
 from sherloc_pipeline.web.adapters import numpy_to_list
 from sherloc_pipeline.web.data_access import DataAccessService
@@ -779,30 +779,69 @@ def get_average_spectrum(
     data_access = _get_data_access(request)
     data_access.validate_scan_access(scan)
 
+    inputs = collect_average_inputs(session, scan, region, method, request.app.state.config)
+    return average_spectrum(
+        scan, inputs, method, averaging_method, trim_pct, request.app.state.config,
+        baseline_corrected=baseline_corrected,
+    )
+
+
+@dataclass
+class AverageInputs:
+    """Exact prepared point arrays, in reduction order, and their native evidence."""
+
+    region: str
+    spectrum_type: str
+    axes: SpectrumAxes
+    axis_rows: list
+    requested: Optional[list[int]]
+    indices: list[int]
+    stacked: np.ndarray
+    despike: _DespikeOutcome
+    normalization_applied: bool
+    max_photodiode: Optional[float]
+
+
+def collect_average_inputs(
+    session: Session, scan: ScanORM, region: str, method: str, config,
+    point_indices: Optional[list[int]] = None,
+) -> AverageInputs:
+    """Apply the stored masks and scan-local normalization once per contributor."""
+    scan_id = scan.id
     spec_type = _resolve_spectrum_type(scan)
-    axes, axis_rows = _resolve_axes(session, scan, region, spec_type)
-    wavelength, wavenumber, mask = axes.wavelength, axes.wavenumber, axes.mask
-    wn_masked = wavenumber[mask]
-    selected_channels = np.where(mask)[0]
     is_loupe = (getattr(scan, "data_source", None) or "loupe") == "loupe"
-
-    # Stored ML masks live on DARK_SUBTRACTED rows only. modz runs live on the
-    # served array (after averaging) and is handled separately below.
     do_despike = method == "ml" and spec_type == PARENT_SPECTRUM_TYPE
-    interp = _despike_interpolation_method(request.app.state.config)
-
-    # Collect (point_index, intensity) pairs for normalization
-    if region == "R123":
+    interp = _despike_interpolation_method(config)
+    if point_indices is not None:
+        # Keep the Workbench's validation order and subset ordering.
+        for idx in point_indices:
+            if idx < 0 or idx >= scan.n_points:
+                raise HTTPException(
+                    status_code=400, detail=f"Point index {idx} out of range [0, {scan.n_points})"
+                )
+        by_index = {}
+        for point in session.query(ScanPointORM).filter(
+            ScanPointORM.scan_id == scan_id, ScanPointORM.point_index.in_(point_indices),
+        ):
+            by_index.setdefault(point.point_index, point)
+        points = []
+        for idx in point_indices:
+            if idx not in by_index:
+                raise HTTPException(status_code=400, detail=f"Point index {idx} not found")
+            points.append(by_index[idx])
+    elif region == "R123":
         points = (
             session.query(ScanPointORM)
             .filter(ScanPointORM.scan_id == scan_id)
             .order_by(ScanPointORM.point_index)
             .all()
         )
-        indexed_intensities, despike_outcome = _collect_r123(
-            session, points, spec_type, mask, do_despike, interp
-        )
+
+    axes, axis_rows = _resolve_axes(session, scan, region, spec_type, point_indices)
+    if region == "R123":
+        indexed, outcome = _collect_r123(session, points, spec_type, axes.mask, do_despike, interp)
     else:
+        # Preserve the whole-scan query order used by the floating-point mean.
         spectra = (
             session.query(SpectrumORM, ScanPointORM.point_index)
             .join(ScanPointORM)
@@ -811,32 +850,48 @@ def get_average_spectrum(
                 SpectrumORM.region == region,
                 SpectrumORM.spectrum_type == spec_type,
             )
-            .all()
         )
-        indexed_intensities, despike_outcome = _collect_single_region(
-            session, region, spectra, mask, selected_channels, do_despike, interp
+        if point_indices is None:
+            rows = spectra.all()
+        else:
+            by_point = {}
+            for sp, idx in spectra.filter(ScanPointORM.point_index.in_(point_indices)):
+                by_point.setdefault(sp.scan_point_id, (sp, idx))
+            rows = [by_point[p.id] for p in points if p.id in by_point]
+        indexed, outcome = _collect_single_region(
+            session, region, rows, axes.mask, np.flatnonzero(axes.mask), do_despike, interp
         )
 
-    if not indexed_intensities:
-        raise HTTPException(status_code=404, detail="No valid spectra found")
+    if not indexed:
+        suffix = " for subset" if point_indices is not None else ""
+        raise HTTPException(status_code=404, detail=f"No valid spectra found{suffix}")
 
-    # Apply laser normalization for Loupe dark-subtracted spectra
-    normalization_applied = False
-    max_photodiode = None
     if is_loupe and spec_type == "dark_subtracted":
-        all_intensities, normalization_applied, max_photodiode = _apply_laser_normalization(
-            session, scan_id, indexed_intensities,
-        )
+        values, normalized, maximum = _apply_laser_normalization(session, scan_id, indexed)
     else:
-        # PDS data is pre-normalized
-        all_intensities = [arr for _, arr in indexed_intensities]
-        normalization_applied = spec_type == "laser_normalized"
+        values = [arr for _, arr in indexed]
+        normalized = spec_type == "laser_normalized"
+        maximum = None
 
-    n_points = len(all_intensities)
-    stacked = np.stack(all_intensities)
+    return AverageInputs(
+        region, spec_type, axes, axis_rows, point_indices, [idx for idx, _ in indexed],
+        np.stack(values), outcome, normalized, maximum,
+    )
 
+
+def average_spectrum(
+    scan: ScanORM, inputs: AverageInputs, method: str, averaging_method: str,
+    trim_pct: Optional[float], config, *, baseline_corrected=False,
+) -> AverageSpectrumResponse | SubsetResponse:
+    """Reduce the prepared stack and report its actual processing path."""
+    scan_id = scan.id
+    region = inputs.region
+    axes = inputs.axes
+    wn_masked = axes.wavenumber[axes.mask]
+    n_points = len(inputs.indices)
+    despike_outcome = inputs.despike
     avg_intensity, effective_pct, m_trimmed, method_used = _compute_average(
-        stacked, averaging_method, trim_pct, request.app.state.config,
+        inputs.stacked, averaging_method, trim_pct, config,
     )
 
     # Live modz despike on the SERVED (averaged) array (issue #6). R1 only;
@@ -845,7 +900,7 @@ def get_average_spectrum(
     n_masked_channels = len(despike_outcome.masked_channels)
     if method == "modz":
         if region in MODZ_REGIONS:
-            modz_params = _modz_params_from_config(request.app.state.config)
+            modz_params = _modz_params_from_config(config)
             avg_intensity, n_masked_channels = _apply_modz_to_served_r1(
                 avg_intensity, wn_masked, modz_params
             )
@@ -880,31 +935,31 @@ def get_average_spectrum(
         except Exception as exc:
             logger.warning("Baseline correction failed for scan %s: %s", scan_id, exc)
 
-    wl_masked = wavelength[mask]
-
-    return AverageSpectrumResponse(
+    provenance = build_spectrum_provenance(
+        scan, inputs.axis_rows, axes, region, inputs.spectrum_type,
+        "average" if inputs.requested is None else "subset", inputs.requested,
+        inputs.indices, avg_intensity,
+        normalization_applied=inputs.normalization_applied,
+        max_photodiode=inputs.max_photodiode,
+        despike_applied=despike_outcome.applied, despike_method=despike_outcome.method,
+        despike_params=modz_params_used, despike_lineage=despike_outcome.lineage,
+        masked_positions=despike_outcome.masked_positions,
+        aggregation={"method": method_used, "effective_trim_pct_per_tail": effective_pct,
+                     "m_trimmed_per_tail": m_trimmed, "n_points": n_points},
+        baseline_params=baseline_params_used, wavelength_filter=_wavelength_filter_info(region),
+    )
+    fields = dict(
         scan_id=scan_id,
         region=region,
         n_points_averaged=n_points,
         effective_trim_pct_per_tail=round(effective_pct, 6),
         m_trimmed_per_tail=m_trimmed,
-        baseline_corrected=actually_corrected,
-        laser_normalized=normalization_applied,
         wavenumber=numpy_to_list(wn_masked),
-        wavelength=numpy_to_list(wl_masked),
-        channel_indices=selected_channels.tolist(),
+        wavelength=numpy_to_list(axes.wavelength[axes.mask]),
+        channel_indices=np.flatnonzero(axes.mask).tolist(),
         intensity=numpy_to_list(avg_intensity),
         n_channels=len(wn_masked),
-        provenance=ProvenanceInfo(**build_spectrum_provenance(
-            scan, axis_rows, axes, region, spec_type, "average", None,
-            [idx for idx, _ in indexed_intensities], avg_intensity,
-            normalization_applied=normalization_applied, max_photodiode=max_photodiode,
-            despike_applied=despike_outcome.applied, despike_method=despike_outcome.method,
-            despike_params=modz_params_used, despike_lineage=despike_outcome.lineage, masked_positions=despike_outcome.masked_positions,
-            aggregation={"method": method_used, "effective_trim_pct_per_tail": effective_pct,
-                         "m_trimmed_per_tail": m_trimmed, "n_points": n_points},
-            baseline_params=baseline_params_used, wavelength_filter=_wavelength_filter_info(region),
-        )),
+        provenance=ProvenanceInfo(**provenance),
         despike_applied=despike_outcome.applied,
         despike_method=despike_outcome.method,
         n_masked_channels=n_masked_channels,
@@ -912,6 +967,13 @@ def get_average_spectrum(
         despike_missing_regions=despike_outcome.missing_regions,
         n_uncovered_contributor_channels=despike_outcome.n_uncovered,
         despike_params_used=modz_params_used,
+    )
+    if inputs.requested is not None:
+        return SubsetResponse(point_indices=inputs.requested, **fields)
+    return AverageSpectrumResponse(
+        laser_normalized=inputs.normalization_applied,
+        baseline_corrected=actually_corrected,
+        **fields,
     )
 
 
@@ -1151,128 +1213,9 @@ def get_subset_average(
     data_access = _get_data_access(request)
     data_access.validate_scan_access(scan)
 
-    # Validate indices
-    for idx in body.point_indices:
-        if idx < 0 or idx >= scan.n_points:
-            raise HTTPException(
-                status_code=400, detail=f"Point index {idx} out of range [0, {scan.n_points})"
-            )
-
-    spec_type = _resolve_spectrum_type(scan)
-    is_loupe = (getattr(scan, "data_source", None) or "loupe") == "loupe"
-
-    do_despike = method == "ml" and spec_type == PARENT_SPECTRUM_TYPE
-    interp = _despike_interpolation_method(request.app.state.config)
-
-    # Resolve the requested points (preserving the per-index 400 contract).
-    points = []
-    for idx in body.point_indices:
-        point = (
-            session.query(ScanPointORM)
-            .filter(ScanPointORM.scan_id == scan_id, ScanPointORM.point_index == idx)
-            .first()
-        )
-        if point is None:
-            raise HTTPException(status_code=400, detail=f"Point index {idx} not found")
-        points.append(point)
-
-    axes, axis_rows = _resolve_axes(session, scan, region, spec_type, body.point_indices)
-    wavelength, wavenumber, mask = axes.wavelength, axes.wavenumber, axes.mask
-    wn_masked = wavenumber[mask]
-    selected_channels = np.where(mask)[0]
-
-    if region == "R123":
-        indexed_intensities, despike_outcome = _collect_r123(
-            session, points, spec_type, mask, do_despike, interp
-        )
-    else:
-        rows = []
-        for point in points:
-            spectrum = (
-                session.query(SpectrumORM)
-                .filter(
-                    SpectrumORM.scan_point_id == point.id,
-                    SpectrumORM.region == region,
-                    SpectrumORM.spectrum_type == spec_type,
-                )
-                .first()
-            )
-            if spectrum is not None:
-                rows.append((spectrum, point.point_index))
-        indexed_intensities, despike_outcome = _collect_single_region(
-            session, region, rows, mask, selected_channels, do_despike, interp
-        )
-
-    if not indexed_intensities:
-        raise HTTPException(status_code=404, detail="No valid spectra found for subset")
-
-    # Apply laser normalization for Loupe spectra
-    normalization_applied = False
-    max_photodiode = None
-    if is_loupe and spec_type == "dark_subtracted":
-        all_intensities, normalization_applied, max_photodiode = _apply_laser_normalization(
-            session, scan_id, indexed_intensities,
-        )
-    else:
-        all_intensities = [arr for _, arr in indexed_intensities]
-
-    n_points = len(all_intensities)
-    stacked = np.stack(all_intensities)
-
-    avg_intensity, effective_pct, m_trimmed, method_used = _compute_average(
-        stacked, body.averaging_method, body.trim_pct, request.app.state.config,
+    inputs = collect_average_inputs(
+        session, scan, region, method, request.app.state.config, body.point_indices,
     )
-
-    # Live modz despike on the SERVED (averaged) array (issue #6). R1 only.
-    modz_params_used: Optional[dict] = None
-    n_masked_channels = len(despike_outcome.masked_channels)
-    if method == "modz":
-        if region in MODZ_REGIONS:
-            modz_params = _modz_params_from_config(request.app.state.config)
-            avg_intensity, n_masked_channels = _apply_modz_to_served_r1(
-                avg_intensity, wn_masked, modz_params
-            )
-            despike_outcome.applied = True
-            despike_outcome.method = "modz"
-            despike_outcome.missing_regions = []
-            modz_params_used = _modz_params_dict(modz_params)
-        else:
-            despike_outcome.applied = False
-            despike_outcome.method = None
-            n_masked_channels = 0
-            despike_outcome.missing_regions = (
-                list(R123_CONTRIBUTORS) if region == "R123" else [region]
-            )
-
-    wl_masked = wavelength[mask]
-
-    return SubsetResponse(
-        scan_id=scan_id,
-        region=region,
-        n_points_averaged=n_points,
-        point_indices=body.point_indices,
-        effective_trim_pct_per_tail=round(effective_pct, 6),
-        m_trimmed_per_tail=m_trimmed,
-        wavenumber=numpy_to_list(wn_masked),
-        wavelength=numpy_to_list(wl_masked),
-        channel_indices=selected_channels.tolist(),
-        intensity=numpy_to_list(avg_intensity),
-        n_channels=len(wn_masked),
-        provenance=ProvenanceInfo(**build_spectrum_provenance(
-            scan, axis_rows, axes, region, spec_type, "subset", body.point_indices,
-            [idx for idx, _ in indexed_intensities], avg_intensity,
-            normalization_applied=normalization_applied, max_photodiode=max_photodiode,
-            despike_applied=despike_outcome.applied, despike_method=despike_outcome.method,
-            despike_params=modz_params_used, despike_lineage=despike_outcome.lineage, masked_positions=despike_outcome.masked_positions,
-            aggregation={"method": method_used, "effective_trim_pct_per_tail": effective_pct,
-                         "m_trimmed_per_tail": m_trimmed, "n_points": n_points},
-            wavelength_filter=_wavelength_filter_info(region),
-        )),
-        despike_applied=despike_outcome.applied,
-        despike_method=despike_outcome.method,
-        n_masked_channels=n_masked_channels,
-        masked_positions=despike_outcome.masked_positions,
-        despike_missing_regions=despike_outcome.missing_regions,
-        n_uncovered_contributor_channels=despike_outcome.n_uncovered,
-        despike_params_used=modz_params_used,
+    return average_spectrum(
+        scan, inputs, method, body.averaging_method, body.trim_pct, request.app.state.config,
     )
