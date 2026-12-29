@@ -233,12 +233,17 @@ async def test_get_scan_points_colorized_pixels_when_variant_exists(
     resp = await client.get(f"/api/scans/{SCAN_UUID}/points")
     assert resp.status_code == 200
     points = resp.json()["points"]
-    assert len(points) == 3
-    # Point 0 sits at the laser center (x = y = 0) in the grayscale workspace.
-    assert (points[0]["x_aci_pixel"], points[0]["y_aci_pixel"]) == pytest.approx((809.0, 664.0))
-    for point in points:
-        assert point["x_aci_pixel_colorized"] is not None
-        assert point["x_aci_pixel_colorized"] != point["x_aci_pixel"]
+    assert [point["point_index"] for point in points] == [0, 1, 2]
+
+    def pixel(x_mm, y_mm):
+        """Pixel of a workspace position: laser center (809, 664), 10.1 um per pixel."""
+        return pytest.approx((809.0 - x_mm / 0.0101, 664.0 - y_mm / 0.0101))
+
+    # The positions are those of the two spatial.csv files of variant_reader.
+    grayscale = [(p["x_aci_pixel"], p["y_aci_pixel"]) for p in points]
+    colorized = [(p["x_aci_pixel_colorized"], p["y_aci_pixel_colorized"]) for p in points]
+    assert grayscale == [pixel(0.0, 0.0), pixel(0.1, 0.1), pixel(0.2, 0.2)]
+    assert colorized == [pixel(0.3, 0.1), pixel(0.4, 0.2), pixel(0.5, 0.3)]
 
 
 @pytest.mark.asyncio

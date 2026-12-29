@@ -1342,9 +1342,9 @@ class MapDisplayCoordinateORM(Base):
     ``colorized`` distinguishes the grayscale base ACI (``False``) from the
     ``sol_NNNN_colorized/`` variant (``True``). The colorized image is a pure
     crop of the grayscale one, so its workspace re-solves per-point
-    coordinates for the cropped frame; caching them separately keeps the
-    Map Mode / Workbench overlay registered when the user toggles Colorized
-    (issue #8).
+    coordinates for the cropped frame, and the two were stored separately.
+    Today the overlay stays registered when the user toggles Colorized
+    (issue #8) because each variant is resolved from its own workspace.
 
     transform_method distinguishes how the coordinate was produced:
     - 'identity': scan point already in aci_pixel frame; x_pixel/y_pixel copied directly
