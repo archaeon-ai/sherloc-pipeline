@@ -38,6 +38,7 @@ class VerifiedRow(Record):
 
 class DisplaySettings(Record):
     active_id: RowKey
+    palette_slots: dict[RowKey, Annotated[int, Field(ge=0, lt=32)]] | None = None
 
 
 class FigureOutput(Record):
@@ -57,6 +58,9 @@ class ExportRequest(Record):
         ids = [r.request.row_id for r in self.rows]
         if len(set(ids)) != len(ids) or self.display.active_id not in ids:
             raise ValueError("Each row must have a unique ID and the active ID must be present")
+        slots = self.display.palette_slots
+        if slots is not None and (set(slots) != set(ids) or len(set(slots.values())) != len(ids)):
+            raise ValueError("Each displayed row needs a distinct palette slot")
         if any(not r.request.expected_source_digest for r in self.rows):
             raise ValueError("A source digest is required for every row")
         if (self.mode == "download") != bool(self.expected_proof_digest):
