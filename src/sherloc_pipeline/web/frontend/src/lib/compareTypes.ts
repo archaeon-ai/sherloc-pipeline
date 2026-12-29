@@ -16,6 +16,35 @@ export interface PointSource {
   point_index: number;
 }
 
+export interface Average {
+  method: 'mean' | 'median' | 'trim_mean';
+  trim_pct?: number;
+}
+
+export interface AverageResult {
+  n_requested: number;
+  n_used: number;
+  contributor_indices: number[];
+  omitted_indices: number[];
+  laser_normalized: number;
+  stored_normalization: boolean;
+  ml_covered: number | null;
+  average: {
+    method: Average['method'];
+    requested_trim_pct: number | null;
+    resolved_trim_pct?: number | null;
+    effective_trim_pct_per_tail: number;
+    cut_per_tail: number;
+    plain_mean_fallback: boolean;
+  };
+}
+
+export type AverageSource = {
+  id: string;
+  average: Average;
+  point_index?: never;
+} & ({ kind: 'scan' } | { kind: 'subset'; point_indices: number[] });
+
 export interface Recipe {
   region: 'R1';
   despike_method: 'none' | 'ml';
@@ -25,7 +54,7 @@ export interface Recipe {
 export interface RowRequest {
   row_id: string;
   revision: number;
-  source: PointSource;
+  source: PointSource | AverageSource;
   recipe: Recipe;
   expected_source_digest?: string;
 }
@@ -35,7 +64,7 @@ export interface RowResult {
   revision: number;
   source_digest: string;
   result_digest: string;
-  selection: Record<string, unknown>;
+  selection: Partial<AverageResult> & Record<string, unknown>;
   label: string;
   axis: {
     quantity: 'raman_shift' | 'wavelength';

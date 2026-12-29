@@ -89,7 +89,10 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
   return results;
 }
 
-export async function addSelections(items: Selection[], signal: AbortSignal, resolve: Resolver) {
+export async function addSelections(
+  items: Selection[], signal: AbortSignal, resolve: Resolver,
+  review?: (pending: { item: Selection; result: RowResult }[]) => boolean,
+) {
   const before = get(comparison);
   const generation = session;
   const keys = new Set(before.rows.map(row => selectionKey(row.request)));
@@ -106,6 +109,7 @@ export async function addSelections(items: Selection[], signal: AbortSignal, res
   }));
   const results = await resolveAll(requests, signal, resolve);
   if (generation !== session || signal.aborted) return;
+  if (review && !review(results.map((result, i) => ({ item: additions[i], result })))) return false;
   const current = get(comparison);
   const rows = current.rows.slice();
   const taken = new Set(rows.map(r => r.paletteSlot));
