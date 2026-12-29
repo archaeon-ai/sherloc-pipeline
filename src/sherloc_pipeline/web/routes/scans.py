@@ -130,6 +130,7 @@ def list_scans(
     sort_order: str = Query("asc"),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    literal_target: bool = Query(False),
 ) -> ScanListResponse:
     """List visible scans; scan_name is exact and combines with sol for deep links."""
     if scan_class is not None and scan_class not in VALID_SCAN_CLASSES:
@@ -160,8 +161,11 @@ def list_scans(
         q = q.filter(ScanORM.sol_number <= sol_to)
     if target is not None:
         # Case-insensitive substring match, treating spaces/underscores as equivalent
-        pattern = f"%{target.replace('_', ' ')}%"
-        q = q.filter(func.replace(func.lower(ScanORM.target), '_', ' ').like(pattern.lower()))
+        column = func.replace(func.lower(ScanORM.target), "_", " ")
+        text = target.replace("_", " ").lower()
+        # The comparison picker treats percent signs literally. Keep the
+        # original LIKE syntax available to existing Scan Browser queries.
+        q = q.filter(column.contains(text, autoescape=True) if literal_target else column.like(f"%{text}%"))
     if scan_class is not None:
         q = q.filter(ScanORM.scan_class == scan_class)
     if scan_type is not None:
