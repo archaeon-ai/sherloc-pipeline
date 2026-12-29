@@ -99,7 +99,7 @@ Use JSON columns for:
 The 17 ORM tables in `database/models.py` organize into three groups. (The database also holds the four reference catalog tables of `database/reference_models.py`, `reference_releases`, `reference_files`, `reference_traces` and `reference_templates`, which this document does not describe.)
 
 1. **Mission data hierarchy** — `Sol` → `Scan` → `ScanPoint` → `Spectrum` → `FittedPeak`, plus `CosmicRayMask` (per-spectrum cosmic-ray channel masks) and per-scan supporting tables (`InstrumentState`, `CCDConfiguration`, `ScannerCalibration`, `ContextImage`, `RegionOfInterest`, `Spectrogram`).
-2. **Map Mode display cache** — `MapDisplayCoordinate` (per-scan-point ACI pixel cache).
+2. **Map Mode display cache** — `MapDisplayCoordinate` (per-scan-point ACI pixel coordinates; no longer used).
 3. **Application state** — `User`, `UserPreference`, `ClassificationProfile`, `MapFitCache`.
 
 ### Mission data hierarchy
@@ -539,7 +539,7 @@ Embedded JSON structure stored in `Spectrogram.config`. Defined by the `Spectrog
 
 ### MapDisplayCoordinate
 
-Cache of resolved ACI-pixel coordinates for Map Mode point overlay. One row per scan point. Populated lazily on first access by `core.coordinates.resolve_display_coordinates()`, then reused without re-reading workspace files.
+ACI-pixel coordinates stored by earlier versions for the Map Mode point overlay. No longer read or written: `core.coordinates.resolve_display_coordinates()` computes the coordinates on every call. The table stays so that existing databases need no migration.
 
 | Field | Type | Nullable | Description |
 |-------|------|----------|-------------|

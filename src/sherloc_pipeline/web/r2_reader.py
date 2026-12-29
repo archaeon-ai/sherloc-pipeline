@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import lru_cache
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -151,6 +152,7 @@ def set_r2_client_for_tests(client: Any, tier: str) -> None:
     }
     _r2_init_attempted = True
     _r2_init_error = None
+    _workspace_file.cache_clear()
 
 
 def reset_r2_client_for_tests() -> None:
@@ -160,6 +162,7 @@ def reset_r2_client_for_tests() -> None:
     _r2_config = None
     _r2_init_attempted = False
     _r2_init_error = None
+    _workspace_file.cache_clear()
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +291,16 @@ def colorized_variant_exists(rel_locator: Optional[str]) -> bool:
 # High-level fetchers (spec §3.9.3 + §3.9.8.2)
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=256)
+def _workspace_file(key: str) -> bytes:
+    """A workspace CSV by R2 key, kept in this process's memory.
+
+    Every open of a Loupe scan needs the same two small files. The least
+    recently used entry goes first; a failed read is not kept.
+    """
+    return r2_get_bytes(key)
+
+
 def get_working_file(rel_locator: Optional[str], filename: str) -> bytes:
     """Fetch a Loupe-workspace companion file from R2 (spec §3.9.8).
 
@@ -317,4 +330,4 @@ def get_working_file(rel_locator: Optional[str], filename: str) -> bytes:
         - 502 ``upstream_credential_error`` on R2 403 (cross-tier creds).
     """
     key = derive_workspace_key(rel_locator, filename)
-    return r2_get_bytes(key)
+    return _workspace_file(key)

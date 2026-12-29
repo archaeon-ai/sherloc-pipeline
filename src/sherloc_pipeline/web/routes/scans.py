@@ -291,9 +291,8 @@ def get_scan_points(request: Request, scan_id: str) -> PointsResponse:
     # Resolve ACI pixel coordinates so the Workbench overlay (issue #15) and
     # any other consumer of `/api/scans/{id}/points` sees the same coords as
     # Map mode. Delegates to core.coordinates.resolve_display_coordinates,
-    # which (a) returns cached rows from map_display_coordinates when present
-    # and (b) falls back to the R2 workspace reader for first-time Loupe
-    # scanner_workspace resolution. CoordinatesUnavailableError is the
+    # which computes them, reading the workspace through the R2 reader for
+    # Loupe scanner_workspace scans. CoordinatesUnavailableError is the
     # graceful-degradation path: the endpoint still returns raw x_pixel/y_pixel
     # so PDS aci_pixel scans render via the frontend's null-frame branch,
     # and Loupe scans that cannot be resolved (e.g. missing workspace files)

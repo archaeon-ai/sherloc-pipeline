@@ -21,66 +21,10 @@ end-to-end.
 
 from __future__ import annotations
 
-import uuid
-from typing import Optional
-
 import pytest
 from fastapi import HTTPException
 
-from sherloc_pipeline.database.connection import get_session_factory
-from sherloc_pipeline.database.models import (
-    ContextImageORM,
-    ScanPointORM,
-)
-from tests.unit.web.conftest import SCAN_UUID
-
-# Same canonical shape as test_r2_reader.py / test_coordinates.py.
-_TEAM_REL_KEY = (
-    "loupe/sol_0921/detail_1/"
-    "SrlcSpecSpecSohRaw_TEST_Loupe_working/img/SC3_0921_TEST.PNG"
-)
-
-
-@pytest.fixture()
-def scanner_workspace_scan(test_engine):
-    """Adapt the conftest's SCAN_UUID + 3 points to coordinate_frame='scanner_workspace'.
-
-    The conftest's ``test_engine`` fixture creates points with x_pixel /
-    y_pixel set but coordinate_frame=NULL (per the column default). For
-    these tests we need the scan to route through
-    ``_resolve_scanner_workspace`` so the injected workspace_reader gets
-    called. This fixture mutates the existing points + adds an ACI row.
-    """
-    factory = get_session_factory(test_engine)
-    session = factory()
-    try:
-        session.query(ScanPointORM).filter(
-            ScanPointORM.scan_id == SCAN_UUID
-        ).update(
-            {"coordinate_frame": "scanner_workspace", "x_pixel": None, "y_pixel": None}
-        )
-        session.add(
-            ContextImageORM(
-                id=str(uuid.uuid4()),
-                scan_id=SCAN_UUID,
-                image_type="ACI",
-                r2_rel_key=_TEAM_REL_KEY,
-            )
-        )
-        session.commit()
-    finally:
-        session.close()
-    return test_engine
-
-
-@pytest.fixture()
-def force_r2_mode(monkeypatch):
-    """Force ``is_r2_mode()`` True so the route layer injects ``get_working_file``."""
-    monkeypatch.setenv("PHASE_TIER", "team")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-id")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
-    monkeypatch.setenv("AWS_ENDPOINT_URL", "https://moto.invalid")
-
+from tests.unit.web.conftest import SCAN_UUID, variant_reader
 
 # ---------------------------------------------------------------------------
 # /api/map/layers/<id> — failure-mode propagation in R2 mode
@@ -262,30 +206,13 @@ async def test_map_fit_preserves_504_timeout(
 # /api/map/layers/<id> — colorized point set (issue #8)
 # ---------------------------------------------------------------------------
 
-# Grayscale + colorized Loupe CSVs. The colorized x/y are crop-shifted so the
-# two emitted point sets are provably distinct.
-_SPATIAL_GRAY = b"x,y\n0.0,0.0\n0.1,0.1\n0.2,0.2\n"
-_SPATIAL_COLOR = b"x,y\n0.3,0.1\n0.4,0.2\n0.5,0.3\n"
-_LOUPE = b"laser_x,809.0\nlaser_y,664.0\n"
-
-
-def _variant_reader(file_path: str, filename: str) -> bytes:
-    """Workspace reader returning the colorized CSV iff the path is colorized."""
-    is_colorized = "_colorized" in file_path
-    if filename == "spatial.csv":
-        return _SPATIAL_COLOR if is_colorized else _SPATIAL_GRAY
-    if filename == "loupe.csv":
-        return _LOUPE
-    raise AssertionError(f"unexpected filename: {filename!r}")
-
-
 @pytest.mark.asyncio
 async def test_map_layers_emits_colorized_point_set_when_variant_exists(
     client, scanner_workspace_scan, force_r2_mode, monkeypatch
 ):
     """When a colorized ACI exists, the response carries a distinct point_set_colorized."""
     monkeypatch.setattr(
-        "sherloc_pipeline.web.routes.map.get_working_file", _variant_reader
+        "sherloc_pipeline.web.routes.map.get_working_file", variant_reader
     )
     monkeypatch.setattr(
         "sherloc_pipeline.web.routes.map.colorized_variant_exists",
@@ -320,7 +247,7 @@ async def test_map_layers_no_colorized_point_set_when_variant_absent(
 ):
     """No colorized ACI ⇒ point_set_colorized is null and no aci_colorized image."""
     monkeypatch.setattr(
-        "sherloc_pipeline.web.routes.map.get_working_file", _variant_reader
+        "sherloc_pipeline.web.routes.map.get_working_file", variant_reader
     )
     monkeypatch.setattr(
         "sherloc_pipeline.web.routes.map.colorized_variant_exists",
@@ -350,7 +277,7 @@ async def test_map_layers_colorized_missing_csv_omits_image_and_set(
     def reader(file_path: str, filename: str) -> bytes:
         if "_colorized" in file_path:
             raise HTTPException(status_code=404, detail="not_found")
-        return _variant_reader(file_path, filename)
+        return variant_reader(file_path, filename)
 
     monkeypatch.setattr("sherloc_pipeline.web.routes.map.get_working_file", reader)
     monkeypatch.setattr(

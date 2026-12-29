@@ -1332,19 +1332,19 @@ class SpectrogramORM(Base):
 
 
 class MapDisplayCoordinateORM(Base):
-    """Cache table for resolved ACI pixel coordinates used in Map Mode display.
+    """Resolved ACI pixel coordinates stored by earlier versions. No longer used.
 
     Keyed by ``(scan_point_id, colorized)`` — one row per scan point per ACI
-    variant. Populated on first access by resolve_display_coordinates() in
-    core.coordinates, then reused on subsequent calls without touching the
-    workspace files.
+    variant. No code reads or writes these rows:
+    resolve_display_coordinates() in core.coordinates computes the coordinates
+    on every call. The table stays so that existing databases need no migration.
 
     ``colorized`` distinguishes the grayscale base ACI (``False``) from the
     ``sol_NNNN_colorized/`` variant (``True``). The colorized image is a pure
     crop of the grayscale one, so its workspace re-solves per-point
-    coordinates for the cropped frame; caching them separately keeps the
-    Map Mode / Workbench overlay registered when the user toggles Colorized
-    (issue #8).
+    coordinates for the cropped frame, and the two were stored separately.
+    Today the overlay stays registered when the user toggles Colorized
+    (issue #8) because each variant is resolved from its own workspace.
 
     transform_method distinguishes how the coordinate was produced:
     - 'identity': scan point already in aci_pixel frame; x_pixel/y_pixel copied directly

@@ -4,7 +4,7 @@
   import { getPdsAvailableSols, postPdsDownload } from '../lib/api';
   import { ApiError } from '../lib/api';
   import { JobWebSocket, createPollingFallback } from '../lib/websocket';
-  import type { PdsSol, PdsAvailableResponse, WsMessage } from '../lib/types';
+  import type { PdsSol, PdsAvailableResponse, WsCompleteMessage, WsMessage } from '../lib/types';
 
   let available: PdsAvailableResponse | null = null;
   let loading = false;
@@ -15,7 +15,7 @@
   let ingestStatus = '';
   let ingestMessage = '';
   let ingestPhase = '';
-  let ingestResult: Record<string, unknown> | null = null;
+  let ingestResult: WsCompleteMessage['result'] | null = null;
   let lastDownloadedSol: number | null = null;
   let ws: JobWebSocket | null = null;
   let pollingStop: (() => void) | null = null;
@@ -97,7 +97,7 @@
             } else if (msg.type === 'complete') {
               ingestStatus = 'completed';
               ingestProgress = 100;
-              ingestResult = msg.result as unknown as Record<string, unknown>;
+              ingestResult = msg.result;
               ingestingSol = null;
               loadSols();
             } else if (msg.type === 'error') {
@@ -140,7 +140,7 @@
       } else if (type === 'complete') {
         ingestStatus = 'completed';
         ingestProgress = 100;
-        ingestResult = d.result as Record<string, unknown>;
+        ingestResult = d.result as WsCompleteMessage['result'];
         ingestingSol = null;
         loadSols();
       } else if (type === 'error') {
