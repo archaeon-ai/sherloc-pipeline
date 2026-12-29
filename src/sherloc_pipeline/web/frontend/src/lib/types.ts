@@ -443,6 +443,7 @@ export interface ConfigResponse {
   tier: 'team' | 'public';
   capabilities: {
     references: boolean;
+    comparison?: boolean;
   };
 }
 

@@ -28,6 +28,7 @@ import type {
   AccessModeResponse,
 } from './types';
 
+import type { ComparisonScan, ExportRequest, Proof, RowRequest, RowResult } from './compareTypes';
 import { bootstrapAuthReady, getSession } from './auth';
 import { clearSessionState, processingNotice, sessionGeneration, sessionRequests } from './stores';
 import type { DisplayPoint, MapJobResults, VoronoiGeometry } from './types/map';
@@ -102,11 +103,15 @@ async function authHeaders(): Promise<Record<string, string>> {
 async function withSessionRequest<T>(
   generation: number,
   request: (headers: Record<string, string>, signal: AbortSignal) => Promise<T>,
+  cancel?: AbortSignal | null,
 ): Promise<T> {
   if (generation !== sessionGeneration) throw new AuthRequiredError();
   const headers = await authHeaders();
   if (generation !== sessionGeneration) throw new AuthRequiredError();
   const controller = new AbortController();
+  cancel?.throwIfAborted();
+  const abort = () => controller.abort();
+  cancel?.addEventListener('abort', abort, { once: true });
   sessionRequests.add(controller);
   try {
     return await request(headers, controller.signal);
@@ -114,6 +119,7 @@ async function withSessionRequest<T>(
     if (generation !== sessionGeneration && !(error instanceof ApiError)) throw new AuthRequiredError();
     throw error;
   } finally {
+    cancel?.removeEventListener('abort', abort);
     sessionRequests.delete(controller);
   }
 }
@@ -124,7 +130,9 @@ function invalidateSessionOnAuthFailure(res: Response): void {
   )) clearSessionState();
 }
 
-async function fetchJson<T>(path: string, init?: RequestInit, generation = sessionGeneration): Promise<T> {
+async function fetchJson<T>(
+  path: string, init?: RequestInit, generation = sessionGeneration, responseType: 'json' | 'blob' = 'json',
+): Promise<T> {
   return withSessionRequest(generation, async (headers, signal) => {
     const request = () => fetch(`${API_BASE}${path}`, {
       ...init,
@@ -137,7 +145,7 @@ async function fetchJson<T>(path: string, init?: RequestInit, generation = sessi
     });
     let res = await request();
     if (generation !== sessionGeneration) throw new AuthRequiredError();
-    if (res.status === 429 && path.startsWith('/process/')) {
+    if (res.status === 429 && (path.startsWith('/process/') || path.startsWith('/compare/'))) {
       const retryAfter = res.headers.get('Retry-After');
       const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
       const delay = Number.isFinite(seconds) && seconds >= 0
@@ -147,6 +155,7 @@ async function fetchJson<T>(path: string, init?: RequestInit, generation = sessi
       try {
         await new Promise<void>(resolve => setTimeout(resolve, delay * 1000));
         if (generation !== sessionGeneration) throw new AuthRequiredError();
+        signal.throwIfAborted();
         res = await request();
       } finally {
         processingNotice.update(current => current === notice ? null : current);
@@ -160,16 +169,18 @@ async function fetchJson<T>(path: string, init?: RequestInit, generation = sessi
       try {
         const body = await res.json();
         errorClass = body.error || errorClass;
-        detail = body.detail;
+        detail = Array.isArray(body.detail) && path.startsWith('/compare/')
+          ? body.detail.map((item: { msg: string }) => item.msg).join('. ')
+          : body.detail;
       } catch {
         // response body was not JSON
       }
       throw new ApiError(res.status, errorClass, detail);
     }
-    const data = await res.json();
+    const data = responseType === 'blob' ? await res.blob() : await res.json();
     if (generation !== sessionGeneration) throw new AuthRequiredError();
     return data;
-  });
+  }, init?.signal);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -596,4 +607,33 @@ export async function postSpectraSubset<T = unknown>(
     method: 'POST',
     body: JSON.stringify(body),
   }, generation);
+}
+
+// Compare submits only selectors and recipes, including for proof and download.
+async function comparisonRequest<T>(
+  path: string, signal: AbortSignal, body?: object, responseType: 'json' | 'blob' = 'json',
+): Promise<T> {
+  const generation = sessionGeneration;
+  await ensureAuthenticated(generation);
+  signal.throwIfAborted();
+  const init = body ? { method: 'POST', body: JSON.stringify(body), signal } : { signal };
+  return fetchJson<T>('/compare/' + path, init, generation, responseType);
+}
+
+export function getComparisonScan(id: string, signal: AbortSignal) {
+  return comparisonRequest<ComparisonScan>('scans/' + encodeURIComponent(id), signal);
+}
+
+export function resolveComparisonRow(row: RowRequest, signal: AbortSignal) {
+  return comparisonRequest<RowResult>('row', signal, row);
+}
+
+export function proofComparison(body: ExportRequest, signal: AbortSignal) {
+  return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
+}
+
+export function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
+  return comparisonRequest<Blob>('export', signal, {
+    ...body, mode: 'download', expected_proof_digest: digest,
+  }, 'blob');
 }
