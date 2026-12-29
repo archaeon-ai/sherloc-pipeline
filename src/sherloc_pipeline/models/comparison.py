@@ -207,6 +207,7 @@ class Page(Record):
     text_pt: Pos
     font: str
     font_sha256: SHA
+    fallback_fonts: dict[str, SHA] = Field(default_factory=dict)
     ink: Color
     paper: Color
     color_space: Literal["RGB", "CMYK"]

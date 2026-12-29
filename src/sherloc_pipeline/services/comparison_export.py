@@ -1,0 +1,223 @@
+"""Stateless replay, figure proof and portable comparison files."""
+
+import base64
+import csv
+import hashlib
+import io
+import json
+import platform
+import subprocess
+import sys
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib.metadata import version
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+
+from sherloc_pipeline import __version__
+from sherloc_pipeline.models.comparison import (
+    CSV_FIELDS,
+    FORMAT,
+    Account,
+    Comparison,
+    Display,
+    Software,
+)
+from sherloc_pipeline.services.comparison import ResolvedRow
+from sherloc_pipeline.services.reference_import import digest
+
+RENDERER = Path(__file__).resolve().parents[1] / "visualization" / "comparison.py"
+MAX_BYTES = 256 * 1024 * 1024
+HASH_DEFINITION = (
+    "SHA-256 of x and plot_y as little-endian float64, plot_fit_y validity as uint8 "
+    "and defined plot_fit_y values as little-endian float64, in native order."
+)
+
+
+class RenderUnavailable(Exception):
+    """The isolated renderer could not complete the requested drawing."""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def software() -> Software:
+    return Software(
+        pipeline=__version__,
+        commit=None,
+        python=platform.python_version(),
+        renderer="Matplotlib",
+        versions={name: version(name) for name in ("numpy", "matplotlib", "pydantic", "scipy")},
+    )
+
+
+@dataclass(frozen=True)
+class Proof:
+    display: Display
+    svg: str
+    digest: str
+    software: Software
+
+
+def render(rows: list[ResolvedRow], active_id: str, revision: int, actor: Account) -> Proof:
+    """Isolate Matplotlib configuration and enforce a hard deadline per figure."""
+    curves = [
+        dict(
+            id=row.node.id,
+            label=row.node.label,
+            x=row.x,
+            y=row.y,
+            y_unit=row.node.y_unit,
+            break_before=row.node.axis.break_before,
+        )
+        for row in rows
+    ]
+    try:
+        process = subprocess.run(
+            [sys.executable, "-I", str(RENDERER)],
+            input=json.dumps({"curves": curves, "active_id": active_id}, allow_nan=False).encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+            check=True,
+        )
+        result = json.loads(process.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        raise RenderUnavailable from exc
+    if "error" in result:
+        raise ValueError(result["error"])
+    display = Display.model_validate(result["display"])
+    build = software()
+    fingerprint = digest(
+        {
+            "actor": actor.model_dump(),
+            "revision": revision,
+            "results": [row.result_digest for row in rows],
+            "display": display.model_dump(),
+            "renderer": build.model_dump(),
+            "svg_sha256": hashlib.sha256(result["svg"].encode("ascii")).hexdigest(),
+        }
+    )
+    return Proof(display, result["svg"], fingerprint, build)
+
+
+def decimal(value):
+    return "" if value is None else format(value, ".17g")
+
+
+def curve_sha256(x, y):
+    hasher = hashlib.sha256(np.asarray(x, dtype="<f8").tobytes())
+    hasher.update(np.asarray(y, dtype="<f8").tobytes())
+    hasher.update(bytes(len(x)))
+    return hasher.hexdigest()
+
+
+def spectra_csv(rows, display):
+    """Native samples and independently computed displayed values, keyed by node and index."""
+    data = io.StringIO(newline="")
+    writer = csv.writer(data, lineterminator="\r\n")
+    writer.writerow(CSV_FIELDS)
+    nodes = []
+    for row, style in zip(rows, display.rows, strict=True):
+        n = row.node
+        plotted = [y * style.scale + style.offset for y in row.y]
+        nodes.append(n.model_copy(update={"curve_sha256": curve_sha256(row.x, plotted)}))
+        for j, y in enumerate(row.y):
+            writer.writerow(
+                [
+                    n.id,
+                    n.kind,
+                    style.order,
+                    j,
+                    row.channel_indices[j],
+                    decimal(row.x[j]),
+                    n.axis.unit,
+                    decimal(row.wavelength[j]),
+                    decimal(row.wavenumber[j]),
+                    n.y_unit,
+                    n.level,
+                    decimal(y),
+                    "",
+                    "",
+                    "",
+                    "",
+                    decimal(y),
+                    "",
+                    "",
+                    "",
+                    decimal(style.scale),
+                    decimal(style.offset),
+                    decimal(plotted[j]),
+                    "",
+                    FORMAT,
+                ]
+            )
+        if data.tell() > MAX_BYTES:
+            raise ValueError("Comparison files exceed 256 MiB")
+    return data.getvalue().encode("utf-8"), nodes
+
+
+def download(rows, proof, actor, started, completed):
+    csv_bytes, nodes = spectra_csv(rows, proof.display)
+    page = proof.display.page
+    metadata = Comparison(
+        schema_version=FORMAT,
+        export_id="c" + uuid4().hex,
+        created_utc=utc_now(),
+        analysis_started_utc=started,
+        analysis_completed_utc=completed,
+        account=actor,
+        software=proof.software,
+        configuration={
+            "proof_digest": proof.digest,
+            "result_digests": {row.node.id: row.result_digest for row in rows},
+            "source_digests": {row.node.id: row.source_digest for row in rows},
+        },
+        csv=dict(
+            filename="spectra.csv",
+            sha256=hashlib.sha256(csv_bytes).hexdigest(),
+            columns=CSV_FIELDS,
+            rows=sum(n.count for n in nodes),
+            float_precision="binary64, 17 significant digits",
+            delimiter=",",
+            newline="CRLF",
+            missing="",
+            rtol=1e-12,
+            atol=1e-12,
+        ),
+        nodes=nodes,
+        display=proof.display,
+        outputs=[
+            dict(
+                filename="figure.svg",
+                format="svg",
+                width_mm=page.width_mm,
+                height_mm=page.height_mm,
+                dpi=None,
+                pixels=None,
+            )
+        ],
+        notes=dict(
+            synthetic=any(n.source["scan"]["synthetic"] for n in nodes),
+            caption="Stacked spectra. Offsets apply only to the displayed values.",
+            publications=[],
+            example_limits=[],
+            hash_definition=HASH_DEFINITION,
+        ),
+    )
+    files = {
+        "spectra.csv": csv_bytes,
+        "metadata.json": metadata.model_dump_json(indent=2).encode("utf-8") + b"\n",
+        "figure.svg": base64.b64decode(proof.svg, validate=True),
+    }
+    if sum(map(len, files.values())) > MAX_BYTES:
+        raise ValueError("Comparison files exceed 256 MiB")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for name, data in files.items():
+            bundle.writestr(name, data)
+    return archive.getvalue()

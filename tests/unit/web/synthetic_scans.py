@@ -71,6 +71,7 @@ def add_synthetic_scans(session: Session) -> None:
             laser_wavelength_nm=248.5794,
             processing_applied="N" if i % 2 else None,
             data_source="loupe",
+            loupe_metadata={"synthetic": True},
             target_type="mars_target",
             scan_class="primary",
             scan_type="detail",

@@ -265,3 +265,201 @@ async def test_point_request_limits_identity_and_recipe(api, enforce_reads):
         assert (await client.post(ROW, json=body)).status_code == 404
     async with api(mode="public") as client:
         assert (await client.post(ROW, json=body)).status_code == 403
+
+
+EXPORT = "/api/compare/export"
+
+
+async def resolved_export(client, requests):
+    results = []
+    rows = []
+    for body in requests:
+        response = await client.post(ROW, json=body)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        results.append(result)
+        rows.append(
+            {
+                "request": {**body, "expected_source_digest": result["source_digest"]},
+                "result_digest": result["result_digest"],
+            }
+        )
+    return {
+        "revision": 3,
+        "mode": "proof",
+        "display": {"active_id": rows[0]["request"]["row_id"]},
+        "rows": rows,
+        "outputs": [{"format": "svg"}],
+    }, results
+
+
+async def reviewed_download(client, body):
+    review = await client.post(EXPORT, json=body)
+    assert review.status_code == 200, review.text
+    assert review.headers["Cache-Control"] == PRIVATE
+    proof = review.json()
+    response = await client.post(
+        EXPORT,
+        json={
+            **body,
+            "mode": "download",
+            "expected_proof_digest": proof["proof_digest"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == PRIVATE
+    assert response.headers["Content-Type"] == "application/zip"
+    assert "attachment" in response.headers["Content-Disposition"]
+    return proof, response.content
+
+
+def check_svg_vertices(svg, metadata, samples):
+    """Compare all samples in view after mapping data to physical printer points."""
+    import re
+    from xml.etree import ElementTree
+
+    import numpy as np
+
+    figure = ElementTree.fromstring(svg)
+    display = metadata.display
+    page = display.page
+    lft, bottom, right, top = page.margins_lbrt_mm
+    width, height = page.width_mm - lft - right, page.height_mm - bottom - top
+    x0, x1 = display.axes.x.limits
+    y0, y1 = display.axes.y.limits
+    assert figure.find(".//{*}image") is None
+    assert figure.find(".//{*}text") is not None
+    for key in display.order:
+        path = figure.find(f".//*[@id='{key}-signal']/{{*}}path")
+        assert path is not None and path.get("clip-path")
+        xy = np.asarray(
+            re.findall(r"[ML]\s*([-+.e0-9]+)\s+([-+.e0-9]+)", path.attrib["d"]), dtype=float
+        )
+        x, y = np.array(
+            [(float(s["x"]), float(s["plot_y"])) for s in samples if s["node_id"] == key]
+        ).T
+        frame = np.array([lft, top, width, height]) * 72 / 25.4
+        inside = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+        expected = np.column_stack(
+            (
+                frame[0] + (x[inside] - x0) * frame[2] / (x1 - x0),
+                frame[1] + (y1 - y[inside]) * frame[3] / (y1 - y0),
+            )
+        )
+        visible = (
+            (xy[:, 0] >= frame[0] - 1e-6)
+            & (xy[:, 0] <= frame[0] + frame[2] + 1e-6)
+            & (xy[:, 1] >= frame[1] - 1e-6)
+            & (xy[:, 1] <= frame[1] + frame[3] + 1e-6)
+        )
+        assert inside.sum() > 0
+        np.testing.assert_allclose(xy[visible], expected, rtol=0, atol=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_two_points_download_replays_every_native_vertex_and_account(api, enforce_reads):
+    import base64
+    import csv
+    import hashlib
+    import io
+    import zipfile
+    from datetime import datetime
+
+    from sherloc_pipeline.models.comparison import CSV_FIELDS, FORMAT, Comparison
+
+    async with api() as client:
+        body, results = await resolved_export(
+            client, [point_request(), point_request(index=4, row_id="r2")]
+        )
+        proof, content = await reviewed_download(client, body)
+    with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+        assert set(bundle.namelist()) == {"metadata.json", "spectra.csv", "figure.svg"}
+        svg = bundle.read("figure.svg")
+        assert base64.b64decode(proof["preview_svg"]) == svg
+        csv_data = bundle.read("spectra.csv")
+        metadata = Comparison.model_validate_json(bundle.read("metadata.json"))
+    assert metadata.display.model_dump() == proof["display"]
+    assert (
+        metadata.account.model_dump()
+        == proof["account"]
+        == {
+            "provider": "dev",
+            "subject": "localhost-dev",
+            "tier": "team",
+            "synthetic": True,
+        }
+    )
+    assert b"localhost-dev" not in svg
+    assert "Synthetic" in svg.decode()
+    assert metadata.schema_version == FORMAT and metadata.notes.synthetic
+    assert (
+        datetime.fromisoformat(metadata.analysis_started_utc)
+        <= datetime.fromisoformat(metadata.analysis_completed_utc)
+        <= datetime.fromisoformat(metadata.created_utc)
+    )
+    assert metadata.csv.sha256 == hashlib.sha256(csv_data).hexdigest()
+    assert csv_data.count(b"\r\n") == metadata.csv.rows + 1
+    samples = list(csv.DictReader(io.StringIO(csv_data.decode())))
+    assert list(samples[0]) == CSV_FIELDS
+    assert len(samples) == metadata.csv.rows == sum(len(row["x"]) for row in results)
+    for i, (n, style, result) in enumerate(
+        zip(metadata.nodes, metadata.display.rows, results, strict=True)
+    ):
+        assert n.id == result["row_id"] == style.id
+        assert n.source["identity"] == {
+            "scan_name": "synthetic_detail_1",
+            "sol": 9000,
+            "point_index": 4 * i,
+        }
+        assert n.source["provenance"] == result["provenance"]
+        assert not n.parents and n.level == "norm" and n.fit is None
+        assert [s.model_dump() for s in n.steps] == result["steps"]
+        assert style.color == ("#0072B2", "#D55E00")[i]
+        assert style.offset > 0 if i == 0 else style.offset == 0
+        records = [s for s in samples if s["node_id"] == n.id]
+        for j, sample in enumerate(records):
+            assert sample["schema_version"] == FORMAT
+            assert int(sample["index"]) == j
+            assert int(sample["channel"]) == result["channel_indices"][j]
+            assert float(sample["x"]) == float(sample["raman_shift_cm_1"]) == result["x"][j]
+            assert float(sample["wavelength_nm"]) == result["wavelength"][j]
+            assert float(sample["input_y"]) == float(sample["y"]) == result["y"][j]
+            assert float(sample["plot_y"]) == result["y"][j] + style.offset
+            assert sample["fit_y"] == sample["baseline"] == sample["plot_fit_y"] == ""
+    check_svg_vertices(svg, metadata, samples)
+
+
+@pytest.mark.asyncio
+async def test_export_rechecks_every_source_and_rejects_duplicates(api, database):
+    async with api() as client:
+        body, _ = await resolved_export(
+            client, [point_request(), point_request(index=4, row_id="r2")]
+        )
+        for change in [
+            {"rows": [body["rows"][0]] * 2},
+            {"display": {"active_id": "unknown"}},
+            {"subject": "example"},
+            {"mode": "download"},
+            {"rows": []},
+        ]:
+            assert (await client.post(EXPORT, json={**body, **change})).status_code == 422
+        fingerprint = body["rows"][0]["result_digest"]
+        body["rows"][0]["result_digest"] = "a" * 64
+        assert (await client.post(EXPORT, json=body)).status_code == 409
+        body["rows"][0]["result_digest"] = fingerprint
+        proof = await client.post(EXPORT, json=body)
+        assert proof.status_code == 200
+        body.update(mode="download", expected_proof_digest=proof.json()["proof_digest"])
+        assert (await client.post(EXPORT, json={**body, "revision": 4})).status_code == 409
+        with get_session_factory(database).begin() as session:
+            session.get(ScanPointORM, synthetic_id(9000, 4)).photodiode_mean = 600
+        changed = await client.post(EXPORT, json=body)
+        assert changed.status_code == 409
+        assert changed.headers["Cache-Control"] == PRIVATE
+        assert "Source changed" in changed.text
+    async with api(mode="public") as client:
+        assert (await client.post(EXPORT, json=body)).status_code == 403
+    async with api(auth="auth0") as client:
+        assert (await client.post(EXPORT, json=body)).status_code == 401
+    async with api(enabled=False) as client:
+        assert (await client.post(EXPORT, json=body)).status_code == 404

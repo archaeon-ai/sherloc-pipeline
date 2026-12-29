@@ -239,6 +239,7 @@ def create_app(
     app.state.access_mode = access_mode
     app.state.reference_slots = threading.BoundedSemaphore(feature_policy.references.max_concurrency)
     app.state.reference_cache = ResponseCache(capacity=4)
+    app.state.comparison_slots = threading.BoundedSemaphore(1)
     app.state.feature_policy = feature_policy
     app.state.public_release_index = public_release_index
 

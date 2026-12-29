@@ -73,6 +73,7 @@ class ResolvedRow:
             "result_digest": self.result_digest,
             "selection": n.selection,
             "label": n.label,
+            "synthetic": n.source["scan"]["synthetic"],
             "axis": n.axis.model_dump(),
             "x": self.x,
             "y": self.y,

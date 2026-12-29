@@ -1055,6 +1055,14 @@
           "title": "Font Sha256",
           "type": "string"
         },
+        "fallback_fonts": {
+          "additionalProperties": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Fallback Fonts",
+          "type": "object"
+        },
         "ink": {
           "pattern": "^#[A-Fa-f0-9]{6}$",
           "title": "Ink",
