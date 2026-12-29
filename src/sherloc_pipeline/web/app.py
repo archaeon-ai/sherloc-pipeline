@@ -42,8 +42,10 @@ class _RateLimiter:
         self._requests: Dict[str, list] = {}
         self._lock = threading.Lock()
 
-    def retry_after(self, ip: str) -> int:
+    def retry_after(self, ip: str, count: int = 1) -> int:
         """Record an allowed request (0), or return seconds until a slot opens."""
+        if count < 1 or count > self._max:
+            raise ValueError("Request cost is outside the rate limit")
         with self._lock:
             now = self._clock()
             # Lazy eviction of stale IPs
@@ -53,10 +55,45 @@ class _RateLimiter:
 
             times = self._requests.setdefault(ip, [])
             times[:] = [t for t in times if now - t < self._window]
-            if len(times) >= self._max:
-                return max(1, math.ceil(times[0] + self._window - now))
-            times.append(now)
+            if len(times) + count > self._max:
+                required = len(times) + count - self._max
+                return max(1, math.ceil(times[required - 1] + self._window - now))
+            times.extend([now] * count)
             return 0
+
+
+class _ComparisonBodyLimit:
+    """Limit comparison selectors before JSON decoding, including chunked requests."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] != "http" or scope["method"] != "POST"
+                or not scope["path"].startswith("/api/compare/")):
+            return await self.app(scope, receive, send)
+
+        body = bytearray()
+        async for chunk in Request(scope, receive).stream():
+            if len(body) + len(chunk) > 256 * 1024:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": "Comparison request exceeds 256 KiB"},
+                    headers={"Cache-Control": "private, no-store"},
+                )
+                return await response(scope, receive, send)
+            body.extend(chunk)
+
+        pending = True
+
+        async def buffered():
+            nonlocal pending
+            if pending:
+                pending = False
+                return {"type": "http.request", "body": bytes(body)}
+            return await receive()
+
+        return await self.app(scope, buffered, send)
 
 
 class _RetiredUserRoutes:
@@ -223,6 +260,8 @@ def create_app(
     if access_mode == "public":
         _rate_limiter = _RateLimiter(max_requests=PUBLIC_PROCESS_RATE_LIMIT, window_seconds=60)
 
+        app.state.processing_rate_limiter = _rate_limiter
+
         @app.middleware("http")
         async def public_guards_middleware(request: Request, call_next):
             # Body size limit (256 KB)
@@ -306,6 +345,9 @@ def create_app(
         if request.url.path.startswith(("/api/references", "/api/compare/")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
+
+    if feature_policy.comparison_enabled:
+        app.add_middleware(_ComparisonBodyLimit)
 
     # Outermost, so CORS preflight and routing never see /api/user.
     app.add_middleware(_RetiredUserRoutes)

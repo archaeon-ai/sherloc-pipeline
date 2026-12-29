@@ -255,16 +255,14 @@ def read_scan_detail(request: Request, scan_id: str) -> tuple[ScanORM, ScanDetai
     return scan, detail
 
 
-def ordered_points(session: Session, scan_id: str) -> list[PointItem]:
+def ordered_points(
+    session: Session, scan_id: str, indices: list[int] | None = None,
+) -> list[PointItem]:
     """Read an authorized scan's own point records, without display coordinates."""
-    points = (
-        session.query(ScanPointORM)
-        .filter(ScanPointORM.scan_id == scan_id)
-        .order_by(ScanPointORM.point_index)
-        .all()
-    )
-
-    return [point_orm_to_dto(p) for p in points]
+    points = session.query(ScanPointORM).filter(ScanPointORM.scan_id == scan_id)
+    if indices is not None:
+        points = points.filter(ScanPointORM.point_index.in_(indices))
+    return [point_orm_to_dto(p) for p in points.order_by(ScanPointORM.point_index)]
 
 
 @router.get("/scans/{scan_id}", response_model=ScanDetailResponse)
