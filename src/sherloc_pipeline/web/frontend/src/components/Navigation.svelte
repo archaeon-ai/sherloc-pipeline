@@ -1,5 +1,6 @@
 <script lang="ts">
   import { navigate, parsedRoute, healthStatus, accessMode, features, comparisonEnabled } from '../lib/stores';
+  import { startFromScans } from '../lib/compareStore';
   import { getHealth } from '../lib/api';
   import { getSession } from '../lib/auth';
   import { onMount } from 'svelte';
@@ -11,6 +12,11 @@
   // both have showsLoginUi === false so the buttons never render.
   let showsLoginUi = false;
   let isAuthed = false;
+
+  function openComparison() {
+    if (route.page === 'browser') startFromScans(route.queryParams ?? {});
+    navigate('#/compare');
+  }
 
   function isActive(page: string): boolean {
     return route.page === page;
@@ -77,7 +83,7 @@
         <button
           class="nav-link"
           class:active={route.page === 'compare'}
-          on:click={() => navigate('#/compare')}
+          on:click={openComparison}
         >
           Compare
         </button>

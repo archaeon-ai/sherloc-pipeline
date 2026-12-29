@@ -10,6 +10,7 @@
     comparisonEnabled,
     navigate,
   } from './lib/stores';
+  import { clearComparison } from './lib/compareStore';
   import { getAccessMode } from './lib/api';
   import Navigation from './components/Navigation.svelte';
   import Compare from './components/compare/Compare.svelte';
@@ -46,9 +47,23 @@
   }
 
   let destroyed = false;
+  let pageCached = false;
+
+  function hideComparison(event: PageTransitionEvent) {
+    if ($comparisonEnabled && event.persisted) {
+      pageCached = true;
+      clearComparison();
+    }
+  }
+
+  function restorePage(event: PageTransitionEvent) {
+    if ($comparisonEnabled && event.persisted) window.location.reload();
+  }
 
   onMount(async () => {
     window.addEventListener('hashchange', onHashChange);
+    window.addEventListener('pagehide', hideComparison);
+    window.addEventListener('pageshow', restorePage);
     // Set initial hash
     if (!window.location.hash) {
       window.location.hash = '#/';
@@ -79,6 +94,8 @@
   onDestroy(() => {
     destroyed = true;
     window.removeEventListener('hashchange', onHashChange);
+    window.removeEventListener('pagehide', hideComparison);
+    window.removeEventListener('pageshow', restorePage);
   });
 </script>
 
@@ -88,7 +105,7 @@
   {#if route.page === 'browser'}
     <ScanBrowser />
   {:else if route.page === 'compare'}
-    <Compare />
+    {#if !pageCached}<Compare />{/if}
   {:else if route.page === 'open'}
     {#key $currentHash}
       <ScanResolver queryParams={route.queryParams ?? {}} />

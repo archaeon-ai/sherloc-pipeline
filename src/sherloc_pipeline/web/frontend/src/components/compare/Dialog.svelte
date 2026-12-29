@@ -38,7 +38,8 @@
   header, footer { display: flex; gap: 12px; align-items: center; padding: 13px 22px; flex-wrap: wrap; }
   header { border-bottom: 1px solid var(--color-border); }
   h2 { font-size: 1.16rem; margin-right: 32px; }
-  .close { background: transparent; margin-left: auto; font-size: 1.4rem; color: #475569; padding: 0 4px; }
+  h2:nth-last-child(2) { margin-right: auto; }
+  .close { background: transparent; font-size: 1.4rem; color: #475569; padding: 0 4px; }
   .contents { overflow: auto; min-height: 0; }
   footer { border-top: 1px solid var(--color-border); justify-content: flex-end; }
   @media (max-width: 650px) {

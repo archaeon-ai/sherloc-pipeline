@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import { comparison, clearComparison } from '../../lib/compareStore';
-  import { palette } from '../../lib/compareDisplay';
+  import { tick, onDestroy } from 'svelte';
+  import { ApiError, resolveComparisonRow } from '../../lib/api';
+  import { canUndo, comparison, clearComparison, moveRow, removeRow, undoComparison } from '../../lib/compareStore';
+  import { lineSample, palette } from '../../lib/compareDisplay';
   import Picker from './Picker.svelte';
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
@@ -11,6 +12,36 @@
   let exportButton: HTMLButtonElement;
   $: rows = $comparison.rows;
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
+
+  let restoring = false;
+  let undoError = '';
+  let restoration: AbortController | undefined;
+  let list: HTMLDivElement;
+  onDestroy(() => restoration?.abort());
+
+  async function undo() {
+    if (restoring) return;
+    undoError = '';
+    restoration = new AbortController();
+    restoring = true;
+    try {
+      await undoComparison(restoration.signal, resolveComparisonRow);
+    } catch (e) {
+      if (e instanceof ApiError && [401,403].includes(e.status)) clearComparison();
+      else undoError = e instanceof Error ? e.message : 'Spectrum unavailable';
+    } finally {
+      restoring = false;
+    }
+  }
+
+  async function reveal(activeId: string) {
+    await tick();
+    const active = [...(list?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
+      .find(node => node.dataset.row === activeId);
+    active?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  $: if (selected && !panel) void reveal(selected.request.row_id);
 
   function select(id: string) {
     $comparison = { ...$comparison, activeId: id };
@@ -23,31 +54,18 @@
     opener?.focus();
   }
 
-  onMount(() => {
-    const hide = () => {
-      panel = null;
-      clearComparison();
-    };
-    const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) window.location.reload();
-    };
-    window.addEventListener('pagehide', hide);
-    window.addEventListener('pageshow', restore);
-    return () => {
-      window.removeEventListener('pagehide', hide);
-      window.removeEventListener('pageshow', restore);
-    };
-  });
 </script>
 
 <div class="page-container">
   <header>
     <h1 class="page-title">Compare</h1>
     <span aria-live="polite">Raman &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
-    {#if rows.some(r => r.result.synthetic)}<span class="badge">Synthetic sample</span>{/if}
-    <button class="btn-primary export" bind:this={exportButton} disabled={!rows.length}
+    {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
+    <button class="undo" disabled={!$canUndo || restoring} on:click={undo}>↶ &nbsp; Undo</button>
+    <button class="btn-primary export" bind:this={exportButton} disabled={!rows.length || restoring}
       on:click={() => panel = 'export'}>Export</button>
   </header>
+  {#if undoError}<p role="alert">{undoError}</p>{/if}
   <div class="workspace">
     <div class="sidebar">
       <section class="card">
@@ -56,18 +74,37 @@
           <button class="btn-primary" bind:this={add} aria-label="Add spectra"
             on:click={() => panel = 'picker'}>+ Add spectra</button>
         </div>
-        <div class="rows">
+        <div class="rows" class:dense={rows.length > 6} bind:this={list}>
           {#each rows as row, i (row.request.row_id)}
-            <button class="item" aria-pressed={row === selected} on:click={() => select(row.request.row_id)}>
-              <span class="index">{i+1}</span>
-              <span class="identity">
-                <strong><span class="line" style:background={palette[i%5]}></span>
-                  {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp; Point {row.request.source.point_index}</strong>
-                <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
-                <span class="level">{row.result.path.join(' → ')} <span>{row.result.y_unit}</span></span>
-                {#each row.result.warnings as warning}<span class="warning">{warning}</span>{/each}
-              </span>
-            </button>
+            {@const id = row.request.row_id}
+            {@const name = row.result.label}
+            <div class="item" class:active={row === selected} data-row={id}>
+              <button class="choose" aria-pressed={row === selected} on:click={() => select(id)}>
+                <span class="index">{i+1}</span>
+                <span class="identity">
+                  <strong>
+                    <svg width="22" height="8" aria-hidden="true">
+                      <line x1="0" x2="22" y1="4" y2="4" stroke={palette[row.paletteSlot % palette.length]}
+                        stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot)} />
+                    </svg>
+                    {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp; Point {row.request.source.point_index}
+                  </strong>
+                  <span class="meta">
+                    <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
+                    <span class="level">{row.result.path.join(' → ')} <span>{row.result.y_unit}</span></span>
+                  </span>
+                  {#each row.result.warnings as warning}<span class="warning">{warning}</span>{/each}
+                </span>
+              </button>
+              <div class="actions">
+                <button aria-label={'Move ' + name + ' up'} disabled={restoring || !i}
+                  on:click={() => moveRow(id, -1)}>↑</button>
+                <button aria-label={'Move ' + name + ' down'} disabled={restoring || i === rows.length-1}
+                  on:click={() => moveRow(id, 1)}>↓</button>
+                <button aria-label={'Remove ' + name} disabled={restoring}
+                  on:click={() => removeRow(id)}>×</button>
+              </div>
+            </div>
           {/each}
         </div>
       </section>
@@ -104,22 +141,33 @@
   h2 { font-size: 1.02rem; }
   header .badge { background: #f1f5f9; font-weight: 600; }
   .plot { overflow: hidden; }
-  .export { margin-left: auto; min-width: 105px; }
+  .undo { background: transparent; color: #475569; margin-left: auto; padding-inline: 4px; }
+  .export { min-width: 105px; }
   .workspace { display: grid; grid-template-columns: minmax(300px, 26%) minmax(0, 1fr); gap: 16px; align-items: start; }
   .sidebar, .identity { display: grid; min-width: 0; gap: 16px; }
   .card-header { min-height: 56px; justify-content: space-between; }
   .card-header span { font-size: 0.85rem; color: #475569; font-weight: 400; }
-  .rows { max-height: min(54vh, 700px); overflow-y: auto; }
-  .item { background: transparent; display: flex; align-items: baseline; gap: 11px; padding: 14px 16px; width: 100%; text-align: left; border-radius: 0; border-left: 3px solid transparent; }
+  .rows { max-height: min(61vh, 740px); overflow-y: auto; }
+  .rows.dense { max-height: min(73vh, 900px); }
+  .item { display: grid; position: relative; border-left: 3px solid transparent; }
   .item + .item { border-top: 1px solid var(--color-border); }
   .item:hover { background: var(--color-background); }
-  .item[aria-pressed=true] { background: #f1f7ff; border-left-color: var(--color-primary); }
+  .item.active { background: #f1f7ff; border-left-color: var(--color-primary); }
+  .choose { min-width: 0; background: transparent; width: 100%; display: flex; gap: 8px; align-items: baseline; text-align: left; padding: 12px; }
+  .choose:focus-visible { outline-offset: -3px; }
+  .actions { display: flex; position: absolute; top: 8px; right: 7px; }
+  .actions button { padding: 1px; width: 24px; height: 24px; background: transparent; color: #475569; font-size: 1.08rem; }
+  .actions button:hover:not(:disabled) { background: var(--color-primary-light); color: #1d4ed8; }
   .index, .identity, dl { font-size: 0.85rem; color: #475569; font-weight: 400; overflow-wrap: anywhere; }
-  .identity { gap: 9px; flex: 1; }
-  .identity strong { font-weight: 600; font-size: 0.93rem; color: var(--color-text); }
-  .line { display: inline-block; width: 25px; height: 2px; margin-right: 7px; vertical-align: middle; }
+  .identity { gap: 8px; flex: 1; }
+  .identity strong { padding-right: 74px; font-weight: 600; font-size: 0.9rem; color: var(--color-text); }
+  .identity svg { vertical-align: middle; margin-right: 4px; }
+  .meta { display: grid; gap: 8px; }
+  .dense .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 0.8rem; }
+  .dense .identity { gap: 6px; }
+  .dense .choose { padding-block: 11px; }
   .level { font-family: var(--font-mono); }
-  .level span { float: right; font-family: var(--font-sans); }
+  .level span { float: right; margin-left: 6px; font-family: var(--font-sans); }
   .warning { color: #92400e; }
   dl { display: grid; grid-template-columns: 80px 1fr; gap: 12px; }
   dd { color: var(--color-text); }
