@@ -18,6 +18,7 @@ from sherloc_pipeline.web.routes.spectra import (
     average_spectrum,
     collect_average_inputs,
     load_point_spectrum,
+    resolve_trim_fraction,
 )
 from sherloc_pipeline.web.schemas import API_SCHEMA_VERSION
 
@@ -138,6 +139,9 @@ def resolve_average(request: Request, body: RowRequest, scan, metadata):
         points,
         spectrum,
         parents,
+        resolve_trim_fraction(source.average.trim_pct, config)
+        if source.average.method == "trim_mean"
+        else None,
     )
 
 

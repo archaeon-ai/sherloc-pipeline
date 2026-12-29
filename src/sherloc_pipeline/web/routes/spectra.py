@@ -653,6 +653,13 @@ def _apply_laser_normalization(
     return normalized, was_applied, max_pd
 
 
+def resolve_trim_fraction(trim_pct_override: Optional[float], config) -> float:
+    """Resolve Auto before enforcing the sample-count minimum."""
+    if trim_pct_override is not None:
+        return trim_pct_override
+    return config.preprocessing.get("trim_mean_baseline_pct", 0.02)
+
+
 def _compute_average(
     stacked: np.ndarray,
     method: str,
@@ -672,10 +679,7 @@ def _compute_average(
         return np.median(stacked, axis=0), 0.0, 0, "median"
 
     # trim_mean (default)
-    if trim_pct_override is not None:
-        trim_pct = trim_pct_override
-    else:
-        trim_pct = config.preprocessing.get("trim_mean_baseline_pct", 0.02)
+    trim_pct = resolve_trim_fraction(trim_pct_override, config)
 
     if n_points >= 3:
         effective_pct = max(trim_pct, (1 + 1e-9) / n_points)

@@ -108,6 +108,9 @@ async def test_all_counts_and_cut_per_tail(database, api, method, trim):
                 assert info["cut_per_tail"] == expected
                 assert info["plain_mean_fallback"] == (method == "trim_mean" and n < 3)
                 assert info["requested_trim_pct"] == trim
+                assert info["resolved_trim_pct"] == (
+                    (0.02 if trim is None else trim) if method == "trim_mean" else None
+                )
                 if trim == 0 and n >= 3:
                     assert any("Zero percent" in warning for warning in row["warnings"])
                 if info["plain_mean_fallback"]:

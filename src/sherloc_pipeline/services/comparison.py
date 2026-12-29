@@ -177,13 +177,14 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
 METHODS = {"mean": "Mean", "median": "Median", "trim_mean": "Trimmed mean"}
 
 
-def reduction_info(average, n, effective, m):
+def reduction_info(average, n, effective, m, resolved_trim):
     """Report the actual cut, including the pipeline's plain mean fallback."""
     method = average["method"]
     cut = m if n > 2 * m else 0
     return {
         "method": method,
         "requested_trim_pct": average.get("trim_pct"),
+        "resolved_trim_pct": resolved_trim,
         "effective_trim_pct_per_tail": effective,
         "m_trimmed_per_tail": m,
         "cut_per_tail": cut,
@@ -191,7 +192,7 @@ def reduction_info(average, n, effective, m):
     }
 
 
-def average_row(row_id, selector, recipe, scan, points, spectrum, parents):
+def average_row(row_id, selector, recipe, scan, points, spectrum, parents, resolved_trim):
     """Retain processed contributors, including omissions and partial coverage."""
     prov = spectrum["provenance"]
     count = len(parents)
@@ -208,6 +209,7 @@ def average_row(row_id, selector, recipe, scan, points, spectrum, parents):
         count,
         spectrum["effective_trim_pct_per_tail"],
         spectrum["m_trimmed_per_tail"],
+        resolved_trim,
     )
     step = next(s for s in prov["processing_chain"] if s["step"] == "aggregate")
     stored = prov["source_processing"]["spectrum_type"] == "laser_normalized"
@@ -289,7 +291,7 @@ def average_row(row_id, selector, recipe, scan, points, spectrum, parents):
     suffix = (
         "scan" if selector["kind"] == "scan" else f"{count} point" + ("s" if count != 1 else "")
     )
-    label = f"{scan['target'] or 'Unnamed target'} · {scan['sol_number']} · {suffix}"
+    label = f"{scan['target'] or 'Unnamed target'} · {scan['sol_number']} · {path[-1]} ({suffix})"
     y = spectrum["intensity"]
     source = {
         "scan": scan,
