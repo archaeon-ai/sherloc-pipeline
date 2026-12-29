@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { createEventDispatcher, onMount } from 'svelte';
+  import type { Data, PlotMouseEvent } from 'plotly.js';
+  import { palette, plotText, stack, strokes, tickInterval } from '../../lib/compareDisplay';
+  import type { ComparisonRow } from '../../lib/compareTypes';
+
+  export let rows: ComparisonRow[];
+  const dispatch = createEventDispatcher<{ select: string }>();
+  let host: HTMLDivElement;
+  let plotly: typeof import('plotly.js-basic-dist-min') | undefined;
+  let live = false;
+  let error = '';
+  let generation = 0;
+  let listening = false;
+
+  onMount(() => {
+    live = true;
+    import('plotly.js-basic-dist-min').then(module => {
+      if (live) plotly = module;
+    }).catch(() => {
+      if (live) error = 'Spectrum unavailable';
+    });
+    return () => {
+      live = false;
+      plotly?.purge(host);
+    };
+  });
+
+  function trace(row: ComparisonRow, index: number, offset: number): Data {
+    const { result } = row;
+    const x: number[] = [];
+    const y: number[] = [];
+    const intensity: number[] = [];
+    const breaks = new Set(result.axis.break_before);
+    for (let i = 0; i < result.x.length; i++) {
+      if (breaks.has(i)) {
+        x.push(NaN);
+        y.push(NaN);
+        intensity.push(NaN);
+      }
+      x.push(result.x[i]);
+      y.push(result.y[i] + offset);
+      intensity.push(result.y[i]);
+    }
+    return {
+      type: 'scatter', mode: 'lines', x, y, connectgaps: false, customdata: intensity,
+      name: plotText((rows.length >= 3 ? (index + 1) + '  ' : '') + result.label),
+      line: {
+        color: palette[index % 5], width: 1.55, dash: strokes[Math.floor(index / 5) % 4],
+        shape: 'linear', simplify: false,
+      },
+      hovertemplate: '%{x} cm⁻¹ · %{customdata}<extra></extra>',
+    };
+  }
+
+  async function draw(series: ComparisonRow[]) {
+    if (!plotly || !host || !series.length) return;
+    const drawId = ++generation;
+    const { low, high, bottom, top, offsets } = stack(series);
+    const unit = series.every(row => row.result.y_unit === 'counts') ? 'counts' : 'source units';
+    const axis = { showgrid: false, zeroline: false, showline: true, linecolor: '#CBD5E1', fixedrange: true };
+    try {
+      const graph = await plotly.react(host, series.map((r, i) => trace(r, i, offsets[i])), {
+        font: { family: 'Inter, system-ui, sans-serif', color: '#1E293B', size: 12 },
+        margin: { t: 26, b: 100, l: 76, r: 40 },
+        xaxis: { ...axis, range: [low, high], ticks: 'outside', tickcolor: '#94A3B8',
+          tickmode: 'linear', tick0: 0, dtick: tickInterval(high - low),
+          title: { text: 'Raman shift (cm⁻¹)', standoff: 15 } },
+        yaxis: { ...axis, range: [bottom, top], showticklabels: false,
+          title: { text: 'Intensity (' + unit + ', offset)', standoff: 20 } },
+        showlegend: true, legend: { orientation: 'h', x: 0.5, xanchor: 'center', y: -0.15,
+          yanchor: 'top', itemclick: false, itemdoubleclick: false },
+      }, { responsive: true, displayModeBar: false, displaylogo: false });
+      if (!live || drawId !== generation) return;
+      if (!listening && graph?.on) {
+        graph.on('plotly_click', (event: PlotMouseEvent) => {
+          const item = rows[event.points[0]?.curveNumber];
+          if (item) dispatch('select', item.request.row_id);
+        });
+        listening = true;
+      }
+      error = '';
+    } catch {
+      if (live && drawId === generation) error = 'Spectrum unavailable';
+    }
+  }
+
+  $: if (plotly && rows.length) void draw(rows);
+</script>
+
+{#if error}<p role="alert">{error}</p>{/if}
+<div class="stack" bind:this={host} role="img" aria-label="Stacked Raman spectra"></div>
+
+<style>
+  .stack { height: clamp(410px, calc(100vh - 236px), 875px); min-width: 0; }
+</style>

@@ -7,10 +7,12 @@
     accessMode,
     accessModeResolved,
     features,
+    comparisonEnabled,
     navigate,
   } from './lib/stores';
   import { getAccessMode } from './lib/api';
   import Navigation from './components/Navigation.svelte';
+  import Compare from './components/compare/Compare.svelte';
   import ScanBrowser from './components/ScanBrowser.svelte';
   import ScanResolver from './components/ScanResolver.svelte';
   import FittingWorkspace from './components/FittingWorkspace.svelte';
@@ -32,6 +34,10 @@
   // in one step, so the `parsedRoute` derived store re-computes
   // before the next render — no transient soft-404 frame.
   $: if (route.page === 'pds' && !$features.pds_browser) {
+    navigate('#/');
+  }
+
+  $: if (!$comparisonEnabled && $currentHash.split('?')[0] === '#/compare') {
     navigate('#/');
   }
 
@@ -81,6 +87,8 @@
 <main>
   {#if route.page === 'browser'}
     <ScanBrowser />
+  {:else if route.page === 'compare'}
+    <Compare />
   {:else if route.page === 'open'}
     {#key $currentHash}
       <ScanResolver queryParams={route.queryParams ?? {}} />
