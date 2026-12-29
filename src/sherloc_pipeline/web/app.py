@@ -292,7 +292,7 @@ def create_app(
         logger.exception("Internal server error")
         return JSONResponse(
             status_code=500,
-            headers={"Cache-Control": "private, no-store"} if request.url.path.startswith("/api/references") else None,
+            headers={"Cache-Control": "private, no-store"} if request.url.path.startswith(("/api/references", "/api/compare/")) else None,
             content={
                 "schema_version": API_SCHEMA_VERSION,
                 "error": "internal_error",
@@ -301,9 +301,9 @@ def create_app(
         )
 
     @app.middleware("http")
-    async def reference_no_store(request: Request, call_next):
+    async def private_no_store(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/references"):
+        if request.url.path.startswith(("/api/references", "/api/compare/")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -311,6 +311,7 @@ def create_app(
     app.add_middleware(_RetiredUserRoutes)
 
     # Register route modules
+    from sherloc_pipeline.web.routes import compare as compare_routes
     from sherloc_pipeline.web.routes import config as config_routes
     from sherloc_pipeline.web.routes import health as health_routes
     from sherloc_pipeline.web.routes import images as images_routes
@@ -369,6 +370,9 @@ def create_app(
         raise HTTPException(status_code=404, detail="Not Found")
 
     app.include_router(scan_routes.router, dependencies=auth_dep)
+    app.include_router(
+        compare_routes.router, dependencies=auth_dep, include_in_schema=feature_policy.comparison_enabled,
+    )
     app.include_router(spectra_routes.router, dependencies=auth_dep)
     app.include_router(stored_bands_routes.router, dependencies=auth_dep)
     app.include_router(references_routes.router, dependencies=auth_dep)
