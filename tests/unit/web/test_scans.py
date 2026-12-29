@@ -1,10 +1,8 @@
 """Scan route tests."""
 
-from datetime import datetime, timezone
-
 import pytest
 
-from tests.unit.web.conftest import SCAN_UUID, SOL_NUMBER
+from tests.unit.web.conftest import SCAN_UUID, SOL_NUMBER, variant_reader
 
 
 def _add_scan(session, *, scan_id: str, sol: int, target: str, name: str) -> None:
@@ -219,170 +217,43 @@ async def test_get_scan_points_not_found(client):
 
 
 @pytest.mark.asyncio
-async def test_get_scan_points_aci_pixel_from_cache(test_engine, client):
-    """Issue #15: Workbench overlay needs x_aci_pixel populated.
-
-    Map mode's coordinate resolver (core.coordinates.resolve_display_coordinates)
-    caches resolved ACI pixels in map_display_coordinates. The scan-points
-    endpoint must surface those cached values so the Workbench AciViewer can
-    render the overlay (same source as Map mode, no FS dependency on Loupe
-    workspace files).
-    """
-    from sherloc_pipeline.database.connection import get_session_factory
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM, ScanPointORM
-
-    factory = get_session_factory(test_engine)
-    session = factory()
-    try:
-        point_ids = [
-            pt.id
-            for pt in session.query(ScanPointORM)
-            .filter(ScanPointORM.scan_id == SCAN_UUID)
-            .order_by(ScanPointORM.point_index)
-            .all()
-        ]
-        # Seed map_display_coordinates with synthetic ACI-pixel values
-        # distinct from x_pixel so the test can prove the route reads from
-        # the cache rather than echoing x_pixel/y_pixel.
-        now = datetime.now(timezone.utc)
-        for idx, pt_id in enumerate(point_ids):
-            session.add(
-                MapDisplayCoordinateORM(
-                    scan_point_id=pt_id,
-                    aci_x=500.0 + idx * 25,
-                    aci_y=800.0 + idx * 7,
-                    transform_method="scanner_calibration",
-                    computed_at=now,
-                )
-            )
-        session.commit()
-    finally:
-        session.close()
-
-    resp = await client.get(f"/api/scans/{SCAN_UUID}/points")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["n_points"] == 3
-
-    for idx, point in enumerate(sorted(data["points"], key=lambda p: p["point_index"])):
-        assert point["x_aci_pixel"] == pytest.approx(500.0 + idx * 25)
-        assert point["y_aci_pixel"] == pytest.approx(800.0 + idx * 7)
-
-
-@pytest.mark.asyncio
 async def test_get_scan_points_colorized_pixels_when_variant_exists(
-    test_engine, client, monkeypatch
+    client, scanner_workspace_scan, force_r2_mode, monkeypatch
 ):
-    """Issue #8: when a colorized ACI exists, /points carries *_colorized coords.
+    """When a colorized ACI exists, /points carries both coordinate sets.
 
-    Seeds both the grayscale (colorized=False) and colorized (colorized=True)
-    cache rows so the route surfaces each on its own field, and proves they
-    are independent (crop-shifted) rather than echoing the grayscale value.
+    Each set comes from its own workspace, so the colorized coordinates are
+    crop-shifted rather than an echo of the grayscale ones.
     """
-    from sherloc_pipeline.database.connection import get_session_factory
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM, ScanPointORM
-
-    _seed_aci_context_image(
-        test_engine,
-        "/data/sherloc/data/loupe/sol_0921/detail_1/"
-        "SrlcSpecSpecSohRaw_TEST_Loupe_working/img/SC3_0921_TEST.PNG",
-    )
-
-    factory = get_session_factory(test_engine)
-    session = factory()
-    try:
-        point_ids = [
-            pt.id
-            for pt in session.query(ScanPointORM)
-            .filter(ScanPointORM.scan_id == SCAN_UUID)
-            .order_by(ScanPointORM.point_index)
-            .all()
-        ]
-        now = datetime.now(timezone.utc)
-        for idx, pt_id in enumerate(point_ids):
-            session.add(
-                MapDisplayCoordinateORM(
-                    scan_point_id=pt_id,
-                    colorized=False,
-                    aci_x=500.0 + idx * 25,
-                    aci_y=800.0 + idx * 7,
-                    transform_method="scanner_calibration",
-                    computed_at=now,
-                )
-            )
-            session.add(
-                MapDisplayCoordinateORM(
-                    scan_point_id=pt_id,
-                    colorized=True,
-                    aci_x=473.0 + idx * 25,  # crop-shifted, distinct from grayscale
-                    aci_y=792.0 + idx * 7,
-                    transform_method="scanner_calibration",
-                    computed_at=now,
-                )
-            )
-        session.commit()
-    finally:
-        session.close()
-
+    monkeypatch.setattr("sherloc_pipeline.web.routes.scans.get_working_file", variant_reader)
     monkeypatch.setattr(
-        "sherloc_pipeline.web.routes.scans.colorized_variant_exists",
-        lambda file_path: True,
+        "sherloc_pipeline.web.routes.scans.colorized_variant_exists", lambda file_path: True
     )
 
     resp = await client.get(f"/api/scans/{SCAN_UUID}/points")
     assert resp.status_code == 200
-    data = resp.json()
-    for idx, point in enumerate(sorted(data["points"], key=lambda p: p["point_index"])):
-        assert point["x_aci_pixel"] == pytest.approx(500.0 + idx * 25)
-        assert point["x_aci_pixel_colorized"] == pytest.approx(473.0 + idx * 25)
-        assert point["y_aci_pixel_colorized"] == pytest.approx(792.0 + idx * 7)
-        # The colorized field must be independent of the grayscale one.
+    points = resp.json()["points"]
+    assert len(points) == 3
+    # Point 0 sits at the laser center (x = y = 0) in the grayscale workspace.
+    assert (points[0]["x_aci_pixel"], points[0]["y_aci_pixel"]) == pytest.approx((809.0, 664.0))
+    for point in points:
+        assert point["x_aci_pixel_colorized"] is not None
         assert point["x_aci_pixel_colorized"] != point["x_aci_pixel"]
 
 
 @pytest.mark.asyncio
 async def test_get_scan_points_no_colorized_pixels_when_variant_absent(
-    test_engine, client, monkeypatch
+    client, scanner_workspace_scan, force_r2_mode, monkeypatch
 ):
-    """No colorized ACI ⇒ *_colorized fields stay null; grayscale unaffected."""
-    from sherloc_pipeline.database.connection import get_session_factory
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM, ScanPointORM
-
-    factory = get_session_factory(test_engine)
-    session = factory()
-    try:
-        point_ids = [
-            pt.id
-            for pt in session.query(ScanPointORM)
-            .filter(ScanPointORM.scan_id == SCAN_UUID)
-            .order_by(ScanPointORM.point_index)
-            .all()
-        ]
-        now = datetime.now(timezone.utc)
-        for idx, pt_id in enumerate(point_ids):
-            session.add(
-                MapDisplayCoordinateORM(
-                    scan_point_id=pt_id,
-                    colorized=False,
-                    aci_x=500.0 + idx * 25,
-                    aci_y=800.0 + idx * 7,
-                    transform_method="scanner_calibration",
-                    computed_at=now,
-                )
-            )
-        session.commit()
-    finally:
-        session.close()
-
+    """No colorized ACI: the *_colorized fields stay null, grayscale is unaffected."""
+    monkeypatch.setattr("sherloc_pipeline.web.routes.scans.get_working_file", variant_reader)
     monkeypatch.setattr(
-        "sherloc_pipeline.web.routes.scans.colorized_variant_exists",
-        lambda file_path: False,
+        "sherloc_pipeline.web.routes.scans.colorized_variant_exists", lambda file_path: False
     )
 
     resp = await client.get(f"/api/scans/{SCAN_UUID}/points")
     assert resp.status_code == 200
-    data = resp.json()
-    for point in data["points"]:
+    for point in resp.json()["points"]:
         assert point["x_aci_pixel"] is not None
         assert point["x_aci_pixel_colorized"] is None
         assert point["y_aci_pixel_colorized"] is None
@@ -391,7 +262,7 @@ async def test_get_scan_points_no_colorized_pixels_when_variant_absent(
 @pytest.mark.asyncio
 async def test_get_scan_points_aci_pixel_graceful_when_unresolvable(client):
     """When the resolver raises (e.g. fixture Loupe points have no
-    coordinate_frame and no cache), the endpoint must still return 200 with
+    coordinate_frame), the endpoint must still return 200 with
     x_pixel/y_pixel intact and x_aci_pixel left null — the overlay simply
     will not render for that scan rather than the entire request failing.
     """

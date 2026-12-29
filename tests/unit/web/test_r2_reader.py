@@ -159,6 +159,26 @@ class TestGetWorkingFile:
         result = r2_reader.get_working_file(_PUBLIC_LOCATOR, "spatial.csv")
         assert result == _SAMPLE_SPATIAL_CSV
 
+    def test_get_working_file_reads_each_file_from_r2_once(self, r2_team_client):
+        r2_team_client.put_object(
+            Bucket="phase-team", Key=_TEAM_SPATIAL_KEY, Body=_SAMPLE_SPATIAL_CSV
+        )
+        first = r2_reader.get_working_file(_TEAM_LOCATOR, "spatial.csv")
+        r2_team_client.delete_object(Bucket="phase-team", Key=_TEAM_SPATIAL_KEY)
+
+        assert r2_reader.get_working_file(_TEAM_LOCATOR, "spatial.csv") == first
+        # bytes: what a caller receives cannot change what is kept.
+        assert type(first) is bytes
+        assert r2_reader._workspace_file.cache_info().maxsize == 256
+
+    def test_get_working_file_does_not_keep_a_failed_read(self, r2_team_client):
+        with pytest.raises(HTTPException):
+            r2_reader.get_working_file(_TEAM_LOCATOR, "spatial.csv")
+        r2_team_client.put_object(
+            Bucket="phase-team", Key=_TEAM_SPATIAL_KEY, Body=_SAMPLE_SPATIAL_CSV
+        )
+        assert r2_reader.get_working_file(_TEAM_LOCATOR, "spatial.csv") == _SAMPLE_SPATIAL_CSV
+
     def test_get_working_file_missing_404(self, r2_team_client):
         """R2 key not present → HTTPException(404, not_found).
 

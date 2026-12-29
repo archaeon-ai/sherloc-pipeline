@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Opening a scan no longer writes to the database.** `GET /api/scans/{scan_id}/points`,
+  `GET /api/map/layers/{scan_id}` and `POST /api/map/fit` stored the image coordinates they computed.
+  They failed with a 500 on a read-only database, while another program held the write lock, and for
+  one of two requests that opened the same scan for the first time at once. The coordinates are now
+  computed on every request and never stored, and rows stored earlier are no longer read (the
+  `map_display_coordinates` table stays). The web server keeps the workspace files it reads from object storage in
+  memory (the 256 most recently used).
 - **An `n_peaks` limit applies to its own fit only.** It was written into the shared configuration, so
   later automatic Raman fits in the same Python process kept the limit.
 - **An override flag applies to its own command only.** `--model-selection`, `--trim-pct`, `--despike-method`

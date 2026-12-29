@@ -423,47 +423,6 @@ def test_resolve_colorized_reads_colorized_workspace_and_differs(scan_session):
         assert by_idx_color[idx].transform_method == "scanner_calibration"
 
 
-def test_resolve_colorized_and_grayscale_cached_separately(scan_session):
-    """Both variants persist side by side keyed by (scan_point_id, colorized)."""
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM
-
-    calls: list[tuple[str, str]] = []
-    reader = _variant_aware_reader(calls)
-
-    resolve_display_coordinates(scan_session, SCAN_UUID, workspace_reader=reader)
-    resolve_display_coordinates(
-        scan_session, SCAN_UUID, workspace_reader=reader, colorized=True
-    )
-
-    gray_rows = (
-        scan_session.query(MapDisplayCoordinateORM)
-        .filter(MapDisplayCoordinateORM.colorized.is_(False))
-        .all()
-    )
-    color_rows = (
-        scan_session.query(MapDisplayCoordinateORM)
-        .filter(MapDisplayCoordinateORM.colorized.is_(True))
-        .all()
-    )
-    assert len(gray_rows) == N_POINTS
-    assert len(color_rows) == N_POINTS
-
-    # A second colorized call is served from cache — the reader is NOT touched.
-    calls_before = len(calls)
-    again = resolve_display_coordinates(
-        scan_session, SCAN_UUID, workspace_reader=reader, colorized=True
-    )
-    assert len(again) == N_POINTS
-    assert len(calls) == calls_before  # no new workspace fetches
-
-    # The cached colorized coords match the colorized (not grayscale) values.
-    cached_color = {c.point_index: c.aci_x for c in again}
-    gray = resolve_display_coordinates(scan_session, SCAN_UUID, workspace_reader=reader)
-    gray_x = {c.point_index: c.aci_x for c in gray}
-    for idx in cached_color:
-        assert cached_color[idx] != gray_x[idx]
-
-
 def test_resolve_colorized_missing_workspace_raises(scan_session):
     """colorized=True with a missing colorized spatial.csv → CoordinatesUnavailableError.
 
@@ -508,39 +467,3 @@ def test_resolve_colorized_on_aci_pixel_frame_raises(scan_session):
     with pytest.raises(CoordinatesUnavailableError) as excinfo:
         resolve_display_coordinates(scan_session, SCAN_UUID, colorized=True)
     assert "aci_pixel" in str(excinfo.value)
-
-
-def test_resolve_force_recompute_rewrites_cache_quietly(scan_session):
-    """force_recompute deletes + rewrites the variant's cache rows, no SAWarning.
-
-    Covers the previously-untested force_recompute delete path and guards the
-    fix that passes an explicit ``select()`` (not a ``.subquery()``) to
-    ``in_()`` so SQLAlchemy 2.x does not emit the "Coercing Subquery into a
-    select()" warning.
-    """
-    import warnings
-
-    from sqlalchemy.exc import SAWarning
-
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM
-
-    reader = _variant_aware_reader([])
-    first = resolve_display_coordinates(
-        scan_session, SCAN_UUID, workspace_reader=reader, force_recompute=True
-    )
-    assert len(first) == N_POINTS
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", SAWarning)
-        again = resolve_display_coordinates(
-            scan_session, SCAN_UUID, workspace_reader=reader, force_recompute=True
-        )
-    assert len(again) == N_POINTS
-
-    # Delete-then-insert leaves exactly N_POINTS grayscale rows (no duplication).
-    assert (
-        scan_session.query(MapDisplayCoordinateORM)
-        .filter(MapDisplayCoordinateORM.colorized.is_(False))
-        .count()
-        == N_POINTS
-    )

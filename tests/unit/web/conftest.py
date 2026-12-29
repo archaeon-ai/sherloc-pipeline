@@ -13,9 +13,10 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
-from sherloc_pipeline.database.connection import create_all_tables
+from sherloc_pipeline.database.connection import create_all_tables, get_session_factory
 from sherloc_pipeline.database.models import (
     Base,
+    ContextImageORM,
     ScanORM,
     ScanPointORM,
     SolORM,
@@ -223,3 +224,72 @@ async def client(
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
     _reset_validator_for_tests()
+
+
+# ---------------------------------------------------------------------------
+# A Loupe scan whose coordinates come from workspace files
+# ---------------------------------------------------------------------------
+
+# Same canonical shape as test_r2_reader.py / test_coordinates.py.
+_TEAM_REL_KEY = (
+    "loupe/sol_0921/detail_1/"
+    "SrlcSpecSpecSohRaw_TEST_Loupe_working/img/SC3_0921_TEST.PNG"
+)
+
+
+@pytest.fixture()
+def scanner_workspace_scan(test_engine):
+    """Adapt the conftest's SCAN_UUID + 3 points to coordinate_frame='scanner_workspace'.
+
+    The conftest's ``test_engine`` fixture creates points with x_pixel /
+    y_pixel set but coordinate_frame=NULL (per the column default). For
+    these tests we need the scan to route through
+    ``_resolve_scanner_workspace`` so the injected workspace_reader gets
+    called. This fixture mutates the existing points + adds an ACI row.
+    """
+    factory = get_session_factory(test_engine)
+    session = factory()
+    try:
+        session.query(ScanPointORM).filter(
+            ScanPointORM.scan_id == SCAN_UUID
+        ).update(
+            {"coordinate_frame": "scanner_workspace", "x_pixel": None, "y_pixel": None}
+        )
+        session.add(
+            ContextImageORM(
+                id=str(uuid.uuid4()),
+                scan_id=SCAN_UUID,
+                image_type="ACI",
+                r2_rel_key=_TEAM_REL_KEY,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+    return test_engine
+
+
+@pytest.fixture()
+def force_r2_mode(monkeypatch):
+    """Force ``is_r2_mode()`` True so the route layer injects ``get_working_file``."""
+    monkeypatch.setenv("PHASE_TIER", "team")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-id")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("AWS_ENDPOINT_URL", "https://moto.invalid")
+
+
+# Grayscale + colorized Loupe CSVs. The colorized x/y are crop-shifted so the
+# two emitted point sets are provably distinct.
+_SPATIAL_GRAY = b"x,y\n0.0,0.0\n0.1,0.1\n0.2,0.2\n"
+_SPATIAL_COLOR = b"x,y\n0.3,0.1\n0.4,0.2\n0.5,0.3\n"
+_LOUPE = b"laser_x,809.0\nlaser_y,664.0\n"
+
+
+def variant_reader(file_path: str, filename: str) -> bytes:
+    """Workspace reader returning the colorized CSV iff the path is colorized."""
+    is_colorized = "_colorized" in file_path
+    if filename == "spatial.csv":
+        return _SPATIAL_COLOR if is_colorized else _SPATIAL_GRAY
+    if filename == "loupe.csv":
+        return _LOUPE
+    raise AssertionError(f"unexpected filename: {filename!r}")

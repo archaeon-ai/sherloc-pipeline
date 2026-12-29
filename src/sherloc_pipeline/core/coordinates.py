@@ -1,7 +1,6 @@
 """Coordinate frame resolution for Map Mode spatial overlays.
 
-Resolves scan point coordinates to ACI pixel space for rendering,
-with persistent caching in the map_display_coordinates table.
+Resolves scan point coordinates to ACI pixel space for rendering.
 
 Two coordinate frames exist in the database:
 
@@ -12,20 +11,17 @@ Two coordinate frames exist in the database:
   (±0.5 for detail scans, ±2.5 for surveys). Must be converted to ACI pixels
   via the Loupe calibration embedded in ``spatial.csv`` / ``loupe.csv``.
 
-Results are written to ``map_display_coordinates`` on first call and reused
-on subsequent calls (cache-aside pattern). Pass ``force_recompute=True`` to
-invalidate the cache and recompute.
+Coordinates are computed on every call and never stored: the web routes resolve
+them while serving a read.
 """
 from __future__ import annotations
 
 import logging
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -66,7 +62,6 @@ def resolve_display_coordinates(
     session: Session,
     scan_id: str,
     *,
-    force_recompute: bool = False,
     workspace_reader: Optional[WorkspaceReader] = None,
     colorized: bool = False,
     data_root: Optional[str] = None,
@@ -75,19 +70,13 @@ def resolve_display_coordinates(
     """Resolve ACI pixel coordinates for all points in a scan.
 
     Strategy:
-    1. Check ``map_display_coordinates`` cache (unless *force_recompute*).
-    2. If ``coordinate_frame == 'aci_pixel'``: identity — copy x_pixel/y_pixel
+    1. If ``coordinate_frame == 'aci_pixel'``: identity — copy x_pixel/y_pixel
        directly as aci_x/aci_y.
-    3. If ``coordinate_frame == 'scanner_workspace'``: find the Loupe workspace
+    2. If ``coordinate_frame == 'scanner_workspace'``: find the Loupe workspace
        directory from ``ContextImageORM``, call ``load_spatial_table()``, and
        use xPix/yPix from the spatial table.
-    4. If coordinate_frame is null or unrecognised: raise
+    3. If coordinate_frame is null or unrecognised: raise
        :class:`CoordinatesUnavailableError`.
-
-    Computed results are written to ``map_display_coordinates`` before
-    returning.  Existing cache rows for the scan (of the requested
-    ``colorized`` variant) are deleted first when *force_recompute* is
-    ``True``.
 
     Parameters
     ----------
@@ -95,8 +84,6 @@ def resolve_display_coordinates(
         Active SQLAlchemy session.
     scan_id:
         UUID string of the scan whose points to resolve.
-    force_recompute:
-        When ``True``, delete any existing cache rows and recompute.
     workspace_reader:
         Optional callable ``(file_path, filename) -> bytes`` used to fetch
         Loupe workspace companion files (``spatial.csv``, ``loupe.csv``)
@@ -125,8 +112,7 @@ def resolve_display_coordinates(
         registered when the web UI toggles Colorized (issue #8). Only
         ``scanner_workspace`` scans have a colorized variant; requesting
         ``colorized=True`` for an ``aci_pixel`` (PDS) scan raises
-        :class:`CoordinatesUnavailableError`. Cached separately from the
-        grayscale result (cache key ``(scan_point_id, colorized)``).
+        :class:`CoordinatesUnavailableError`.
 
     Returns
     -------
@@ -140,29 +126,10 @@ def resolve_display_coordinates(
         scanner workspace files cannot be found/read, or ``colorized=True``
         was requested for a scan with no colorized workspace.
     """
-    from sherloc_pipeline.database.models import (
-        ContextImageORM,
-        MapDisplayCoordinateORM,
-        ScanPointORM,
-    )
+    from sherloc_pipeline.database.models import ScanPointORM
 
     # ------------------------------------------------------------------
-    # 1. Cache check
-    # ------------------------------------------------------------------
-    if not force_recompute:
-        cached = _load_from_cache(session, scan_id, colorized=colorized)
-        if cached:
-            logger.debug(
-                "resolve_display_coordinates: cache hit for scan %s "
-                "(%d points, colorized=%s)",
-                scan_id,
-                len(cached),
-                colorized,
-            )
-            return cached
-
-    # ------------------------------------------------------------------
-    # 2. Load scan points
+    # 1. Load scan points
     # ------------------------------------------------------------------
     points = (
         session.query(ScanPointORM)
@@ -180,7 +147,7 @@ def resolve_display_coordinates(
     frame = points[0].coordinate_frame  # raw string or None
 
     # ------------------------------------------------------------------
-    # 3. Resolve coordinates
+    # 2. Resolve coordinates
     # ------------------------------------------------------------------
     if frame == "aci_pixel":
         if colorized:
@@ -210,47 +177,12 @@ def resolve_display_coordinates(
             "Expected 'aci_pixel' or 'scanner_workspace'."
         )
 
-    # ------------------------------------------------------------------
-    # 4. Write to cache (delete-then-insert for force_recompute safety)
-    # ------------------------------------------------------------------
-    _write_cache(
-        session, scan_id, coords, colorized=colorized, force_recompute=force_recompute
-    )
-
     return coords
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _load_from_cache(
-    session: Session, scan_id: str, *, colorized: bool = False
-) -> list[DisplayCoordinate]:
-    """Return cached DisplayCoordinate objects for the scan variant, or [] if none."""
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM, ScanPointORM
-
-    rows = (
-        session.query(MapDisplayCoordinateORM, ScanPointORM.point_index)
-        .join(ScanPointORM, ScanPointORM.id == MapDisplayCoordinateORM.scan_point_id)
-        .filter(
-            ScanPointORM.scan_id == scan_id,
-            MapDisplayCoordinateORM.colorized == colorized,
-        )
-        .order_by(ScanPointORM.point_index)
-        .all()
-    )
-    return [
-        DisplayCoordinate(
-            scan_point_id=row.scan_point_id,
-            point_index=point_index,
-            aci_x=row.aci_x,
-            aci_y=row.aci_y,
-            transform_method=row.transform_method,
-        )
-        for row, point_index in rows
-    ]
 
 
 def _resolve_identity(points: list) -> list[DisplayCoordinate]:
@@ -518,52 +450,3 @@ def _resolve_scanner_workspace(
         )
 
     return coords
-
-
-def _write_cache(
-    session: Session,
-    scan_id: str,
-    coords: list[DisplayCoordinate],
-    *,
-    colorized: bool,
-    force_recompute: bool,
-) -> None:
-    """Persist resolved coordinates to map_display_coordinates.
-
-    Rows are keyed by ``(scan_point_id, colorized)``; the grayscale and
-    colorized variants of a scan coexist. When *force_recompute* is True,
-    deletes existing rows **of the same variant** first (so recomputing
-    grayscale never evicts the cached colorized result and vice versa).
-    """
-    from sherloc_pipeline.database.models import MapDisplayCoordinateORM, ScanPointORM
-
-    if force_recompute:
-        # Delete existing cache rows for this scan's points, this variant.
-        # Pass an explicit select() to in_() (not a .subquery()) so SQLAlchemy
-        # 2.x doesn't emit the "Coercing Subquery into a select() for IN()"
-        # warning.
-        point_ids = select(ScanPointORM.id).where(ScanPointORM.scan_id == scan_id)
-        session.query(MapDisplayCoordinateORM).filter(
-            MapDisplayCoordinateORM.scan_point_id.in_(point_ids),
-            MapDisplayCoordinateORM.colorized == colorized,
-        ).delete(synchronize_session="fetch")
-
-    now = datetime.now(timezone.utc)
-    for coord in coords:
-        row = MapDisplayCoordinateORM(
-            scan_point_id=coord.scan_point_id,
-            colorized=colorized,
-            aci_x=coord.aci_x,
-            aci_y=coord.aci_y,
-            transform_method=coord.transform_method,
-            computed_at=now,
-        )
-        session.merge(row)  # upsert: safe if row already exists from a prior run
-
-    session.flush()
-    logger.debug(
-        "_write_cache: wrote %d coordinate rows for scan %s (colorized=%s)",
-        len(coords),
-        scan_id,
-        colorized,
-    )

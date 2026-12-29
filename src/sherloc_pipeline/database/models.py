@@ -1332,12 +1332,12 @@ class SpectrogramORM(Base):
 
 
 class MapDisplayCoordinateORM(Base):
-    """Cache table for resolved ACI pixel coordinates used in Map Mode display.
+    """Resolved ACI pixel coordinates stored by earlier versions. No longer used.
 
     Keyed by ``(scan_point_id, colorized)`` — one row per scan point per ACI
-    variant. Populated on first access by resolve_display_coordinates() in
-    core.coordinates, then reused on subsequent calls without touching the
-    workspace files.
+    variant. No code reads or writes these rows:
+    resolve_display_coordinates() in core.coordinates computes the coordinates
+    on every call. The table stays so that existing databases need no migration.
 
     ``colorized`` distinguishes the grayscale base ACI (``False``) from the
     ``sol_NNNN_colorized/`` variant (``True``). The colorized image is a pure
