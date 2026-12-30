@@ -67,7 +67,7 @@
     : 'var(--color-text-tertiary)';
 </script>
 
-<nav class="nav-bar">
+<nav class="nav-bar" class:comparing>
   <div class="nav-inner">
     <div class="nav-brand" on:click={() => navigate('#/')} on:keydown={() => {}} role="button" tabindex="0">
       <span class="brand-mark">S</span>
@@ -270,5 +270,11 @@
     background: var(--color-primary);
     color: white;
     opacity: 0.9;
+  }
+
+  @media (max-width: 680px) {
+    .comparing .nav-inner { flex-wrap: wrap; padding: 8px 12px; gap: 6px; height: auto; }
+    .comparing .nav-links { order: 1; width: 100%; justify-content: center; flex-wrap: wrap; }
+    .comparing .nav-link { padding: 6px 12px; }
   }
 </style>
