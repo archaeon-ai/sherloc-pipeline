@@ -3099,6 +3099,15 @@ class FittingService:
                 unreadable_spectra = {point_to_spectrum[point] for point in unreadable_points}
                 all_peaks = [peak for peak in all_peaks if peak.spectrum_id not in unreadable_spectra]
                 inserted = self._write_peaks_to_db(session, all_peaks, scan_point_ids, domain)
+                # Only an explicit null identifies a completed unscreened
+                # fit. Older run markers say nothing about screening.
+                if domain == "hydration" and marker and isinstance(marker.get("input"), dict):
+                    inputs = marker["input"]
+                    if "hydration_mask" in inputs and inputs["hydration_mask"] is None:
+                        from sherloc_pipeline.services.cr_masks import CRMaskService
+
+                        CRMaskService.clear_hydration_rows(session, scan_point_ids)
+
 
                 metadata = {
                     "sol": sol,

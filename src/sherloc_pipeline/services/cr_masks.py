@@ -264,6 +264,24 @@ class CRMaskService:
             raise enrich(error, sol=sol, target=target, scan=scan)
 
     @staticmethod
+    def clear_hydration_rows(session, scan_point_ids: Iterable[str]) -> None:
+        """Retire prior O-H screening in the same transaction as an unscreened fit."""
+        from sqlalchemy import inspect
+
+        from sherloc_pipeline.database.models import CosmicRayMaskORM, SpectrumORM
+
+        if not inspect(session.connection()).has_table(CosmicRayMaskORM.__tablename__):
+            return
+        parents = session.query(SpectrumORM.id).filter(
+            SpectrumORM.scan_point_id.in_(scan_point_ids),
+            SpectrumORM.spectrum_type == PARENT_SPECTRUM_TYPE,
+            SpectrumORM.region == "R1",
+        )
+        session.query(CosmicRayMaskORM).filter(
+            CosmicRayMaskORM.spectrum_id.in_(parents), CosmicRayMaskORM.method.in_(HYDRATION_METHODS),
+        ).delete(synchronize_session=False)
+
+    @staticmethod
     def get_masks_for_scan(
         sol: str,
         target: str,
