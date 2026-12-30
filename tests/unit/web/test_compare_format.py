@@ -326,3 +326,34 @@ def test_typing_a_name_never_changes_another_row_name():
         assert names == {"a": "Synthetic vein", "b": "Synthetic rock A · 2"}
         with pytest.raises(ValueError, match="unique"):
             layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic rock A · 2"}}}))
+
+
+DENSE = {
+    "x": {"minimum": 700, "maximum": 706, "interval": 0.012},
+    "y": {"minimum": -5, "maximum": 30, "interval": 0.07},
+}
+
+
+@pytest.mark.parametrize("dim", ["x", "y"])
+@pytest.mark.parametrize("marks,grid", [(True, False), (False, True), (False, False)])
+def test_marks_and_grid_lines_without_numbers_must_stay_apart(dim, marks, grid):
+    options = {
+        "x_axis": {"numbers": False, "ticks": False},
+        "y_axis": {"numbers": False, "ticks": False},
+        "grid": dim if grid else "off",
+        "page": {"preset": "alternate_one"},
+    }
+    options[dim + "_axis"].update(DENSE[dim], ticks=marks)
+    if not marks and not grid:
+        figure(sources(1), **options)
+        return
+    with pytest.raises(ValueError, match="Tick marks overlap. Increase the interval or page size."):
+        figure(sources(1), **options)
+
+
+def test_an_automatic_interval_grows_until_unnumbered_marks_are_apart():
+    request = settings(options={"x_axis": {"numbers": False}, "page": {"preset": "alternate_one"}})
+    normal = layout(sources(1), request)["axes"]["x"]
+    request["artwork"]["axes_width_pt"] = 12
+    wide = layout(sources(1), request)["axes"]["x"]
+    assert wide["step"] > normal["step"]

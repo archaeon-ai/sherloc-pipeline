@@ -435,23 +435,39 @@ def legend_lines(groups, position, page_width, size, width):
     )
 
 
-def fit_ticks(spec, choice, length, size, width, horizontal):
-    if not spec["show_numbers"] or len(spec["ticks"]) < 2:
+def fit_ticks(spec, choice, length, size, width, horizontal, grid, stroke_pt):
+    numbered = spec["show_numbers"]
+    if not (numbered or spec["show_ticks"] or grid) or len(spec["ticks"]) < 2:
         return False
-    extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
-    needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    if numbered:
+        extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
+        needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    else:
+        # Centers of bare marks or grid lines stay two stroke widths apart.
+        needed = 2 * stroke_pt * MM_PER_PT
     spacing = length * spec["step"] / (spec["limits"][1] - spec["limits"][0])
     if spacing >= needed:
         return False
     if choice["interval"] is not None:
-        raise ValueError("Tick labels overlap. Increase the interval or page size.")
+        kind = "labels" if numbered else "marks"
+        raise ValueError(f"Tick {kind} overlap. Increase the interval or page size.")
     spec["step"] = default_step(spec["limits"][1] - spec["limits"][0], spec["step"])
     spec["ticks"], spec["numbers"] = ticks(spec["limits"], spec["step"])
     return True
 
 
 def fit_page(
-    options, page_width, text_pt, width, axes, legend, numbered, annotation, count, overlay
+    options,
+    page_width,
+    text_pt,
+    width,
+    axes,
+    legend,
+    numbered,
+    annotation,
+    count,
+    overlay,
+    stroke_pt,
 ):
     em = MM_PER_PT * text_pt
     pitch = legend["line_pitch_mm"]
@@ -496,9 +512,11 @@ def fit_page(
             raise ValueError(
                 "Insufficient space for the plot. Increase page size or shorten the key."
             )
-        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True):
+        grid = options["grid"]
+        x_grid, y_grid = grid in ("x", "both"), grid in ("y", "both")
+        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True, x_grid, stroke_pt):
             continue
-        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False):
+        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False, y_grid, stroke_pt):
             continue
         if width(x["label"]) > available_w:
             raise ValueError("X label exceeds the plot width")
@@ -565,6 +583,7 @@ def layout(curves, settings):
         annotation,
         len(curves),
         overlay,
+        defaults["axes_width_pt"],
     )
     if numbered:
         plot_height = height - margins[1] - margins[3]
