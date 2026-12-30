@@ -62,12 +62,13 @@ export function checkStrokes(rows: ComparisonRow[], mode: DisplayMode, labels: s
   return warnings;
 }
 
-export const validText = (value?: string) => value == null ||
-  (value.trim().length > 0 && value.length <= 160 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value));
+export const validText = (value?: string, limit = 160) => value == null ||
+  (value.trim().length > 0 && value.length <= limit && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value));
 
 export function validStyle(style?: RowStyle) {
   if (!style) return true;
-  return validText(style.name) && (!style.color || /^#[a-f0-9]{6}$/i.test(style.color))
+  // A kept generated name can be longer than what Format lets a user type.
+  return validText(style.name,512) && (!style.color || /^#[a-f0-9]{6}$/i.test(style.color))
     && (style.width_pt == null || (style.width_pt >= 0.3 && style.width_pt <= 3));
 }
 

@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import pytest
 from pydantic import ValidationError
 
-from sherloc_pipeline.models.comparison import ARTWORK, Comparison, Display
+from sherloc_pipeline.models.comparison import ARTWORK, Comparison, Display, FigureOptions
 from sherloc_pipeline.visualization.comparison import (
     COLORS,
     layout,
@@ -328,16 +328,18 @@ def test_typing_a_name_never_changes_another_row_name():
             layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic rock A · 2"}}}))
 
 
-def test_names_stay_unique_when_a_repeated_row_goes_or_comes():
+@pytest.mark.parametrize("rock", ["Synthetic rock A", "Synthetic " + "rock " * 29 + "ABCDE"])
+def test_names_stay_unique_when_a_repeated_row_goes_or_comes(rock):
     curves = sources(3)
     for c in curves[:2]:
-        c["label"] = "Synthetic rock A"
-    config = settings(options={"styles": {"c": {"name": "Synthetic rock A"}}})
+        c["label"] = rock
+    config = settings(options={"styles": {"c": {"name": rock}}})
     for rows in (curves, [curves[0], curves[2]]):
         names = {r["id"]: r["label"] for r in layout(rows, config)["rows"]}
-        assert names["a"] == "Synthetic rock A · 1" and names["c"] == "Synthetic rock A"
+        assert names["a"] == rock + " · 1" and names["c"] == rock
     # Once the typed name is given up, the page sends the name the other row keeps.
     config["options"]["styles"] = {"a": {"name": names["a"]}, "c": {"name": "Synthetic rock C"}}
+    FigureOptions.model_validate({"styles": config["options"]["styles"]})
     kept = {r["id"]: r["label"] for r in layout([curves[0], curves[2]], config)["rows"]}
     assert kept == {"a": names["a"], "c": "Synthetic rock C"}
 

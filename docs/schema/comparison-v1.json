@@ -1438,7 +1438,7 @@
         "name": {
           "anyOf": [
             {
-              "maxLength": 160,
+              "maxLength": 512,
               "minLength": 1,
               "type": "string"
             },

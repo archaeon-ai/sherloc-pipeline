@@ -150,7 +150,8 @@ def check_label(text):
 
 
 class RowStyle(Record):
-    name: Label | None = None
+    # Also holds a generated name, which can be longer than what the page lets a user type.
+    name: Annotated[str, Field(min_length=1, max_length=512)] | None = None
     color: Color | None = None
     line: Literal["solid", "longdash", "dot", "dashdot"] | None = None
     width_pt: float | None = Field(default=None, ge=0.3, le=3)
