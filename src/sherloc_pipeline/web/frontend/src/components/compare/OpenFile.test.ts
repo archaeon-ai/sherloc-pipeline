@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
 import { readComparisonFile } from '../../lib/compareArchive';
@@ -391,3 +391,43 @@ it.each(['result_digest','selection'] as const)('refuses a change of the %s alon
     expect(await screen.findByText('Unavailable')).toBeVisible();
     expect(get(comparison).rows).toHaveLength(0);
   });
+
+it('looks up no source for an archive whose metadata fails its checksum', async () => {
+  const name = 'metadata.json';
+  const data = new Uint8Array(new TextEncoder().encode(JSON.stringify(dataset)));
+  const names = [name,'spectra.csv','figure.svg'];
+  const le = (size:number, ...fields:[number,number,number][]) => {
+    const view = new DataView(new ArrayBuffer(size));
+    for (const [at,width,value] of fields) width === 2 ? view.setUint16(at,value,true) : view.setUint32(at,value,true);
+    return new Uint8Array(view.buffer);
+  };
+  const text = (value:string) => new Uint8Array(new TextEncoder().encode(value));
+  // Stored entries with a CRC of 1, which matches none of them.
+  const locals = names.map(n => [le(30,[0,4,0x04034b50],[14,4,1],[18,4,data.length],[22,4,data.length],
+    [26,2,n.length]),text(n),data]);
+  const size = (n:number) => 30 + names[n].length + data.length;
+  const central = names.map((n,i) => [le(46,[0,4,0x02014b50],[16,4,1],[20,4,data.length],[24,4,data.length],
+    [28,2,n.length],[42,4,names.slice(0,i).reduce((sum,_,j) => sum+size(j),0)]),text(n)]);
+  const start = names.reduce((sum,_,i) => sum+size(i),0);
+  const length = names.reduce((sum,n) => sum+46+n.length,0);
+  const end = le(22,[0,4,0x06054b50],[8,2,3],[10,2,3],[12,4,length],[16,4,start]);
+  const file = new File([...locals.flat(),...central.flat(),end],'comparison.zip');
+  // The test document's Blob has no stream(); the browser's has.
+  Object.defineProperty(Blob.prototype,'stream',{configurable:true,value(this:Blob) {
+    const blob = this;
+    return new ReadableStream<Uint8Array>({ start: controller => new Promise<void>(done => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        controller.enqueue(new Uint8Array(reader.result as ArrayBuffer));
+        controller.close();
+        done();
+      };
+      reader.readAsArrayBuffer(blob);
+    }) });
+  } });
+  onTestFinished(() => { delete (Blob.prototype as { stream?: unknown }).stream; });
+  render(OpenFile);
+  await fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),{target:{files:[file]}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose metadata.json or the original comparison ZIP.');
+  expect(api.getScans).not.toHaveBeenCalled();
+});
