@@ -103,6 +103,7 @@ const resolve = vi.fn(async (request: RowRequest) => {
   const fitted = !!request.recipe.fitting;
   return {
     row_id: request.row_id, revision: request.revision, source_digest:'source-'+i, native_digest:'native-'+i,
+    selection: {},
     result_digest: request.recipe.level+'-'+i+(fitted ? '-fit':''),
     ...(i === 0 ? uneven : signal(b)), y_unit:'counts',
     ...(fitted ? { fit:{ status:'applied' }, fit_y:[null,2.5,5,2.5,null] } : {}),
