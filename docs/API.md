@@ -867,6 +867,34 @@ This draws the recorded results offline. Repeating the analysis requires the
 authorized original sources. Checksums detect changes to the recorded data.
 They do not establish the origin of a file supplied by someone else.
 
+### Open a comparison file
+
+Open the original ZIP or `metadata.json` on the Compare page. The browser reads
+the comparison document locally. It checks the version, source identities,
+point selections, recipes and display controls. Browsers without raw DEFLATE
+support can open the extracted JSON. The ZIP reader reads the directory and
+the metadata entry only.
+
+Each row resolves against the current access tier. Scans use the exact scan name
+and sol. Points and subsets require those original point indices to be present.
+If multiple permitted scans share a name and sol, select one explicitly. File
+identifiers from another store have no authority here. The browser sends current
+selectors and validated settings to the comparison API. The file's account,
+coordinates, spectrum arrays and fitted curves stay local.
+
+Review each source as **Unchanged**, **Changed** or **No longer available**.
+The pipeline version and a changed unscaled result are reported separately.
+A changed input or result requires confirmation. An unavailable row blocks the
+replacement. Opening checks the sources again and replaces the current comparison
+only after the entire selection resolves. A fit is never restored or run
+automatically. A new download uses the current session identity.
+
+The `native_digests` table compares acquisitions across stores. The additional
+`signal_digests` table in `configuration` records the SHA-256 of each plotted
+node's unscaled `y` as little-endian binary64 values. An input with changed
+background subtraction can have the same native digest and a different signal
+digest. A fit alone cannot change either vector.
+
 ## See Also
 
 - [README.md](../README.md) - CLI usage and examples
