@@ -198,8 +198,14 @@ it('shows the outcome of a fit only beside the settings it was made with', async
   expect(form.getByText('No peaks were reported in this fit range.')).toBeVisible();
   await fireEvent.click(form.getByRole('button', { name:'Fit Spectrum' }));
   await waitFor(() => expect(form.getByText('1 peak')).toBeVisible());
-  await fireEvent.input(form.getByLabelText('Fit maximum'), { target: { value:'1100' } });
-  expect(form.queryByText('1 peak')).toBeNull();
-  expect(form.queryByText(/R²/)).toBeNull();
+  for (const [label, edited] of [['Fit maximum','1100'],['Max peaks',''],['Min SNR',''],['FWHM minimum','']]) {
+    const field = form.getByLabelText<HTMLInputElement>(label);
+    const committed = field.value;
+    await fireEvent.input(field, { target: { value: edited } });
+    expect(form.queryByText('1 peak'), label).toBeNull();
+    expect(form.queryByText(/R²/), label).toBeNull();
+    await fireEvent.input(field, { target: { value: committed } });
+    expect(form.getByText('1 peak')).toBeVisible();
+  }
   expect(screen.getByRole('table', { name:'Fit values' })).toBeVisible();
 });
