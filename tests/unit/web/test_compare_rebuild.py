@@ -1,6 +1,7 @@
 """Verify drawing a comparison from its two data files in isolation."""
 
 import copy
+import dataclasses
 import csv
 import hashlib
 import io
@@ -120,6 +121,7 @@ def synthetic_reference():
         warnings=[],
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
+        native_columns_sha256=None,
     )
     return SyntheticMeasurement(
         node=node,
@@ -149,10 +151,10 @@ def store_group(database):
                 store_axis(sp, shift, scan.shots_per_point * signal)
 
 
-def export_reference(folder, *formats, **settings):
+def export_reference(folder, *formats, row=None, **settings):
     """Write the two data files of one invented measurement, without a server."""
     actor = Account(provider="dev", subject="synthetic-author", tier="team", synthetic=True)
-    rows = [synthetic_reference()]
+    rows = [row or synthetic_reference()]
     display = DisplaySettings(active_id=rows[0].node.id, **settings).model_dump()
     outputs = [{"format": f, "dpi": 150} if f == "png" else {"format": f} for f in formats]
     proof = export.render(rows, 1, actor, display, outputs, True)
@@ -341,3 +343,34 @@ def test_proof_and_graph_digests_are_checked_without_the_optional_looking_fields
     (folder / "metadata.json").write_text(json.dumps(doc))
     with pytest.raises((ValueError, KeyError)):
         drawing.read_bundle(folder)
+
+
+def test_native_channel_and_secondary_coordinate_are_bound_to_the_document(tmp_path):
+    row = synthetic_reference()
+    row = dataclasses.replace(row, wavelength=[250.0 + i for i in range(len(row.x))])
+    folder = export_reference(tmp_path, "svg", row=row)
+    drawing.read_bundle(folder)
+    source = (folder / "spectra.csv").read_bytes()
+    doc = json.loads((folder / "metadata.json").read_text())
+    edits = {
+        "blank channels filled": [(i, "channel", "99") for i in range(len(row.x))],
+        "one channel filled": [(3, "channel", "99")],
+        "one secondary coordinate": [(3, "wavelength_nm", "300")],
+        "secondary coordinates removed": [(i, "wavelength_nm", "") for i in range(len(row.x))],
+    }
+    for name, changes in edits.items():
+        samples = list(csv.DictReader(io.StringIO(source.decode("utf-8"))))
+        for index, column, value in changes:
+            assert samples[index][column] != value
+            samples[index][column] = value
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS, lineterminator="\r\n")
+        writer.writeheader()
+        writer.writerows(samples)
+        raw = stream.getvalue().encode()
+        doc["csv"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        (folder / "spectra.csv").write_bytes(raw)
+        (folder / "metadata.json").write_text(json.dumps(doc))
+        with pytest.raises(ValueError):
+            drawing.read_bundle(folder)
+            pytest.fail(f"accepted: {name}", pytrace=False)

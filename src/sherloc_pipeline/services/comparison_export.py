@@ -270,6 +270,14 @@ def curve_sha256(x, y, model):
     return hasher.hexdigest()
 
 
+def native_columns_sha256(*columns):
+    hasher = hashlib.sha256()
+    for values in columns:
+        hasher.update(bytes(value is not None for value in values))
+        hasher.update(np.asarray([v for v in values if v is not None], dtype="<f8").tobytes())
+    return hasher.hexdigest()
+
+
 def renamed_inputs(node, names):
     """The node with its contributors under their emitted IDs, in every place that names them."""
 
@@ -371,6 +379,11 @@ def spectra_csv(rows, display, sink):
         model = row.fit_columns.get("fit_y", missing)
         line = row.fit_columns.get("fit_line", missing)
         residual = row.fit_columns.get("residual", missing)
+        channels = row.channel_indices or missing
+        wavelength = row.wavelength or missing
+        wavenumber = row.wavenumber or missing
+        native = native_columns_sha256(channels, wavelength, wavenumber)
+        n = n.model_copy(update={"native_columns_sha256": native})
         if style:
             plotted = [y * style.scale + style.offset for y in row.y]
             plotted_model = [
@@ -385,11 +398,11 @@ def spectra_csv(rows, display, sink):
                     n.kind,
                     style.order if style else "",
                     j,
-                    row.channel_indices[j] if row.channel_indices else "",
+                    channels[j],
                     decimal(row.x[j]),
                     n.axis.unit,
-                    decimal(row.wavelength[j]) if row.wavelength else "",
-                    decimal(row.wavenumber[j]) if row.wavenumber else "",
+                    decimal(wavelength[j]),
+                    decimal(wavenumber[j]),
                     n.y_unit,
                     n.level,
                     column("input_y", j, y),

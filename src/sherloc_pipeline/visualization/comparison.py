@@ -1118,6 +1118,13 @@ def read_node(reader, node, style):
     def present(name):
         return any(r[name] for r in records)
 
+    native = hashlib.sha256()
+    for name in ("channel", "wavelength_nm", "raman_shift_cm_1"):
+        values = column(name, True)
+        valid = np.isfinite(values)
+        native.update(valid.astype("u1").tobytes() + array_bytes(values[valid]))
+    require(native.hexdigest() == node["native_columns_sha256"], f"{key}: source digest")
+
     x = column("x")
     axis = node["axis"]
     require(axis["unit"] in ("cm-1", "nm"), "Unsupported coordinate")
@@ -1126,9 +1133,6 @@ def read_node(reader, node, style):
         column("wavelength_nm" if axis["unit"] == "nm" else "raman_shift_cm_1"),
         "Primary coordinate",
     )
-    for name in ("wavelength_nm", "raman_shift_cm_1"):
-        if present(name):
-            column(name)
     check_values([x.min(), x.max()], axis["range"], f"{key}: axis limits")
     require(
         hashlib.sha256(array_bytes(x)).hexdigest() == axis["x_sha256_le_f64"], f"{key}: x digest"

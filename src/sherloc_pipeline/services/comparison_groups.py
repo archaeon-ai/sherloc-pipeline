@@ -455,6 +455,7 @@ def group_row(
         warnings=warnings,
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
+        native_columns_sha256=None,
     )
     result = ResolvedRow(
         node,
