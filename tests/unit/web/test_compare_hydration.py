@@ -296,3 +296,96 @@ async def test_averages_never_inherit_a_contributors_hydration_mask(api, screene
             session.query(CosmicRayMaskORM).filter_by(method=MASK_METHOD).delete()
         for request, content in originals:
             assert (await client.post(ROW, json=request)).content == content
+
+
+@pytest.mark.asyncio
+async def test_mask_and_signal_are_read_in_the_same_snapshot(api, screened):
+    import sqlite3
+    from contextlib import closing
+    from sqlalchemy import event
+
+    body = point_request()
+    async with api() as client:
+        signal = await result(client, body)
+        request = fit_request(body, "hydration", signal)
+        prior = await result(client, request)
+        changed = []
+
+        @event.listens_for(screened, "after_cursor_execute")
+        def replace_mask(conn, cursor, sql, params, context, many):
+            if changed or "FROM spectra" not in sql or "spectra.intensities" not in sql:
+                return
+            # A separate writer commits after the spectrum read and before
+            # the mask read. Only the next request should see the new mask.
+            with closing(sqlite3.connect(screened.url.database)) as writer:
+                with writer:
+                    changed.append(writer.execute(
+                        "UPDATE cosmic_ray_masks SET channel_indices='[423]', n_flagged=1 "
+                        "WHERE spectrum_id=? AND method=?", (synthetic_id(9000, 0, "R1"), MASK_METHOD),
+                    ).rowcount)
+
+        try:
+            concurrent = await result(client, request)
+        finally:
+            event.remove(screened, "after_cursor_execute", replace_mask)
+        refreshed = await result(client, request)
+    assert changed == [1]
+    assert concurrent == prior
+    assert refreshed["fit"]["provenance"]["hydration_mask"]["channel_indices"] == [423]
+    assert refreshed["result_digest"] != prior["result_digest"]
+
+
+@pytest.mark.asyncio
+async def test_out_of_window_channel_refuses_the_fit_with_the_workbench_reason(api, screened):
+    with get_session_factory(screened).begin() as session:
+        add_mask(session, 2, [60])
+    async with api() as client:
+        body = point_request(index=2)
+        signal = await result(client, body)
+        request = fit_request(body, "hydration", signal)
+        invalid = await client.post(ROW, json=request)
+        workbench = await client.post("/api/process/fit", json={
+            "wavenumber": signal["x"], "intensity": signal["y"],
+            "hydration_masked_positions": [8],
+            "params": {"fitting": request["recipe"]["fitting"]},
+        })
+    assert invalid.status_code == 422 and workbench.status_code == 400
+    assert invalid.json()["detail"] == workbench.json()["detail"]
+    assert "screening window" in invalid.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_absent_mask_table_leaves_the_fit_unscreened(api, screened):
+    with screened.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE cosmic_ray_masks")
+    async with api() as client:
+        body = point_request()
+        signal = await result(client, body)
+        fit = (await result(client, fit_request(body, "hydration", signal)))["fit"]
+    assert "hydration_mask" not in fit["provenance"]
+    assert "not screened" in fit["hydration_batch_check"]["screening_note"]
+
+
+@pytest.mark.asyncio
+async def test_public_normalized_product_cannot_use_a_mask_on_another_representation(api, screened):
+    import zlib
+    from sherloc_pipeline.core.calibration import calculate_loupe_wavelength_wavenumber
+    from sherloc_pipeline.database.models import ScanORM
+
+    wave, _ = calculate_loupe_wavelength_wavenumber(2148)
+    with get_session_factory(screened).begin() as session:
+        session.get(ScanORM, SCAN).data_source = "pds4"
+        parent = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        session.add(SpectrumORM(
+            id=synthetic_id(9000, 0, "normalized"), scan_point_id=parent.scan_point_id,
+            region="R1", spectrum_type="laser_normalized", processing_level="laser_normalized",
+            intensities=parent.intensities, wavelengths=zlib.compress(wave.astype("f4").tobytes()),
+            wavelength_source="pds_embedded",
+        ))
+    async with api(mode="public") as client:
+        body = point_request()
+        signal = await result(client, body)
+        row = await result(client, fit_request(body, "hydration", signal))
+        assert "hydration_mask" not in row["fit"]["provenance"]
+        assert "not screened" in row["fit"]["hydration_batch_check"]["screening_note"]
+        assert (await client.post(ROW, json=point_request(sol=9001))).status_code == 403
