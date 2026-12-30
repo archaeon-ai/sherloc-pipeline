@@ -238,13 +238,16 @@ function reduction(result: RowResult) {
     item => item && [item.method, item.resolved_trim_pct, item.cut_per_tail]));
 }
 
-export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {
+// Resolves to true only when the recipe has been committed.
+export async function applyRecipe(
+  id: string, all: boolean, recipe: Recipe, resolve: Resolver,
+): Promise<boolean> {
   cancelProcessing();
   const fitting = !!recipe.fitting;
   if (fitting && all) throw new Error('Fit one selected row.');
   const before = get(comparison);
   const ids = processTargets(before.rows, id, all).map(row => row.request.row_id);
-  if (!ids.length) return;
+  if (!ids.length) return false;
   // Withhold a previous fit immediately. Even a failed retry must leave a
   // valid signal and digest for the next edit, without an old model.
   if (before.rows.some(r => r.beforeFit && ids.includes(r.request.row_id))) {
@@ -269,7 +272,7 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
       };
     });
     const results = await resolveAll(inputs, job.signal, resolve);
-    if (job.signal.aborted || calculation !== job) return;
+    if (job.signal.aborted || calculation !== job) return false;
     const state = get(comparison);
     const rows = state.rows.map(row => {
       const i = ids.indexOf(row.request.row_id);
@@ -290,15 +293,17 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
     });
     commit(rows, state.activeId, {}, starting === state ? before : undefined);
     cancelProcessing();
+    return true;
   } catch (e) {
-    if (job.signal.aborted || calculation !== job) return;
+    if (job.signal.aborted || calculation !== job) return false;
     const status = (e as { status?: number }).status;
     if (status === 401 || status === 403) {
       clearComparison();
-      return;
+      return false;
     }
     const detail = (e as { detail?: string }).detail;
     processing.set({ ids, fitting, error: detail || (e instanceof Error ? e.message : 'Processing unavailable') });
+    return false;
   }
 }
 

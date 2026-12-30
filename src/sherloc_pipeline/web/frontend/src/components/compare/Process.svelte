@@ -66,8 +66,8 @@
       };
     }
     const revision = editRevision;
-    await applyRecipe(id, all, recipe, resolveComparisonRow);
-    if (revision === editRevision && !$processing && (!all || !row.keepOwn)) {
+    const applied = await applyRecipe(id, all, recipe, resolveComparisonRow);
+    if (applied && revision === editRevision && (!all || !row.keepOwn)) {
       dirty = false;
     }
   }

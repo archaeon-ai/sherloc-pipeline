@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
@@ -183,4 +183,23 @@ it('freezes edited bounds and discards a late fit when a correction changes', as
     model_selection:'f-test', wavenumber_range:[700,1100],
   });
   expect(buildFitParams('minerals').wavenumber_range).toEqual([700,1200]);
+});
+
+it('shows the outcome of a fit only beside the settings it was made with', async () => {
+  await seed();
+  await applyRecipe('r1',false,minerals,async r => result(r,'empty'));
+  const { container } = render(Compare);
+  await fireEvent.click(button('Process'));
+  const form = within(container.querySelector<HTMLElement>('form.fit')!);
+  expect(form.getByText('No peaks were reported in this fit range.')).toBeVisible();
+  await fireEvent.change(form.getByLabelText('Domain'), { target: { value:'organics' } });
+  expect(form.queryByText(/No peaks/)).toBeNull();
+  await fireEvent.change(form.getByLabelText('Domain'), { target: { value:'minerals' } });
+  expect(form.getByText('No peaks were reported in this fit range.')).toBeVisible();
+  await fireEvent.click(form.getByRole('button', { name:'Fit Spectrum' }));
+  await waitFor(() => expect(form.getByText('1 peak')).toBeVisible());
+  await fireEvent.input(form.getByLabelText('Fit maximum'), { target: { value:'1100' } });
+  expect(form.queryByText('1 peak')).toBeNull();
+  expect(form.queryByText(/R²/)).toBeNull();
+  expect(screen.getByRole('table', { name:'Fit values' })).toBeVisible();
 });

@@ -164,8 +164,8 @@ class RowRequest(Record):
 
     @model_validator(mode="after")
     def check_members(self):
-        if self.expected_input_digest and not self.recipe.fitting:
-            raise ValueError("Only a fit accepts a processed input digest")
+        if bool(self.expected_input_digest) != bool(self.recipe.fitting):
+            raise ValueError("A fit, and only a fit, names the digest of its processed input")
         if self.source.kind == "group":
             members = self.source.members
             if len({s.id for s in members}) != len(members):

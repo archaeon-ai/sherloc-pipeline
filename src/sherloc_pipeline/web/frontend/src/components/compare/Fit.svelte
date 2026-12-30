@@ -12,10 +12,16 @@
   let domain: FitDomain = initial?.domain ?? (raman ? 'minerals' : 'fluorescence');
   let values = buildFitParams(domain, initial);
   $: unit = domainDefaults[domain].unit;
-  $: fit = row.result.fit;
+  // An outcome belongs to the settings it was made with, not to edited ones.
+  $: fitted = row.request.recipe.fitting;
+  $: fit = fitted && settings(domain, values) === settings(fitted.domain, fitted) ? row.result.fit : null;
   $: busy = !!$processing && !$processing.error;
   $: invalid = values.wavenumber_range[0] >= values.wavenumber_range[1]
     || values.fwhm_bounds[0] <= 0 || values.fwhm_bounds[0] >= values.fwhm_bounds[1];
+
+  function settings(of: FitDomain, params: Parameters<typeof buildFitParams>[1]) {
+    return JSON.stringify(buildFitParams(of, params));
+  }
 
   function changeDomain(next: string) {
     if (next !== 'minerals' && next !== 'organics' && next !== 'hydration') return;

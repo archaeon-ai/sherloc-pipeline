@@ -309,4 +309,8 @@ async def test_fit_does_not_accept_a_changed_input_or_a_cross_domain_recipe(
             assert (await client.post(ROW, json=recipe)).status_code == 422
         background["as"].write_text("shift,signal\n700,100\n4200,90\n")
         assert (await client.post(ROW, json=fitting)).status_code == 409
+        # Without the digest of the processed signal the change could not be noticed.
+        without = {k: v for k, v in fitting.items() if k != "expected_input_digest"}
+        for unbound in (without, {**without, "expected_input_digest": None}):
+            assert (await client.post(ROW, json=unbound)).status_code == 422
         assert spy.call_count == 1
