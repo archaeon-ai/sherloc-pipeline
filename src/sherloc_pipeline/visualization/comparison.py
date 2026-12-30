@@ -298,6 +298,7 @@ def line_styles(curves, factors, settings, warnings):
     overlay = settings["mode"] == "overlay"
     names = [(overrides.get(c["id"], {}).get("name") or c["label"]).strip() for c in curves]
     counts = Counter(names)
+    traces = Counter(c.get("trace_label") for c in curves)
     seen = set()
     rows = []
     for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
@@ -308,7 +309,8 @@ def line_styles(curves, factors, settings, warnings):
         if counts[name] > 1:
             if choice.get("name"):
                 raise ValueError("Choose a unique name for each spectrum")
-            name += f" · {slot + 1}"
+            trace = curve.get("trace_label")
+            name += f" · {trace}" if trace and traces[trace] == 1 else f" · {slot + 1}"
         color = (choice.get("color") or COLORS[position]).upper()
         line = choice.get("line") or PATTERNS[pattern]
         if 1.05 / (relative_luminance(color) + 0.05) < 3:
@@ -338,6 +340,16 @@ def line_styles(curves, factors, settings, warnings):
     return rows
 
 
+def common_unit(curves):
+    same_role = len({bool(c.get("laboratory")) for c in curves}) == 1
+    units = {c["y_unit"] for c in curves}
+    return same_role and len(units) == 1 and not units.intersection({"unknown", "other"})
+
+
+def unit_label(unit):
+    return "a.u." if unit == "au" else unit
+
+
 def names_and_paths(curves, rows, xlim, options, warnings):
     visible = options["legend_position"] != "off"
     numbered = len(rows) >= 3
@@ -345,12 +357,12 @@ def names_and_paths(curves, rows, xlim, options, warnings):
     content = options["legend_content"]
     if content == "auto":
         content = "names"
-    unlike = len({c["y_unit"] for c in curves}) > 1
+    unlike = not common_unit(curves)
     caption = []
     groups = []
     for i, (c, row) in enumerate(zip(curves, rows, strict=True), 1):
         label = row["label"]
-        name = label + (f" ({c['y_unit']})" if unlike else "")
+        name = label + (f" ({unit_label(c['y_unit'])})" if unlike else "")
         text = f"{i}  {name}" if numbered else name
         if content == "numbers":
             text = str(i)
@@ -533,8 +545,19 @@ def layout(curves, settings):
     horizontal = xo["title"] or ("Wavelength" if nm else "Raman shift")
     x_label = horizontal + (" (nm)" if nm else " (cm⁻¹)")
     units = {c["y_unit"] for c in curves}
-    comparable = len(units) == 1 and not units.intersection({"other", "unknown"})
-    unit = curves[0]["y_unit"] if comparable else "source units"
+    comparable = common_unit(curves)
+    if any(c.get("laboratory") for c in curves):
+        if not all(c.get("laboratory") for c in curves):
+            warnings.append("Instrument settings and processing may differ from the sample's.")
+        if len(units) > 1 or units.intersection({"other", "unknown"}):
+            warnings.append("Intensity units differ or are unstated.")
+        excitation = {c.get("excitation_nm") for c in curves}
+        if None in excitation or len(excitation) > 1:
+            warnings.append("Excitation differs or is unstated.")
+        resolution = {(c.get("resolution") or {}).get("value") for c in curves}
+        if None in resolution or len(resolution) > 1:
+            warnings.append("Resolution differs or is unstated.")
+    unit = unit_label(curves[0]["y_unit"]) if comparable else "source units"
     scaled = any(f["scale_source"] != "native" for f in factors)
     if scaled:
         title = (yo["title"] or "Relative intensity") + ("" if overlay else " (offset)")

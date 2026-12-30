@@ -26,11 +26,13 @@ from sherloc_pipeline.services.comparison_groups import (
     instrument_settings,
 )
 from sherloc_pipeline.services.comparison_processing import process_row
+from sherloc_pipeline.services.comparison_references import reference_row
 from sherloc_pipeline.services.interactive_processing import StepError
 from sherloc_pipeline.web.routes.processing import interactive_steps
 from sherloc_pipeline.web.auth import TokenClaims, require_authenticated_request
 from sherloc_pipeline.web.compare_schemas import ExportRequest, RowRequest
 from sherloc_pipeline.web.routes import spectra
+from sherloc_pipeline.web.routes.references import comparison_reference
 from sherloc_pipeline.web.routes.scans import _get_data_access, ordered_points, read_scan_detail
 from sherloc_pipeline.web.routes.spectra import (
     average_contributors,
@@ -351,7 +353,26 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
     try:
-        if body.source.kind == "group":
+        if body.source.kind == "reference":
+            metadata, vectors = comparison_reference(
+                request,
+                body.source.release_id,
+                body.source.trace_revision_id,
+                region=body.recipe.region,
+                level=body.recipe.level,
+                expected_digest=body.expected_source_digest,
+            )
+            try:
+                result = reference_row(
+                    body.row_id,
+                    body.source.model_dump(),
+                    body.recipe.model_dump(exclude_none=True),
+                    metadata.model_dump(mode="json"),
+                    vectors,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        elif body.source.kind == "group":
             result = resolve_group(request, starting)
         else:
             scan, detail = read_scan_detail(request, str(body.source.id))
@@ -380,6 +401,8 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         raise HTTPException(409, "Source changed. Refresh the selection.")
     if body.expected_native_digest and body.expected_native_digest != result.native_digest:
         raise HTTPException(409, "Source changed. Refresh the selection.")
+    if body.source.kind == "reference" and body.recipe.level != "base":
+        return result
     try:
         steps = interactive_steps(request.app.state.config)
         recipe = body.recipe.model_dump(mode="json", exclude_none=True)
@@ -506,7 +529,11 @@ def prepare_export(request, body, actor, cancel):
                 "preview_svg": proof.svg,
                 "preview_png": proof.png,
                 "outputs": proof.outputs,
-                "warnings": [w for row in rows for w in row.node.warnings] + proof.display.warnings,
+                "warnings": list(
+                    dict.fromkeys(
+                        [w for row in rows for w in row.node.warnings] + proof.display.warnings
+                    )
+                ),
             }
         return StreamingResponse(
             archive_chunks(archive),
