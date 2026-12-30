@@ -1,4 +1,4 @@
-import type { ProcessingStage } from './types';
+import type { FitParams, FitRequest, FitResponse, ProcessingStage } from './types';
 
 // Step order and input routing of the Workbench processing chain
 // (despike -> background -> baseline -> fit), kept free of component state.
@@ -94,5 +94,67 @@ export function baselineStepRecord(params: Record<string, unknown>): Record<stri
   return {
     step: 'baseline',
     ...params,
+  };
+}
+
+export type FitDomain = NonNullable<FitParams['domain']>;
+
+export const domainDefaults: Record<FitDomain, { range: [number, number]; fwhm: [number, number]; snr: number; peaks: number; unit: string }> = {
+  minerals:      { range: [700, 1200],   fwhm: [22, 90],   snr: 3.0,  peaks: 5, unit: 'cm⁻¹' },
+  organics:      { range: [1250, 1850],  fwhm: [40, 200],  snr: 2.0,  peaks: 2, unit: 'cm⁻¹' },
+  hydration:     { range: [2800, 3900],  fwhm: [50, 300],  snr: 2.0,  peaks: 2, unit: 'cm⁻¹' },
+  fluorescence:  { range: [276, 357],    fwhm: [7, 35],    snr: 10.0, peaks: 4, unit: 'nm' },
+};
+
+export function buildFitParams(
+  domain: FitDomain, settings: Omit<FitParams, 'domain'> = {},
+): Required<FitParams> {
+  const defaults = domainDefaults[domain];
+  return {
+    domain,
+    wavenumber_range: settings.wavenumber_range ?? [...defaults.range],
+    max_peaks: settings.max_peaks ?? defaults.peaks,
+    min_snr: settings.min_snr ?? defaults.snr,
+    fwhm_bounds: settings.fwhm_bounds ?? [...defaults.fwhm],
+    model_selection: domain === 'fluorescence' || domain === 'hydration'
+      ? 'aicc' : settings.model_selection ?? 'aicc',
+  };
+}
+
+export function interactiveFitRequest(
+  fitting: Required<FitParams>, wavenumber: number[], wavelength: number[] | null,
+  intensity: number[], unbaselined: number[] | null,
+): FitRequest {
+  // The baseline step has already supplied intensity. Only hydration
+  // needs its earlier input to assess the rising-baseline rule.
+  return {
+    wavenumber: fitting.domain === 'fluorescence' && wavelength ? wavelength : wavenumber,
+    intensity,
+    ...(fitting.domain === 'hydration' && unbaselined ? { unbaselined_intensity: unbaselined } : {}),
+    params: { baseline: undefined, fitting },
+  };
+}
+
+export function hydrationRefused(domain: FitDomain, result: FitResponse) {
+  return domain === 'hydration' && result.hydration_batch_check?.rising_baseline.status === 'flagged';
+}
+
+export function fitCurve(result: Pick<FitResponse, 'corrected' | 'residual'>) {
+  return result.corrected.map((value, i) => value - result.residual[i]);
+}
+
+export function fitDisplay(
+  params: FitParams, posted: number[], corrected: number[], model: number[], line: number[],
+) {
+  const fitRange = params.wavenumber_range as [number, number];
+  const hydration = params.domain === 'hydration';
+  return {
+    intensity: hydration ? posted : corrected,
+    artifacts: {
+      ...(hydration ? { baseline: line, baselineRange: fitRange } : {}),
+      fitCurve: hydration ? model.map((v, i) => v + line[i]) : model,
+      fitRange,
+      fitRangeUnit: params.domain === 'fluorescence' ? 'nm' : 'cm-1',
+    },
   };
 }
