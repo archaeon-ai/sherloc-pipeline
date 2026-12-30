@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { HydrationBatchCheck } from '../lib/types';
+  import { hydrationRatio } from '../lib/hydrationDisplay';
   import { gateLine, risingBaselineLine } from '../lib/batchCheck';
 
   export let check: HydrationBatchCheck | null;
@@ -40,7 +41,7 @@
         {/if}
         {#if band.fitted_channels && band.height_over_error}
           <p class:caution={!band.fitted_channels.passes}>Fitted channels {band.fitted_channels.value} · need ≥ {band.fitted_channels.threshold}</p>
-          <p class:caution={!band.height_over_error.passes}>Height / standard error {band.height_over_error.value?.toFixed(2) ?? 'unavailable'} · need ≥ {band.height_over_error.threshold}</p>
+          <p class:caution={!band.height_over_error.passes}>Height / standard error {hydrationRatio(band.height_over_error.value, band.height_over_error.threshold)} · need ≥ {band.height_over_error.threshold}</p>
         {/if}
       {/each}
       <details>

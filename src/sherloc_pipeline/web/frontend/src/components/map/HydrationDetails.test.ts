@@ -145,3 +145,10 @@ it('identifies the selected unscreened point in a partly screened scan', async (
   expect(screen.getByText(/not screened for cosmic rays at 1 of 1/)).toBeVisible();
   expect(screen.queryByText(/Selected point · unscreened/)).toBeNull();
 });
+
+it('does not round a weak band up to the display threshold', () => {
+  const weak = { ...results[3], peaks: [{ ...band, snr: 2.9999 }] };
+  render(HydrationDetails, { props: { layers: [layer([weak])], points, selected: 12 } });
+  expect(screen.getByText(/Below display threshold/)).toBeVisible();
+  expect(screen.getByText(/SNR < 3/)).toBeVisible();
+});

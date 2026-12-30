@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DisplayPoint, ScalarLayer } from '../../lib/types/map';
+  import { hydrationRatio } from '../../lib/hydrationDisplay';
   import { unavailable } from '../../lib/mapHydration';
 
   export let layers: ScalarLayer[];
@@ -32,7 +33,7 @@
       {:else if result.peaks.length}
         <p>{result.status === 'below_threshold' ? 'Below display threshold' : 'O-H detected'}</p>
         {#each result.peaks as peak}
-          <p class="mono">{peak.center_cm1?.toFixed(1)} cm⁻¹ · SNR {peak.snr.toFixed(2)} · FWHM {peak.fwhm_cm1?.toFixed(1)}</p>
+          <p class="mono">{peak.center_cm1?.toFixed(1)} cm⁻¹ · SNR {hydrationRatio(peak.snr, 3)} · FWHM {peak.fwhm_cm1?.toFixed(1)}</p>
         {/each}
         {#if result.reason}
           <p class="notice">O-H not measured elsewhere. {result.reason}.</p>

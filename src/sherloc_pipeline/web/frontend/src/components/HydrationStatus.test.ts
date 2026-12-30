@@ -143,3 +143,12 @@ it('keeps the screening notice on a rising baseline without applying its peaks',
   expect(screen.queryByText('Would store')).toBeNull();
   expect(applied).not.toHaveBeenCalled();
 });
+
+it('does not round a failing height up to the cutoff', () => {
+  const rules = check();
+  rules.bands[1].height_over_error = { ...gate, threshold: 4, value: 3.999, passes: false };
+  rules.bands[0].height_over_error = { ...gate, threshold: 4, value: 4, passes: true };
+  render(HydrationStatus, { props: { check: rules, stored: [], wavenumber: axis } });
+  expect(screen.getByText(/standard error < 4/)).toHaveClass('caution');
+  expect(screen.getByText(/standard error 4.00/)).not.toHaveClass('caution');
+});
