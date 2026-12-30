@@ -11,6 +11,11 @@ from tests.synthetic_hydration import POINTS, run_pipeline
 
 
 def test_hydration_from_loupe_files(tmp_path, stub_detector_factory):
+    from sherloc_pipeline.visualization.plotting import configure_matplotlib
+
+    # The first fit overlay sets process-wide font sizes. Both runs must
+    # start with the same settings, including for the preprocessing plots.
+    configure_matplotlib()
     db, result = run_pipeline(tmp_path, stub_detector_factory())
     assert result.metadata["processing_status"] == "completed"
     root = Path(result.metadata["results_path"])
@@ -42,6 +47,27 @@ def test_hydration_from_loupe_files(tmp_path, stub_detector_factory):
 
         _compare_workbench(conn, root, result.metadata["preprocessing"]["despike"]["hydration_mask"]["masks"])
         _compare_map(conn, db)
+
+    previous, off = run_pipeline(tmp_path / "off", stub_detector_factory(), enabled=False)
+    assert off.metadata["processing_status"] == "completed"
+    assert "hydration_mask" not in off.metadata["preprocessing"]["despike"]
+    assert _other_domains(db) == _other_domains(previous)
+    compare_files(tmp_path / "off" / "results", tmp_path / "results")
+
+
+def _other_domains(path):
+    with sqlite3.connect(path) as conn:
+        spectra = conn.execute("""
+            SELECT p.point_index, s.region, s.spectrum_type, s.intensities FROM spectra s
+            JOIN scan_points p ON p.id = s.scan_point_id ORDER BY 1, 2, 3
+        """).fetchall()
+        peaks = conn.execute("""
+            SELECT p.point_index, s.region, f.fit_modality, f.center_cm1, f.center_nm, f.amplitude,
+                   f.fwhm_cm1, f.fwhm_nm, f.snr, f.area, f.fit_quality, f.mineral_assignment, f.cr_mask_review
+            FROM fitted_peaks f JOIN spectra s ON s.id = f.spectrum_id JOIN scan_points p ON p.id = s.scan_point_id
+            WHERE f.fit_modality != 'hydration' ORDER BY 1, 2, 3, 4, 5
+        """).fetchall()
+    return spectra, peaks
 
 
 def _compare_workbench(conn, root, masks):
@@ -118,3 +144,69 @@ def _compare_map(conn, db):
             assert abs(actual["center_cm1"] - center) <= 0.5
             assert abs(actual["fwhm_cm1"] / width - 1) <= 0.02
             assert abs(actual["snr"] / snr - 1) <= 0.02
+
+
+def _file_projection(path, data):
+    """Drop only the O-H parts of mixed results, timestamps and the global peak number.
+
+    The synthetic target and scan names contain no commas or quotes. Keep
+    all other bytes, including number formatting and line endings.
+    """
+    import re
+
+    if path.name == "cr_masks.json":
+        # The hydration section is the last top-level key.
+        prefix, sep, _ = data.partition(b',\n  "hydration_mask":')
+        return prefix + b"\n}" if sep else data
+    if path.name.endswith(("_accepted_peaks.csv.schema.json", "_accepted_peaks_master.csv.schema.json")):
+        return re.sub(rb'("generated_at": ")[^"]+(")', rb'\1\2', data)
+    if path.name == "spatial_debug.csv" or (path.suffix == ".csv" and b"peak_ID" in data.split(b"\n", 1)[0]):
+        header, *rows = data.splitlines(keepends=True)
+        columns = header.rstrip().split(b",")
+        omit = {b"hydration_OH", b"hydration_oh_snr", b"peak_ID"}
+        result = [header]
+        for i, line in enumerate(rows, 1):
+            body = line.rstrip(b"\r\n")
+            cells = body.split(b",")
+            assert len(cells) == len(columns)
+            if b"peak_ID" in columns:
+                assert cells[columns.index(b"peak_ID")] == f"f{i}".encode()
+                if cells[columns.index(b"modality")] == b"hydration":
+                    continue
+            result.append(b",".join(cell for key, cell in zip(columns, cells) if key not in omit) + line[len(body):])
+        return b"".join(result)
+    return data
+
+
+def compare_files(before, after):
+    """Compare the union, so a lost output fails just like a changed one."""
+    def names(folder):
+        return {p.relative_to(folder) for p in folder.rglob("*") if p.is_file()}
+
+    old, new = names(before), names(after)
+    changes = {}
+    for path in sorted(old | new):
+        a = (before / path).read_bytes() if path in old else None
+        b = (after / path).read_bytes() if path in new else None
+        if a == b:
+            continue
+        if path.parent.name == "hydration_fit" or path.name.endswith("_R1_hydration_summary.csv"):
+            why = "point hydration fit, selection, summary or provenance"
+        elif path.parent.name == "spatial_overlays" and "_hydration_OH_" in path.name:
+            why = "map of accepted O-H bands"
+        elif path.parent.name == "averages_fit" and "_R1_label-OH_" in path.name:
+            why = "average over points with accepted O-H"
+        else:
+            assert a is not None and b is not None, path
+            assert _file_projection(path, a) == _file_projection(path, b), path
+            if path.name == "cr_masks.json":
+                why = "added hydration_mask section only"
+            elif path.name == "spatial_debug.csv":
+                why = "hydration_OH and hydration_oh_snr only"
+            elif path.suffix == ".json":
+                why = "generated_at timestamp only"
+            else:
+                why = "hydration rows and global peak_ID only"
+        changes[str(path)] = ("new" if a is None else "removed" if b is None else "changed", why)
+    assert any(p.endswith("/cr_masks.json") for p in changes)
+    return len(old), len(new), len(old | new) - len(changes), changes
