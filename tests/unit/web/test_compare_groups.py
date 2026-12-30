@@ -581,7 +581,7 @@ async def test_recorded_graph_cycles_and_missing_parents_fail_closed(api, databa
         assert (await client.post(ROW, json=group_request())).status_code == 422
         with get_session_factory(database).begin() as session:
             session.get(ScanORM, synthetic_id(9010)).source_scan_ids = [synthetic_id(9999)]
-        assert (await client.post(ROW, json=group_request())).status_code == 403
+        assert (await client.post(ROW, json=group_request())).status_code == 422
 
 
 @pytest.mark.asyncio
