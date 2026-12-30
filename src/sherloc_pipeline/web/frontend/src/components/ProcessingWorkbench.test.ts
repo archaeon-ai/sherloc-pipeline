@@ -1527,3 +1527,22 @@ describe('single-point hydration screening', () => {
     expect(post.mock.calls[0][0]).not.toHaveProperty('hydration_masked_positions');
   });
 });
+
+it('binds the correct batch decision to the peak table for the committed point', async () => {
+  vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(fakeSpectrum(INTENSITY_A, {
+    wavenumber: [3200, 3210, 3220], hydration_masked_positions: [1],
+  }));
+  const fit = fakeFit();
+  fit.n_peaks = 1;
+  fit.peaks = [{ center_cm1: 3210, amplitude: 40, quality: 'pass', fit_modality: 'hydration' } as FitResponse['peaks'][number]];
+  fit.hydration_batch_check = {
+    rising_baseline: { status: 'off' }, bands: [{ center_cm1: 3210, kept: false, reasons: ['Low height'] }],
+  } as FitResponse['hydration_batch_check'];
+  vi.spyOn(api, 'postFit').mockResolvedValue(fit);
+  render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '0', domain: 'hydration' } });
+  await flush();
+  await fireEvent.click(screen.getByText('4. Peak Fit'));
+  await fireEvent.click(screen.getByText('Fit Spectrum'));
+  const table = (await screen.findByText('Fit quality / Batch')).closest('table');
+  expect(table).toHaveTextContent('Would reject');
+});

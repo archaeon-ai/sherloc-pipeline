@@ -474,3 +474,32 @@ it('keeps hydration coverage and weak bands through classification and reset', a
   await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
   check();
 });
+
+it('starts a new live map without replaying a prior point from its classification cache', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Hydration'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  const first = wsMock.handlers!;
+  for (const i of [0, 1, 2]) {
+    const frame = pointFrame(i, 8, i + 1);
+    frame.results.hydration = { status: 'not_measured', screened: true, peaks: [], reason: 'Too few channels' };
+    first.onPointFitted(frame);
+  }
+  first.onComplete({ type: 'job_complete', seq: 4, summary: { total_points: 3, detections: {}, elapsed_s: 1 } });
+  await screen.findByText(/Not assessed or not measured/);
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBe(first));
+  const second = wsMock.handlers!;
+  const next = pointFrame(0, 18, 1);
+  next.results.hydration = {
+    status: 'measured', peaks: [{ center_cm1: 3470, assignment: 'OH_stretch', snr: 11 }], screened: true,
+  };
+  second.onPointFitted(next);
+  await fireEvent.click(screen.getByText('Classification'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  const values = get(mapLayers).find(l => l.domain === 'hydration' && l.class_id === null)?.values;
+  expect(values?.map(v => v.status)).toEqual(['measured', 'missing', 'missing']);
+  expect(screen.queryByText(/Not assessed or not measured/)).toBeNull();
+});

@@ -80,3 +80,58 @@ it('distinguishes every point outcome and lists all bands by point index', async
   await rerender({ ...props, layers: [] });
   expect(screen.queryByRole('region', { name: 'Live O-H fit' })).toBeNull();
 });
+
+it('draws the two gaps on the selected domain when no point has a detected band', async () => {
+  const { waitFor } = await import('@testing-library/svelte');
+  const { default: MapCanvas } = await import('./MapCanvas.svelte');
+  const { OverlayRenderer } = await import('../../lib/renderers/OverlayRenderer');
+  const { DataLayerRenderer } = await import('../../lib/renderers/DataLayerRenderer');
+  const { BaseImageRenderer } = await import('../../lib/renderers/BaseImageRenderer');
+  const ctx = {
+    fillRect: vi.fn(), clearRect: vi.fn(), scale: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), beginPath: vi.fn(),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  vi.spyOn(BaseImageRenderer.prototype, 'draw').mockImplementation(() => {});
+  vi.spyOn(DataLayerRenderer.prototype, 'drawRingsDirect').mockImplementation(() => {});
+  vi.spyOn(OverlayRenderer.prototype, 'draw').mockImplementation(() => {});
+  const current = { ...layer(results.slice(0, 4)), colormap: { type: 'sequential' as const, name: 'viridis', range: [0, 10] as [number, number] } };
+  try {
+    render(MapCanvas, { props: {
+      scanId: 'sample', geometryMode: 'ring', showPointPositions: false,
+      pointSet: { scan_id: 'sample', points: points.slice(0, 4), voronoi: null, source: 'sherloc', coordinate_source: 'aci_pixel' },
+      layers: [current], displayMode: { type: 'domain', domain: 'hydration' },
+    } });
+    await waitFor(() => expect(ctx.stroke).toHaveBeenCalledTimes(4));
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it('distinguishes class, domain and unrelated layers for the same point', () => {
+  const gaps = layer([results[1]]);
+  const layers = [{ ...gaps, domain: 'organics' }, { ...gaps, class_id: 'OH_stretch' }, layer([results[4]])];
+  render(HydrationDetails, { props: { layers, points, selected: 12 } });
+  expect(screen.getByText('O-H detected')).toBeVisible();
+  expect(screen.queryByText(/Too few channels/)).toBeNull();
+});
+
+it('keeps the loaded-value test for stored and non-hydration layers', () => {
+  const l = layer([]);
+  const empty = { uncertainty: null, metadata: {}, value: null, status: 'measured' as const };
+  expect(hasMapValues({ ...l, values: [empty] })).toBe(false);
+  expect(hasMapValues({ ...l, values: [{ ...empty, value: 10 }] })).toBe(true);
+  expect(hasMapValues({ ...l, values: [{ ...empty, value: 2, status: 'below_threshold' }] })).toBe(false);
+});
+
+it('limits drawing to available point positions', () => {
+  const ctx = {
+    save: vi.fn(), restore: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), beginPath: vi.fn(),
+    globalAlpha: 1, lineWidth: 0, strokeStyle: '',
+  };
+  drawHydrationGaps(ctx as unknown as CanvasRenderingContext2D, [layer()], points.slice(0, 1), { x: 0, y: 0, scale: 1 }, .65);
+  expect(ctx.stroke).toHaveBeenCalledTimes(2);
+  expect(ctx.strokeStyle).toBe('#ffbf36');
+  expect(ctx.lineWidth).toBeGreaterThanOrEqual(2);
+  expect(ctx.globalAlpha).toBe(.65);
+});
