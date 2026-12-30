@@ -106,11 +106,10 @@ function scanResolver(choices: Map<string,string>, signal: AbortSignal) {
 }
 
 function statusFor(saved: SavedRow, result: RowResult): NonNullable<ComparisonRow['opened']> {
-  const same = saved.native != null ? result.native_digest === saved.native
-    : result.input_digest === saved.input && result.axis.x_sha256_le_f64 === saved.axis;
-  const resultChanged = saved.signal != null ? result.signal_digest !== saved.signal
-    : !(saved.prepared === result.source_digest && saved.result === result.result_digest);
-  return { status:same ? 'Unchanged' : 'Changed', resultChanged, fitNotRestored:saved.fitted };
+  return {
+    status:result.native_digest === saved.native ? 'Unchanged' : 'Changed',
+    resultChanged:result.signal_digest !== saved.signal, fitNotRestored:saved.fitted,
+  };
 }
 
 export async function reviewComparison(

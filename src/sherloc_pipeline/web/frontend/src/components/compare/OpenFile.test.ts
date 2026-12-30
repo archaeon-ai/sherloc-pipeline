@@ -282,22 +282,6 @@ it('remeasures an unchanged match and clears it if any participating source chan
   expect(next.pipelineChange).toBeUndefined();
 });
 
-it('recognizes the numerical input of an early starting row independently of record revisions', async () => {
-  const node = dataset.nodes[0];
-  const earlier = parseComparison({
-    ...dataset,
-    configuration:{source_digests:{r1:source},result_digests:{r1:other}},
-    nodes:[{...node,fit:null,input_sha256_le_f64:signal,
-      selection:{...node.selection,recipe:{region:'R1',level:'norm',despike_method:'none'}}}],
-  });
-  vi.mocked(api.resolveComparisonRow).mockImplementation(async r=>({
-    ...response(r),input_digest:signal,result_digest:native,
-  }));
-  const reviews=await reviewComparison(earlier,new Map(),new AbortController().signal);
-  expect(reviews[0].status).toBe('Unchanged');
-  expect(needsConfirmation(reviews[0])).toBe(false);
-});
-
 it('gives every opened row a fresh local id and never sends an identifier of the file', async () => {
   const two = JSON.parse(JSON.stringify(dataset).replaceAll('r1','ArchiveMarkerA'));
   const second = JSON.parse(JSON.stringify(two).replaceAll('ArchiveMarkerA','ArchiveMarkerB'));
@@ -343,25 +327,24 @@ it('reports a changed result together with a changed source', async () => {
   expect(get(comparison).rows[0].opened).toMatchObject({status:'Changed',resultChanged:true});
 });
 
-it.each([
-  ['changed',other,native,true],
-  ['equal',source,other,false],
-] as const)('judges a processed row of an earlier document with a %s prepared source and result',
-  async (_, prepared, result, changed) => {
-    // No signal digest, no fit and a baseline: nothing numerical proves the signal.
-    const node = {...dataset.nodes[0],fit:null};
-    const earlier = {...dataset,
-      configuration:{native_digests:{r1:native},source_digests:{r1:source},result_digests:{r1:other}},
-      nodes:[node]};
-    vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
-      ({...response(r),source_digest:prepared,result_digest:result}));
-    render(OpenFile);
-    await read(earlier);
-    expect(await screen.findByText('Unchanged')).toBeVisible();
-    expect(screen.queryByText('Result changed') !== null).toBe(changed);
-    expect(screen.queryByRole('checkbox') !== null).toBe(changed);
-    expect((button('Open') as HTMLButtonElement).disabled).toBe(changed);
-  });
+it('leaves a row unchanged when only the records around the same input and signal differ', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({...response(r),input_digest:other,source_digest:other,result_digest:native}));
+  render(OpenFile);
+  await read({...dataset,nodes:[{...dataset.nodes[0],fit:null}]});
+  expect(await screen.findByText('Unchanged')).toBeVisible();
+  expect(screen.queryByText('Result changed')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(button('Open')).toBeEnabled();
+});
+
+it.each(['native_digests','signal_digests'])('refuses a file without %s', async name => {
+  render(OpenFile);
+  await read({...dataset,configuration:{...dataset.configuration,[name]:undefined}});
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(button('Open')).toBeDisabled();
+  expect(api.getScans).not.toHaveBeenCalled();
+});
 
 it('refuses to open if the averaged membership changed after review with the same signal', async () => {
   await addSelections([pointSelection(scan,2)],new AbortController().signal,live);

@@ -1291,12 +1291,11 @@ def read_bundle(folder):
         for node in document["nodes"]:
             row = read_node(reader, node, styles.get(node["id"]))
             if row is not None:
-                digests = document["configuration"].get("signal_digests")
-                if digests is not None:
-                    require(
-                        hashlib.sha256(array_bytes(row["y"])).hexdigest() == digests[node["id"]],
-                        f"{node['id']}: unscaled signal digest",
-                    )
+                require(
+                    hashlib.sha256(array_bytes(row["y"])).hexdigest()
+                    == document["configuration"]["signal_digests"][node["id"]],
+                    f"{node['id']}: unscaled signal digest",
+                )
                 curves[node["id"]] = row
         require(next(reader, None) is None and reader.line_num == spec["rows"] + 1, "CSV length")
     verify_transforms(display, curves)

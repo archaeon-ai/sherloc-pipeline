@@ -25,12 +25,8 @@ export interface SavedRow {
   source: SavedSource;
   recipe: Recipe;
   fitted: boolean;
-  native?: string;
-  signal?: string;
-  prepared: string;
-  result: string;
-  input: string;
-  axis: string;
+  native: string;
+  signal: string;
   factor: number;
   presentation: Pick<ComparisonRow,'style'|'paletteSlot'|'adjustment'|'displayScale'|'keepOwn'>;
 }
@@ -329,24 +325,11 @@ export function parseComparison(value: unknown): SavedComparison {
     requireValue(style.id === id && style.order === i+1);
     const source = savedSource(node);
     const selected = object(node.selection);
-    const prepared = digest(object(config.source_digests)[id]);
     digest(node.curve_sha256);
-    digest(object(config.result_digests)[id]);
-    const native = config.native_digests != null ? digest(object(config.native_digests)[id]) : undefined;
-    const fit = node.fit == null ? null : object(node.fit);
-    const beforeFit = fit?.provenance ? object(fit.provenance) : null;
-    const steps = recipe(selected.recipe);
-    // For earlier documents a starting row has the input signal exactly.
-    // Revisions to the result record alone do not imply a numerical change.
-    const starting = steps.level === 'norm' && steps.despike_method !== 'modz';
-    const savedSignal = config.signal_digests != null ? object(config.signal_digests)[id]
-      : beforeFit?.input_sha256_le_f64 ?? (starting ? node.input_sha256_le_f64 : undefined);
     return {
-      id:local(id),label:text(style.label,512),source, recipe:steps,
-      fitted:fit != null, native, input:digest(node.input_sha256_le_f64), prepared,
-      signal:savedSignal == null ? undefined : digest(savedSignal),
-      result:digest(beforeFit?.input_result_digest ?? object(config.result_digests)[id]),
-      axis:digest(object(node.axis).x_sha256_le_f64),
+      id:local(id),label:text(style.label,512),source, recipe:recipe(selected.recipe),
+      fitted:node.fit != null,
+      native:digest(object(config.native_digests)[id]),signal:digest(object(config.signal_digests)[id]),
       factor:finite(style.scale,Number.MIN_VALUE),
       presentation:appearance(style,styles[id],!!match),
     };
