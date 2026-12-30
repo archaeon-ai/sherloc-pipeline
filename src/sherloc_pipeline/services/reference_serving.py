@@ -136,6 +136,9 @@ def safe_projection(value) -> bool:
         return True
     if len(value) > 8192 or not value.isprintable() or "\\" in value:
         return False
+    # A DOI link in approved citation text is a publication identifier.
+    # It stays plain text and is never followed by the service.
+    value = re.sub(r"https://doi[.]org/10[.][0-9]{4,9}/[-._;()/:a-z0-9]+", "DOI", value, flags=re.I)
     return not re.search(
         r"(?:^|[\s:=])(?:~?/[^\s]|\.{1,2}/)|file:|s3:|r2:|sherloc-references/sha256/", value, re.I
     )

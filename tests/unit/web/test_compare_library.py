@@ -77,6 +77,7 @@ async def test_literal_search_and_approved_fields_are_bounded_and_never_read_obj
                 "species_name": "Synthetic Á_% sample",
                 "column_role": "measurement",
                 "citation_doi": "10.0000/example",
+                "citation_text": "Synthetic publication https://doi.org/10.0000/example",
             },
             "approval": {"formula": "XY", "acquisition": "Synthetic spectrum"},
         },
@@ -101,7 +102,9 @@ async def test_literal_search_and_approved_fields_are_bounded_and_never_read_obj
             trace = ComparisonReference.model_validate(result["items"][0])
             assert trace.record_id == "record-0" and trace.trace_revision_id == data.ids[0]
             assert trace.evidence.numeric_export and trace.evidence.citation_export
-            assert trace.evidence.formula == "XY" and trace.citation_text == "Synthetic publication"
+            assert trace.evidence.formula == "XY" and trace.citation_text.endswith(
+                "10.0000/example"
+            )
             assert trace.available_levels == ["supplied"]
             assert trace.source_sha256 == digest(["synthetic", 0])
             for term in (
