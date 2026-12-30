@@ -457,7 +457,7 @@ export async function applyRecipe(
     const status = (e as { status?: number }).status;
     if (status === 404 && selected?.result.reference) {
       discardUnavailableReference();
-      return;
+      return false;
     }
     if (status === 401 || status === 403) {
       clearComparison();
