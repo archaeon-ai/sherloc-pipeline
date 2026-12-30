@@ -72,11 +72,17 @@ def axis(limits, label, unit, show):
     )
 
 
-def stack(curves):
-    limits = [max(640, *(min(c["x"]) for c in curves)), min(4200, *(max(c["x"]) for c in curves))]
+def stack(curves, x_limits):
+    window = (276, 357) if curves[0]["x_unit"] == "nm" else (640, 4200)
+    limits = x_limits or [
+        max(window[0], *(min(c["x"]) for c in curves)),
+        min(window[1], *(max(c["x"]) for c in curves)),
+    ]
     if limits[0] >= limits[1] or any(
         not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves
     ):
+        if x_limits:
+            raise ValueError("A spectrum has no samples in the current range. Reset axes.")
         limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
     if limits[0] >= limits[1]:
         raise ValueError("An axis needs at least two distinct coordinates")
@@ -94,11 +100,15 @@ def stack(curves):
     return limits, [lo - pad, hi + pad], gap, offsets
 
 
-def layout(curves, active_id):
+def layout(curves, active_id, x_limits):
     font, file = font_file()
     fallback = fallback_fonts(file, "cm⁻¹" + "".join(c["label"] for c in curves))
     width = SCIENCE_WIDTHS_MM["one_column"]
-    xlim, ylim, gap, offsets = stack(curves)
+    xlim, ylim, gap, offsets = stack(curves, x_limits)
+    xunit = curves[0]["x_unit"]
+    xaxis = axis(xlim, "Wavelength (nm)" if xunit == "nm" else "Raman shift (cm⁻¹)", xunit, True)
+    if x_limits:
+        xaxis["mode"] = "explicit"
     rows = []
     lines = [[]]
     used = 0.0
@@ -107,6 +117,9 @@ def layout(curves, active_id):
     numbered = len(curves) >= 3
     for i, (curve, offset) in enumerate(zip(curves, offsets, strict=True)):
         label = curve["label"]
+        bounds = curve["baseline_bounds"]
+        if bounds and (xlim[0] < bounds[0] or xlim[1] > bounds[1]):
+            label += f" · base {bounds[0]:g}–{bounds[1]:g} cm⁻¹"
         slot = curve["palette_slot"]
         rows.append(
             dict(
@@ -125,7 +138,7 @@ def layout(curves, active_id):
                 manual_offset=0.0,
                 offset=offset,
                 measurement=None,
-                keep_own_settings=False,
+                keep_own_settings=curve["keep_own_settings"],
             )
         )
         text = f"{i + 1}  {label}" if numbered else label
@@ -155,7 +168,7 @@ def layout(curves, active_id):
         mode="stack",
         peak_match=None,
         axes={
-            "x": axis(xlim, "Raman shift (cm⁻¹)", "cm-1", True),
+            "x": xaxis,
             "y": axis(ylim, f"Intensity ({unit}, offset)", unit, False),
         },
         grid=dict(mode="off", line="solid", color="#CBD5E1", width_pt=AXIS_PT),
@@ -266,8 +279,8 @@ def draw(display, curves):
     return fig
 
 
-def render(curves, active_id):
-    display = layout(curves, active_id)
+def render(curves, active_id, x_limits=None):
+    display = layout(curves, active_id, x_limits)
     with mpl.rc_context(
         {
             "font.family": [display["page"]["font"], *display["page"]["fallback_fonts"]],

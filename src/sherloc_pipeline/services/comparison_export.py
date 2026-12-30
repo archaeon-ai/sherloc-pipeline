@@ -69,6 +69,8 @@ def render(
     revision: int,
     actor: Account,
     palette_slots: dict[str, int] | None = None,
+    keep_own: list[str] | None = None,
+    x_limits: list[float] | None = None,
 ) -> Proof:
     """Isolate Matplotlib configuration and enforce a hard deadline per figure."""
     curves = [
@@ -77,6 +79,11 @@ def render(
             label=row.node.label,
             palette_slot=palette_slots[row.node.id] if palette_slots else i,
             x=row.x,
+            x_unit=row.node.axis.unit,
+            keep_own_settings=row.node.id in (keep_own or []),
+            baseline_bounds=(row.node.selection["recipe"].get("baseline") or {}).get(
+                "wavenumber_range"
+            ),
             y=row.y,
             y_unit=row.node.y_unit,
             break_before=row.node.axis.break_before,
@@ -86,7 +93,9 @@ def render(
     try:
         process = subprocess.run(
             [sys.executable, "-I", str(RENDERER)],
-            input=json.dumps({"curves": curves, "active_id": active_id}, allow_nan=False).encode(),
+            input=json.dumps(
+                {"curves": curves, "active_id": active_id, "x_limits": x_limits}, allow_nan=False
+            ).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=60,
@@ -166,6 +175,10 @@ def spectra_csv(rows, display):
     nodes = []
     styles = {style.id: style for style in display.rows}
     for row, n in ordered_nodes(rows):
+
+        def column(key, index, value=None):
+            return decimal(row.columns[key][index] if key in row.columns else value)
+
         style = styles.get(n.id)
         if style:
             plotted = [y * style.scale + style.offset for y in row.y]
@@ -178,18 +191,18 @@ def spectra_csv(rows, display):
                     n.kind,
                     style.order if style else "",
                     j,
-                    row.channel_indices[j],
+                    row.channel_indices[j] if row.channel_indices else "",
                     decimal(row.x[j]),
                     n.axis.unit,
-                    decimal(row.wavelength[j]),
-                    decimal(row.wavenumber[j]),
+                    decimal(row.wavelength[j]) if row.wavelength else "",
+                    decimal(row.wavenumber[j]) if row.wavenumber else "",
                     n.y_unit,
                     n.level,
-                    decimal(y),
-                    "",
-                    "",
-                    "",
-                    "",
+                    column("input_y", j, y),
+                    column("despiked_y", j),
+                    column("background_scaled", j),
+                    column("after_background", j),
+                    column("baseline", j),
                     decimal(y),
                     "",
                     "",
@@ -221,6 +234,7 @@ def download(rows, proof, actor, started, completed):
             "proof_digest": proof.digest,
             "result_digests": {row.node.id: row.result_digest for row in rows},
             "source_digests": {row.node.id: row.source_digest for row in rows},
+            "native_digests": {row.node.id: row.native_digest for row in rows},
         },
         csv=dict(
             filename="spectra.csv",
@@ -247,7 +261,7 @@ def download(rows, proof, actor, started, completed):
             )
         ],
         notes=dict(
-            synthetic=any(n.source["scan"]["synthetic"] for n in nodes),
+            synthetic=any(n.source.get("scan", {}).get("synthetic", False) for n in nodes),
             caption="Stacked spectra. Offsets apply only to the displayed values.",
             publications=[],
             example_limits=[],

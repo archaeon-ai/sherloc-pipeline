@@ -1258,4 +1258,5 @@ def average_contributors(scan: ScanORM, inputs: AverageInputs, result: dict):
             "spectrum_type": inputs.spectrum_type, "provenance": provenance,
             "despike_applied": bool(applied), "despike_missing_regions": inputs.despike.missing_regions,
             "n_masked_channels": len(channels),
+            "n_uncovered_contributor_channels": inputs.despike.n_uncovered,
         }
