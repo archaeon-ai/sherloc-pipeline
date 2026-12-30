@@ -93,12 +93,17 @@ class ResolvedRow:
         )
 
     @cached_property
+    def signal_digest(self):
+        """Identify the actual unscaled signal independently of fitted overlays."""
+        return array_sha256(self.y)
+
+    @cached_property
     def result_digest(self):
         return digest(
             {
                 "source_digest": self.source_digest,
                 "node": self.node.model_dump(exclude={"id", "label", "curve_sha256"}),
-                "y": array_sha256(self.y),
+                "y": self.signal_digest,
                 "inputs": [row.result_digest for row in self.parents],
                 "fit_columns": self.fit_columns,
                 "columns": {name: array_sha256(values) for name, values in self.columns.items()},
@@ -113,6 +118,9 @@ class ResolvedRow:
             "source_digest": self.source_digest,
             "result_digest": self.result_digest,
             "native_digest": self.native_digest,
+            "identity": n.source["identity"],
+            "input_digest": n.input_sha256_le_f64,
+            "signal_digest": self.signal_digest,
             "selection": n.selection,
             "label": n.label,
             "synthetic": n.source.get("synthetic", False)
