@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
-import { comparison, clearComparison, exportRequest, undoComparison } from '../../lib/compareStore';
+import { canUndo, comparison, clearComparison, exportRequest, undoComparison } from '../../lib/compareStore';
 import { combinedSelection, editMembers, maskChoice, memberText } from '../../lib/compareGroups';
 import { selections, type Pending } from '../../lib/compareSelection';
 import type { ComparisonScan, GroupSource, RowRequest, RowResult } from '../../lib/compareTypes';
@@ -119,27 +119,85 @@ it('waits for a group check, records membership review and edits the same row at
   expect(get(comparison).rows[0].request.source).toEqual(row.request.source);
 });
 
-it('finishes the check of a group while a kept point is previewed', async () => {
+interface Held { request: RowRequest; signal?: AbortSignal; done: () => void; fail: (cause: unknown) => void }
+
+// A kept point of the first scan beside a group whose check has not come back.
+async function pendingGroup() {
   vi.mocked(api.getComparisonScan).mockImplementation(async id => ({
     scan: members.find(g => g.scan.id === id)!.scan, n_points: 12,
     points: [{ point_index: 0 }] as ComparisonScan['points'],
   }));
-  const held: { request: RowRequest; signal?: AbortSignal; done: () => void }[] = [];
-  vi.mocked(api.resolveComparisonRow).mockImplementation((request, signal) => new Promise(resolve => {
-    held.push({ request, signal, done: () => resolve(answer(request)) });
+  const held: Held[] = [];
+  vi.mocked(api.resolveComparisonRow).mockImplementation((request, signal) => new Promise((resolve, reject) => {
+    held.push({ request, signal, done: () => resolve(answer(request)), fail: reject });
   }));
-  render(Compare);
   await fireEvent.click(await screen.findByText('synthetic_detail_1',{selector:'.scan span'}));
   await fireEvent.click(await screen.findByRole('button',{name:'Point 0'}));
   await fireEvent.click(screen.getByLabelText('Select 3 scans'));
   await fireEvent.click(await screen.findByLabelText('Average scans'));
   await waitFor(() => expect(held.some(h => h.request.source.kind === 'group')).toBe(true));
+  const checks = () => held.filter(h => h.request.source.kind === 'group' && !h.signal?.aborted);
+  return { held, checks };
+}
+
+it('finishes the check of a group while a kept point is previewed', async () => {
+  render(Compare);
+  const { held, checks } = await pendingGroup();
   await fireEvent.click(screen.getByRole('button',{name:'Preview point 0 on sol 9000'}));
   await waitFor(() => expect(held.at(-1)!.request.source.kind).toBe('point'));
   held.filter(h => !h.signal?.aborted).forEach(h => h.done());
-  await waitFor(() => expect(held.filter(h => h.request.source.kind === 'group' && !h.signal?.aborted)).toHaveLength(1));
+  await waitFor(() => expect(checks()).toHaveLength(1));
   held.filter(h => !h.signal?.aborted).forEach(h => h.done());
   await waitFor(() => expect(screen.getByRole('button',{name:'Add 2'})).toBeEnabled());
+});
+
+it.each(['before','after'])('finishes the check of a group when a kept point is removed %s its preview', async when => {
+  render(Compare);
+  const { checks } = await pendingGroup();
+  if (when === 'after') await fireEvent.click(screen.getByRole('button',{name:'Preview point 0 on sol 9000'}));
+  await fireEvent.click(screen.getAllByRole('button',{name:'Remove selection for sol 9000'})[0]);
+  await waitFor(() => expect(checks()).toHaveLength(1));
+  checks()[0].done();
+  await waitFor(() => expect(screen.getByRole('button',{name:'Add 1'})).toBeEnabled());
+});
+
+it('finishes the check of a group when selecting all matching scans fails', async () => {
+  const held: Held[] = [];
+  render(Compare);
+  for (const name of ['synthetic_detail_1','synthetic_detail_2']) {
+    await fireEvent.click(await screen.findByText(name,{selector:'.scan span'}));
+    await fireEvent.click(await screen.findByRole('button',{name:'Scan average'}));
+  }
+  vi.mocked(api.resolveComparisonRow).mockImplementation((request, signal) => new Promise((resolve, reject) => {
+    held.push({ request, signal, done: () => resolve(answer(request)), fail: reject });
+  }));
+  await fireEvent.click(screen.getByLabelText('Average scans'));
+  await waitFor(() => expect(held).toHaveLength(1));
+  vi.mocked(api.getScans).mockRejectedValueOnce(new Error('Search unavailable'));
+  await fireEvent.click(screen.getByLabelText('Select 3 scans'));
+  await screen.findByText('Search unavailable');
+  const checks = held.filter(h => !h.signal?.aborted);
+  expect(checks).toHaveLength(1);
+  checks[0].done();
+  await waitFor(() => expect(screen.getByRole('button',{name:'Add 1'})).toBeEnabled());
+});
+
+it('ends the check of a group when the picker is canceled', async () => {
+  await groupDraft();
+  await screen.findByText('Check membership.');
+  await fireEvent.click(screen.getByRole('button',{name:'Add 1'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const before = get(comparison);
+  await fireEvent.click(screen.getByRole('button',{name:/Add spectra/}));
+  const { held, checks } = await pendingGroup();
+  await fireEvent.click(screen.getByRole('button',{name:'Preview point 0 on sol 9000'}));
+  await waitFor(() => expect(checks()).toHaveLength(1));
+  await fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  held.forEach(h => h.fail(new api.ApiError(403,'forbidden','Not available in this tier.')));
+  await new Promise(done => setTimeout(done));
+  expect(get(comparison)).toBe(before);
+  expect(get(canUndo)).toBe(true);
+  expect(held.every(h => h.signal?.aborted)).toBe(true);
 });
 
 it('keeps the comparison when an edited group is refused for an unavailable ancestor', async () => {

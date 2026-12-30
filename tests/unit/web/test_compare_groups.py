@@ -298,6 +298,8 @@ async def test_export_shares_a_displayed_scan_average_with_a_group(api):
             assert sum(node.kind == "scan" for node in nodes.values()) == 3
             assert nodes["groupA"].parents[0] == "scan"
             assert nodes["groupA"].steps[0].inputs == nodes["groupA"].parents
+            chain = nodes["groupA"].source["provenance"]["processing_chain"]
+            assert chain[0]["inputs"] == nodes["groupA"].parents
 
 
 @pytest.mark.asyncio
