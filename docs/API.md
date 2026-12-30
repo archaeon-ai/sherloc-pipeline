@@ -912,6 +912,9 @@ record, file, file and trace index, full source key or trace revision ID.
 160 printable characters. The default limit is 25 and the maximum is 100.
 Use `next_cursor` with the original query until it is null, including after an
 empty page. The cursor is specific to the release, policy, page size and filters.
+An empty page with a cursor means that its candidates may not be exported.
+The page in the browser reads at most 20 of them in a row before it hands over
+to **Next**.
 
 The comparison response projects the selected record, file and trace identities,
 sample, acquisition and processing evidence, native axis and intensity digests,

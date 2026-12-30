@@ -691,11 +691,14 @@ async function libraryRead<T>(release: string, path: string, signal: AbortSignal
   return response;
 }
 
+// One search reads at most this many pages without a permitted result.
+const EMPTY_PAGES = 20;
+
 export async function searchComparisonReferences(query: ReferenceQuery, signal: AbortSignal): Promise<ReferencePage> {
   let cursor = query.cursor;
   const seen = new Set<string>();
   // The bounded catalog page can be empty after the permission check.
-  while (true) {
+  for (let read = 1; ; read++) {
     if (cursor) seen.add(cursor);
     const path = buildQuery({ ...query, comparison:1, cursor });
     const page = await libraryRead<ReferencePage>(query.release_id,path,signal);
@@ -703,7 +706,7 @@ export async function searchComparisonReferences(query: ReferenceQuery, signal: 
         || (page.next_cursor && seen.has(page.next_cursor))) {
       throw new ApiError(409,'changed','Reference release unavailable.');
     }
-    if (page.items.length || !page.next_cursor) return page;
+    if (page.items.length || !page.next_cursor || read === EMPTY_PAGES) return page;
     cursor = page.next_cursor;
   }
 }

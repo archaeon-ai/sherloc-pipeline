@@ -61,6 +61,16 @@ it('continues through empty permitted pages with all filters and the original re
   }
 });
 
+it('hands back the cursor after 20 empty pages, and Next goes on from there',async () => {
+  let page=0;
+  transport.mockImplementation(()=>reply(++page <= 30 ? {items:[],next_cursor:'c'+page} : {items:[trace],next_cursor:null}));
+  const first=await searchComparisonReferences(query,signal());
+  expect(first).toEqual({items:[],next_cursor:'c20'});
+  expect(transport).toHaveBeenCalledTimes(20);
+  expect(await searchComparisonReferences({...query,cursor:'c20'},signal())).toEqual({items:[trace],next_cursor:null});
+  expect(new URLSearchParams(transport.mock.calls[20][0].split('?')[1]).get('cursor')).toBe('c20');
+});
+
 it('stops on a repeated cursor or a changed release during a request',async () => {
   transport.mockImplementation(()=>reply({items:[],next_cursor:'stuck'}));
   await expect(searchComparisonReferences(query,signal())).rejects.toMatchObject({status:409});

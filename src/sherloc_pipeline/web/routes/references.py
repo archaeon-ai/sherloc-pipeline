@@ -92,12 +92,11 @@ SEARCH_FIELDS = {"q", "instrument", "form", "role"}
 def comparison_request(request, allowed, search=False):
     """Existing reference clients retain their original request and response shape."""
     params = request.query_params
-    fields = {"comparison"} | (SEARCH_FIELDS if search else set())
-    if not request.app.state.feature_policy.comparison_enabled or not fields.intersection(params):
+    if not request.app.state.feature_policy.comparison_enabled or "comparison" not in params:
         reject_query(request, allowed)
         return False
-    reject_query(request, allowed | fields)
-    if params.get("comparison", "1") != "1" or any(len(params.getlist(k)) != 1 for k in params):
+    reject_query(request, allowed | {"comparison"} | (SEARCH_FIELDS if search else set()))
+    if params["comparison"] != "1" or any(len(params.getlist(k)) != 1 for k in params):
         raise HTTPException(422, "Invalid comparison reference query")
     return True
 
