@@ -191,6 +191,35 @@ describe('ScanBrowser fit status', () => {
     }
   });
 
+  it('requests each scan type as it is stored', async () => {
+    render(ScanBrowser);
+    await waitFor(() => expect(getScansMock).toHaveBeenCalledTimes(1));
+
+    const select = screen.getByLabelText('Scan Type') as HTMLSelectElement;
+    for (const [label, value] of [
+      ['Detail', 'detail'], ['Line', 'line'], ['HDR', 'HDR'], ['Survey', 'survey'],
+    ]) {
+      const option = [...select.options].find((o) => o.textContent?.trim() === label)!;
+      await fireEvent.change(select, { target: { value: option.value } });
+      await fireEvent.submit(screen.getByRole('button', { name: 'Filter' }).closest('form')!);
+      await waitFor(() => expect(getScansMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ scan_type: value }),
+      ));
+      expect(window.location.hash).toContain(`scan_type=${value}`);
+    }
+  });
+
+  it('reads the lower-case HDR filter of an earlier link', async () => {
+    window.history.replaceState(null, '', '#/?scan_type=hdr');
+    currentHash.set('#/?scan_type=hdr');
+    render(ScanBrowser);
+    await waitFor(() => expect(getScansMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scan_type: 'HDR' }),
+    ));
+    const select = screen.getByLabelText('Scan Type') as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent?.trim()).toBe('HDR');
+  });
+
   it('restores the fit-status filter from the hash', async () => {
     window.history.replaceState(null, '', '#/?has_fitted_peaks=false');
     currentHash.set('#/?has_fitted_peaks=false');

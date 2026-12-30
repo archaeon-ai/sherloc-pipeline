@@ -20,7 +20,7 @@ export interface ScanListItem {
   scan_id: string;
   n_points: number;
   scan_class: 'primary' | 'sub_scan' | 'composite';
-  scan_type: 'detail' | 'line' | 'hdr' | 'survey' | null;
+  scan_type: 'detail' | 'line' | 'HDR' | 'survey' | 'calibration' | null;
   target_type: 'mars_target' | 'cal_target' | 'engineering';
   processing_status: 'completed' | 'failed' | null;
   processed_at: string | null;
@@ -51,7 +51,7 @@ export interface ScanDetail {
   shots_per_point: number;
   laser_wavelength_nm: number;
   scan_class: 'primary' | 'sub_scan' | 'composite';
-  scan_type: 'detail' | 'line' | 'hdr' | 'survey' | null;
+  scan_type: 'detail' | 'line' | 'HDR' | 'survey' | 'calibration' | null;
   target_type: 'mars_target' | 'cal_target' | 'engineering';
   data_source: string;
   site_drive: string | null;

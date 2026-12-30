@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Scan Browser's "HDR" filter finds HDR scans.** The page asked for `hdr`, but the stored scan type
+  is `HDR`, so the list was always empty. Links saved with the old value work too.
 - **Opening a scan no longer writes to the database.** `GET /api/scans/{scan_id}/points`,
   `GET /api/map/layers/{scan_id}` and `POST /api/map/fit` stored the image coordinates they computed.
   They failed with a 500 on a read-only database, while another program held the write lock, and for
