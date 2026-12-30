@@ -120,6 +120,78 @@ class Node(Record):
     input_sha256_le_f64: SHA
 
 
+# The browser receives these settings with the analytical defaults. The renderer
+# receives the same server values independently of the requested overrides.
+ARTWORK = {
+    "science_mm": {"one_column": 90, "two_columns": 183},
+    "alternate_mm": {"alternate_one": 57, "alternate_two": 121, "alternate_three": 184},
+    "text_pt": 8.0,
+    "axes_width_pt": 0.5,
+    "trace_width_pt": 0.75,
+    "font_families": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+}
+
+
+class Artwork(Record):
+    preset: Literal[
+        "one_column", "two_columns", "alternate_one", "alternate_two", "alternate_three"
+    ] = "one_column"
+    width_mm: float | None = Field(default=None, ge=25, le=360)
+    height_mm: float | None = Field(default=None, ge=25, le=360)
+    text_pt: float | None = Field(default=None, ge=5, le=18)
+
+
+Label = Annotated[str, Field(min_length=1, max_length=160)]
+
+
+def check_label(text):
+    if text is not None and (not text.isprintable() or not text.strip()):
+        raise ValueError("Use a nonempty, printable label")
+
+
+class RowStyle(Record):
+    name: Label | None = None
+    color: Color | None = None
+    line: Literal["solid", "longdash", "dot", "dashdot"] | None = None
+    width_pt: float | None = Field(default=None, ge=0.3, le=3)
+
+    @model_validator(mode="after")
+    def label(self):
+        check_label(self.name)
+        return self
+
+
+class AxisOptions(Record):
+    visible: bool = True
+    title: Label | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    interval: Pos | None = None
+    numbers: bool | None = None
+    ticks: bool | None = None
+
+    @model_validator(mode="after")
+    def limits(self):
+        check_label(self.title)
+        if self.minimum is not None and self.maximum is not None and self.minimum >= self.maximum:
+            raise ValueError("Order the axis bounds from minimum to maximum")
+        return self
+
+
+class FigureOptions(Record):
+    """User choices, distinct from the resolved display after proof."""
+
+    styles: dict[Key, RowStyle] = Field(default_factory=dict, max_length=32)
+    x_axis: AxisOptions = Field(default_factory=AxisOptions)
+    y_axis: AxisOptions = Field(default_factory=AxisOptions)
+    reverse_x: bool = False
+    grid: Literal["off", "x", "y", "both"] = "off"
+    grid_line: Literal["solid", "dotted"] = "solid"
+    legend_position: Literal["off", "above", "below", "right"] = "below"
+    legend_content: Literal["auto", "numbers", "names", "names_and_path"] = "auto"
+    page: Artwork = Field(default_factory=Artwork)
+
+
 class Measurement(Record):
     left_index: Nonnegative
     right_index: Nonnegative
@@ -197,6 +269,8 @@ class Legend(Record):
     lines: list[list[LegendItem]]
     bottom_mm: float
     line_pitch_mm: Pos
+    line_heights_mm: list[Pos] = Field(default_factory=list)
+    left_mm: float | None = None
 
 
 class Page(Record):
@@ -216,6 +290,9 @@ class Page(Record):
 
 
 class Display(Record):
+    options: FigureOptions = Field(default_factory=FigureOptions)
+    annotation: str | None = None
+    caption: str = ""
     order: list[Key]
     active_id: Key
     mode: Literal["stack", "overlay"]
@@ -232,6 +309,8 @@ class Display(Record):
 
     @model_validator(mode="after")
     def transforms(self):
+        if self.options.styles.keys() - set(self.order):
+            raise ValueError("Unknown style row")
         match = self.peak_match
         if match and (
             match.participants != self.order

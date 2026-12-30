@@ -4,9 +4,17 @@ import math
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, computed_field, model_validator
 
-from sherloc_pipeline.models.comparison import SHA, Key, PeakMatch, Pos, Record
+from sherloc_pipeline.models.comparison import (
+    ARTWORK,
+    SHA,
+    FigureOptions,
+    Key,
+    PeakMatch,
+    Pos,
+    Record,
+)
 from sherloc_pipeline.models.interactive import (
     BaselineParamsSchema,
     DespikeParamsSchema,
@@ -181,6 +189,13 @@ class VerifiedRow(Record):
 
 
 class DisplaySettings(Record):
+    options: FigureOptions = Field(default_factory=FigureOptions)
+
+    @computed_field
+    @property
+    def artwork(self) -> dict:
+        return ARTWORK
+
     mode: Literal["stack", "overlay"] = "stack"
     manual_offsets: dict[RowKey, float] = Field(default_factory=dict, max_length=32)
     manual_scales: dict[RowKey, Pos] = Field(default_factory=dict, max_length=32)
@@ -212,6 +227,15 @@ class ExportRequest(Record):
             raise ValueError("Choose one spectral quantity")
         if (self.display.manual_offsets.keys() | self.display.manual_scales.keys()) - set(ids):
             raise ValueError("Unknown display row")
+        options = self.display.options
+        if options.styles.keys() - set(ids):
+            raise ValueError("Unknown style row")
+        if options.reverse_x and self.rows[0].request.recipe.region != "R1":
+            raise ValueError("Reverse X is available only for Raman shift")
+        if self.display.x_limits and (
+            options.x_axis.minimum is not None or options.x_axis.maximum is not None
+        ):
+            raise ValueError("Use one set of horizontal limits")
         match = self.display.peak_match
         if match:
             if self.display.manual_scales:

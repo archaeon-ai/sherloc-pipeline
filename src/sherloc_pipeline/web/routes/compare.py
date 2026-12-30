@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
-from sherloc_pipeline.models.comparison import Account
+from sherloc_pipeline.models.comparison import ARTWORK, Account
 from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikeParamsSchema
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
@@ -403,6 +403,7 @@ def comparison_row(request: Request, body: RowRequest):
         "schema_version": API_SCHEMA_VERSION,
         **result.response(body.revision),
         "defaults": {
+            "figure": ARTWORK,
             "modz": DespikeParamsSchema().model_dump(),
             "baseline": BaselineParamsSchema().model_dump(exclude_none=True),
         },

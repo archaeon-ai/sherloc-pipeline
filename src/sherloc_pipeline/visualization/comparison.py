@@ -6,6 +6,8 @@ import io
 import json
 import math
 import sys
+from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 import matplotlib as mpl
@@ -13,12 +15,8 @@ import numpy as np
 from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.textpath import TextToPath
+from matplotlib.backends.backend_agg import RendererAgg
 
-SCIENCE_WIDTHS_MM = {"one_column": 90, "two_columns": 183}
-SCIENCE_ALTERNATE_MM = (57, 121, 184)
-FONTS = ("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans")
-TEXT_PT, AXIS_PT, TRACE_PT = 8, 0.5, 0.75
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#000000")
 PATTERNS = ("solid", "longdash", "dashdot", "dot")
 STROKES = {
@@ -32,8 +30,8 @@ INK = "#1E293B"
 MM_PER_PT = 25.4 / 72
 
 
-def font_file():
-    for face in FONTS:
+def font_file(families):
+    for face in families:
         try:
             file = font_manager.findfont(face, fallback_to_default=False)
         except ValueError:
@@ -52,28 +50,69 @@ def fallback_fonts(file, text):
     return {"DejaVu Sans": hashlib.sha256(fallback.read_bytes()).hexdigest()}
 
 
-def axis(limits, label, unit, show):
-    raw = (limits[1] - limits[0]) / 6
+def bounds(defaults, options):
+    low = defaults[0] if options["minimum"] is None else options["minimum"]
+    high = defaults[1] if options["maximum"] is None else options["maximum"]
+    if not math.isfinite(high - low) or not low < high:
+        raise ValueError("Choose finite, distinct axis limits")
+    return [low, high]
+
+
+def ticks(limits, step):
+    """Use exact decimal multiples, including a tick exactly at a specified end."""
+    low, high = (Decimal(str(v)) for v in limits)
+    interval = Decimal(str(step))
+    first = math.ceil(low / interval)
+    last = math.floor(high / interval)
+    if last - first > 500:
+        raise ValueError("Too many ticks. Increase the interval.")
+    values = [i * interval for i in range(first, last + 1)]
+    places = max(0, -interval.normalize().as_tuple().exponent)
+    labels = [
+        format(v.normalize(), "E") if places > 9 or abs(v) >= 1e10 else format(v, f".{places}f")
+        for v in values
+    ]
+    result = [float(v) for v in values]
+    if len(result) != len(set(result)):
+        raise ValueError("The axis interval is too small to distinguish adjacent values")
+    return result, labels
+
+
+def default_step(span, previous=None):
+    raw = span / 6 if previous is None else previous
     if not math.isfinite(raw) or raw <= 0:
         raise ValueError("Choose finite, distinct axis limits")
-    power = 10 ** math.floor(math.log10(raw))
-    if not power or not math.isfinite(limits[0] / power):
-        raise ValueError("Choose finite, distinct axis limits")
-    step = next(n * power for n in (1, 2, 5, 10) if n * power >= raw)
-    ticks = [k * step for k in range(math.ceil(limits[0] / step), math.floor(limits[1] / step) + 1)]
-    precision = max(0, -math.floor(math.log10(step)))
+    power = 10.0 ** math.floor(math.log10(raw))
+    for factor in (1, 2, 5, 10, 20):
+        step = factor * power
+        if math.isfinite(step) and (step >= raw if previous is None else step > raw):
+            return step
+    raise ValueError("Choose a different axis interval")
+
+
+def axis(limits, label, unit, show, options, reverse=False, zoom=False):
+    explicit = zoom or options["minimum"] is not None or options["maximum"] is not None
+    step = options["interval"] or default_step(limits[1] - limits[0])
+    values, numbers = ticks(limits, step)
     return dict(
         limits=limits,
-        mode="auto",
-        direction="increasing",
-        label=label,
+        mode="explicit" if explicit else "auto",
+        direction="decreasing" if reverse else "increasing",
+        label=label if options["visible"] else "",
         unit=unit,
-        show_ticks=show,
-        show_numbers=show,
-        ticks=ticks,
-        numbers=[f"{v:.{precision}f}" for v in ticks],
+        show_ticks=show if options["ticks"] is None else options["ticks"],
+        show_numbers=show if options["numbers"] is None else options["numbers"],
+        ticks=values,
+        numbers=numbers,
         step=step,
     )
+
+
+def relative_luminance(color):
+    """Linear-light sRGB for contrast against the white page."""
+    rgb = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+    return sum(v * k for v, k in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
 
 
 def measure(curve, interval):
@@ -178,8 +217,10 @@ def stack(curves, settings):
         if x_limits:
             raise ValueError("A spectrum has no samples in the current range. Reset axes.")
         limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
-    if limits[0] >= limits[1]:
-        raise ValueError("An axis needs at least two distinct coordinates")
+    options = settings["options"]
+    limits = bounds(limits, options["x_axis"])
+    if any(not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves):
+        raise ValueError("A spectrum has no samples in the current range. Reset axes.")
     if not common_coverage(curves, limits):
         warnings.append("No common coverage")
     spans = []
@@ -208,123 +249,329 @@ def stack(curves, settings):
     automatic = [0.0] * len(curves)
     for i in range(len(curves) - 2, -1, -1):
         automatic[i] = automatic[i + 1] + spans[i + 1][1] - spans[i][0] + gap
-    bounds = []
+    placed = []
     for i, factor in enumerate(factors):
         adjusted = automatic[i] + factor["manual_offset"]
         if not all(math.isfinite(v + adjusted) for v in totals[i]):
             raise ValueError("Offset produces a nonfinite intensity")
         applied = 0.0 if overlay else adjusted
         factor.update(auto_offset=automatic[i], offset=applied)
-        bounds.append((spans[i][0] + applied, spans[i][1] + applied))
-    lo, hi = min(a for a, _ in bounds), max(b for _, b in bounds)
-    if not overlay and any(a <= d for (a, _), (_, d) in zip(bounds, bounds[1:])):
+        placed.append((spans[i][0] + applied, spans[i][1] + applied))
+    lo, hi = min(a for a, _ in placed), max(b for _, b in placed)
+    if not overlay and any(a <= d for (a, _), (_, d) in zip(placed, placed[1:])):
         warnings.append("Stacked spectra overlap or cross in the current range.")
     pad = 0.05 * (hi - lo or 1)
-    return limits, [lo - pad, hi + pad], gap, factors, warnings
+    vertical = bounds([lo - pad, hi + pad], options["y_axis"])
+    for c, (a, b), factor in zip(curves, placed, factors, strict=True):
+        if b < vertical[0] or a > vertical[1]:
+            raise ValueError(f"{c['label']}: No samples in the current intensity range")
+        if a < vertical[0] or b > vertical[1]:
+            warnings.append(f"{c['label']}: Intensity cropped")
+            if c.get("fit_y") is not None:
+                supported = [
+                    y * factor["scale"] + factor["offset"]
+                    for x, y in zip(c["x"], c["fit_y"], strict=True)
+                    if y is not None and limits[0] <= x <= limits[1]
+                ]
+                if supported and not any(vertical[0] <= y <= vertical[1] for y in supported):
+                    warnings.append(f"{c['label']}: Fit outside the current intensity range")
+                elif any(not vertical[0] <= y <= vertical[1] for y in supported):
+                    warnings.append(f"{c['label']}: Fit cropped")
+    return limits, vertical, gap, factors, warnings
 
 
-def layout(curves, settings):
+def line_styles(curves, factors, settings, warnings):
+    """Keep each automatic slot stable after reordering and inside an overlay."""
+    overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    font, file = font_file()
-    fallback = fallback_fonts(file, "cm⁻¹" + "".join(c["label"] for c in curves))
-    width = SCIENCE_WIDTHS_MM["one_column"]
-    xlim, ylim, gap, factors, warnings = stack(curves, settings)
-    xunit = curves[0]["x_unit"]
-    xaxis = axis(xlim, "Wavelength (nm)" if xunit == "nm" else "Raman shift (cm⁻¹)", xunit, True)
-    if settings["x_limits"]:
-        xaxis["mode"] = "explicit"
+    names = [(overrides.get(c["id"], {}).get("name") or c["label"]).strip() for c in curves]
+    counts = Counter(names)
+    seen = set()
     rows = []
-    lines = [[]]
-    used = 0.0
-    text_path = TextToPath()
-    prop = font_manager.FontProperties(fname=str(file), size=TEXT_PT)
-    numbered = len(curves) >= 3
-    n_fits = sum(c.get("fit_y") is not None for c in curves)
-    key_depth = 1
-    for i, (curve, factor) in enumerate(zip(curves, factors, strict=True)):
-        label = curve["label"]
-        bounds = curve["baseline_bounds"]
+    for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
+        choice = overrides.get(curve["id"], {})
         slot = curve["palette_slot"]
         block, position = divmod(slot, len(COLORS))
         pattern = (block + position if overlay else block) % len(PATTERNS)
+        if counts[name] > 1 and not choice.get("name"):
+            name += f" · {slot + 1}"
+        color = (choice.get("color") or COLORS[position]).upper()
+        line = choice.get("line") or PATTERNS[pattern]
+        if 1.05 / (relative_luminance(color) + 0.05) < 3:
+            warnings.append(f"{name}: Low contrast against white")
+        if (color, line) in seen:
+            warnings.append(f"{name}: Repeated color and line pattern")
+        seen.add((color, line))
         rows.append(
             dict(
                 id=curve["id"],
                 order=i + 1,
-                label=label,
-                color=COLORS[slot % len(COLORS)],
-                color_mode="auto",
-                line=PATTERNS[pattern],
-                line_mode="auto",
+                label=name,
+                color=color,
+                color_mode="manual" if choice.get("color") else "auto",
+                line=line,
+                line_mode="manual" if choice.get("line") else "auto",
                 palette_slot=slot,
-                width_pt=TRACE_PT,
+                width_pt=choice.get("width_pt") or settings["artwork"]["trace_width_pt"],
                 **factor,
                 keep_own_settings=curve["keep_own_settings"],
             )
         )
-        text = f"{i + 1}  {label}" if numbered else label
-        if bounds and (xlim[0] < bounds[0] or xlim[1] > bounds[1]):
-            text += f"\nbase {bounds[0]:g}–{bounds[1]:g} cm⁻¹"
-            key_depth = 2
-        entries = [("-signal", text)]
-        if curve.get("fit_y") is not None:
-            prefix = f"{i + 1}  " if n_fits > 1 else ""
-            entries.append(("-fit", prefix + curve["fit_domain"].capitalize() + " fit"))
-        for suffix, entry in entries:
-            length = (
-                max(
-                    text_path.get_text_width_height_descent(part, prop, False)[0]
-                    for part in entry.splitlines()
+    if len({s["label"] for s in rows}) != len(rows):
+        raise ValueError("Choose a unique name for each spectrum")
+    if overlay and len(curves) > 20:
+        warnings.append("More than 20 spectra. Consider Stack.")
+    return rows
+
+
+def names_and_paths(curves, rows, xlim, options, warnings):
+    visible = options["legend_position"] != "off"
+    numbered = len(rows) >= 3
+    fits = sum(c.get("fit_y") is not None for c in curves)
+    content = options["legend_content"]
+    if content == "auto":
+        content = "names"
+    unlike = len({c["y_unit"] for c in curves}) > 1
+    caption = []
+    groups = []
+    for i, (c, row) in enumerate(zip(curves, rows, strict=True), 1):
+        label = row["label"]
+        name = label + (f" ({c['y_unit']})" if unlike else "")
+        text = f"{i}  {name}" if numbered else name
+        if content == "numbers":
+            text = str(i)
+        elif content == "names_and_path" and c.get("path"):
+            text += "\n" + " → ".join(c["path"])
+        support = c["baseline_bounds"]
+        note = ""
+        if support and (xlim[0] < support[0] or xlim[1] > support[1]):
+            note = f"base {support[0]:g}–{support[1]:g} cm⁻¹"
+            text += "\n" + note
+        caption.append(f"{i}  {name}" + (" · " + note if note else ""))
+        entries = [(c["id"] + "-signal", text)]
+        if c.get("fit_y") is not None:
+            prefix = f"{i}  " if fits > 1 else ""
+            entries.append((c["id"] + "-fit", prefix + c["fit_domain"].capitalize() + " fit"))
+        if visible:
+            groups.append(entries)
+    if fits > 1 and (options.get("mode") == "overlay" or any("overlap" in w for w in warnings)):
+        warnings.append("Overlapping fits may be difficult to distinguish.")
+    return groups, content, "\n".join(caption)
+
+
+def measure_text(font, fallback, text_pt):
+    renderer = RendererAgg(1, 1, 144)
+    prop = font_manager.FontProperties(family=[font, *fallback], size=text_pt)
+
+    def width(text):
+        return renderer.get_text_width_height_descent(text, prop, False)[0] * 25.4 / 144
+
+    return width
+
+
+def wrap_label(text, width, available):
+    parts = []
+    for paragraph in text.splitlines():
+        if width(paragraph) <= available:
+            parts.append(paragraph)
+            continue
+        current = ""
+        for word in paragraph.split():
+            if width(word) > available:
+                raise ValueError(
+                    "Legend name exceeds the page width. Use a shorter name or a wider page."
                 )
-                + 2.35 * TEXT_PT
-            ) * MM_PER_PT
-            spacing = 1.25 * TEXT_PT * MM_PER_PT if used else 0
-            if length > width - 5:
-                raise ValueError("Legend name exceeds the page width")
-            if used + length + spacing > width - 5:
+            joined = (current + " " + word).strip()
+            if width(joined) > available:
+                parts.append(current)
+                current = word
+            else:
+                current = joined
+        parts.append(current)
+    return "\n".join(parts)
+
+
+def legend_lines(groups, position, page_width, size, width):
+    """Pack a source and its fit together whenever the pair fits on one line."""
+    em = MM_PER_PT * size
+    swatch, space = 2.35 * em, 1.25 * em
+    right = position == "right"
+    usable = min(page_width * 0.41, page_width - 29) if right else page_width - 6
+    lines, heights = [], []
+    used = widest = 0
+    pitch = 4.5 * size / 7
+    for group in groups:
+        items = []
+        for artist, name in group:
+            text = wrap_label(name, width, usable - swatch - 0.4)
+            pieces = text.splitlines()
+            length = max(width(v) for v in pieces) + swatch + 0.4
+            items.append(({"artist": artist, "text": text}, length, len(pieces) * pitch))
+        group_size = sum(item[1] for item in items) + space * (len(items) - 1)
+        if used and group_size <= usable and used + space + group_size > usable:
+            used = 0
+        for item, length, height in items:
+            if right or not used or used + space + length > usable:
                 lines.append([])
-                used = spacing = 0
-            lines[-1].append({"artist": curve["id"] + suffix, "text": entry})
-            used += length + spacing
-    normal_pitch = 4.5 * TEXT_PT / 7
-    pitch = normal_pitch * key_depth
-    height = (
-        76
-        + (0 if overlay else 10 * max(0, len(curves) - 5))
-        + normal_pitch * max(0, key_depth * len(lines) - 2)
+                heights.append(0)
+                used = 0
+            lines[-1].append(item)
+            used += (space if used else 0) + length
+            widest = max(widest, used)
+            heights[-1] = max(heights[-1], height)
+    return dict(
+        visible=position != "off",
+        position=position if position != "off" else "below",
+        lines=lines,
+        line_heights_mm=heights,
+        line_pitch_mm=pitch,
+        bottom_mm=2.0,
+        left_mm=page_width - 2.5 - widest if right else None,
     )
+
+
+def fit_ticks(spec, choice, length, size, width, horizontal):
+    if not spec["show_numbers"] or len(spec["ticks"]) < 2:
+        return False
+    extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
+    needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    spacing = length * spec["step"] / (spec["limits"][1] - spec["limits"][0])
+    if spacing >= needed:
+        return False
+    if choice["interval"] is not None:
+        raise ValueError("Tick labels overlap. Increase the interval or page size.")
+    spec["step"] = default_step(spec["limits"][1] - spec["limits"][0], spec["step"])
+    spec["ticks"], spec["numbers"] = ticks(spec["limits"], spec["step"])
+    return True
+
+
+def fit_page(
+    options, page_width, text_pt, width, axes, legend, numbered, annotation, count, overlay
+):
+    em = MM_PER_PT * text_pt
+    pitch = legend["line_pitch_mm"]
+    key_height = sum(legend["line_heights_mm"])
+    right_key = legend["position"] == "right"
+    above = legend["position"] == "above"
+    base = 76 + (0 if overlay else 10 * max(0, count - 5))
+    default_height = (
+        max(base, key_height + 6) if right_key else base + max(0, key_height - 2 * pitch)
+    )
+    height = options["page"]["height_mm"] or default_height
     if height > 360:
-        raise ValueError("Stack exceeds 360 mm. Select fewer rows.")
+        raise ValueError("Figure exceeds 360 mm. Select fewer spectra or shorten the key.")
+    if right_key:
+        legend["bottom_mm"] = (height - key_height) / 2
+    elif above:
+        legend["bottom_mm"] = height - key_height - 1.5 - (pitch if annotation else 0)
+    x, y = axes["x"], axes["y"]
+
+    def label_margin(spec, vertical=False):
+        space = 2 + (1.4 * em + 1.4 if spec["label"] else 0)
+        if spec["show_ticks"]:
+            space += 1
+        if spec["show_numbers"]:
+            space += 1.2 + (
+                max((width(v) for v in spec["numbers"]), default=0) if vertical else 1.2 * em
+            )
+        return space
+
+    for _ in range(12):
+        x_edge = 1.6 + (
+            max((width(v) for v in x["numbers"]), default=0) / 2 if x["show_numbers"] else 0
+        )
+        left = max(label_margin(y, True), x_edge)
+        bottom = label_margin(x) + (key_height if not above and not right_key else 0)
+        right = max((0.025 * page_width + 1.4 * em + 1.5) if numbered else 3, x_edge)
+        if right_key:
+            right += page_width - legend["left_mm"]
+        top = 2 + em * 0.6 + (key_height if above else 0) + (pitch if annotation else 0)
+        available_w, available_h = page_width - left - right, height - bottom - top
+        if min(available_w, available_h) < 12 or legend["bottom_mm"] < 1:
+            raise ValueError(
+                "Insufficient space for the plot. Increase page size or shorten the key."
+            )
+        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True):
+            continue
+        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False):
+            continue
+        if width(x["label"]) > available_w:
+            raise ValueError("X label exceeds the plot width")
+        if width(y["label"]) > available_h + 2:
+            raise ValueError("Y label exceeds the plot height")
+        return height, [left, bottom, right, top]
+    raise ValueError("Tick labels overlap. Increase the page size.")
+
+
+def layout(curves, settings):
+    options, defaults = settings["options"], settings["artwork"]
+    artwork = options["page"]
+    widths = {**defaults["science_mm"], **defaults["alternate_mm"]}
+    page_width = artwork["width_mm"] or widths[artwork["preset"]]
+    text_pt = artwork["text_pt"] or defaults["text_pt"]
+    overlay = settings["mode"] == "overlay"
+    xlim, ylim, gap, factors, warnings = stack(curves, settings)
+    xunit = curves[0]["x_unit"]
+    nm = xunit == "nm"
+    if nm and options["reverse_x"]:
+        raise ValueError("Reverse X is available only for Raman shift")
+    xo, yo = options["x_axis"], options["y_axis"]
+    horizontal = xo["title"] or ("Wavelength" if nm else "Raman shift")
+    x_label = horizontal + (" (nm)" if nm else " (cm⁻¹)")
     units = {c["y_unit"] for c in curves}
     comparable = len(units) == 1 and not units.intersection({"other", "unknown"})
     unit = curves[0]["y_unit"] if comparable else "source units"
     scaled = any(f["scale_source"] != "native" for f in factors)
     if scaled:
-        title = "Relative intensity" if overlay else "Relative intensity (offset)"
+        title = (yo["title"] or "Relative intensity") + ("" if overlay else " (offset)")
         unit = "relative"
     else:
-        title = f"Intensity ({unit})" if overlay else f"Intensity ({unit}, offset)"
-    yaxis = axis(ylim, title, unit, overlay and comparable)
-    numbered_rows = numbered and not overlay
-    plot_height = height - 16 - pitch * len(lines)
-    if numbered_rows:
+        title = (yo["title"] or "Intensity") + (f" ({unit})" if overlay else f" ({unit}, offset)")
+    axes = {
+        "x": axis(xlim, x_label, xunit, True, xo, options["reverse_x"], bool(settings["x_limits"])),
+        "y": axis(ylim, title, unit, overlay and comparable, yo),
+    }
+    rows = line_styles(curves, factors, settings, warnings)
+    groups, content, caption = names_and_paths(
+        curves, rows, xlim, {**options, "mode": settings["mode"]}, warnings
+    )
+    labels = "".join(text for group in groups for _, text in group).replace("\n", "")
+    synthetic = any(c.get("synthetic") for c in curves)
+    annotation = "Synthetic sample" if synthetic and "synthetic" not in labels.lower() else None
+    font, file = font_file(defaults["font_families"])
+    fallback = fallback_fonts(file, labels + axes["x"]["label"] + axes["y"]["label"])
+    width = measure_text(font, fallback, text_pt)
+    legend = legend_lines(groups, options["legend_position"], page_width, text_pt, width)
+    numbered = len(curves) >= 3 and legend["visible"] and not overlay
+    height, margins = fit_page(
+        options,
+        page_width,
+        text_pt,
+        width,
+        axes,
+        legend,
+        numbered,
+        annotation,
+        len(curves),
+        overlay,
+    )
+    if numbered:
+        plot_height = height - margins[1] - margins[3]
         centers = []
         for c, f in zip(curves, factors, strict=True):
             ys = [v for x, v in zip(c["x"], c["y"], strict=True) if xlim[0] <= x <= xlim[1]]
-            centers.append(float(np.median(ys)) * f["scale"] + f["offset"])
+            y = float(np.median(ys)) * f["scale"] + f["offset"]
+            centers.append((y - ylim[0]) * plot_height / (ylim[1] - ylim[0]))
         centers.sort()
-        numbered_rows = all(
-            (b - a) * plot_height / (ylim[1] - ylim[0]) > TEXT_PT * MM_PER_PT
-            for a, b in zip(centers, centers[1:])
+        numbered = (
+            centers[0] >= 0
+            and centers[-1] <= plot_height
+            and all(b - a > text_pt * MM_PER_PT for a, b in zip(centers, centers[1:]))
         )
-    left_margin = 8
-    if yaxis["show_numbers"]:
-        left_margin += 2 + MM_PER_PT * max(
-            (text_path.get_text_width_height_descent(s, prop, False)[0] for s in yaxis["numbers"]),
-            default=0,
-        )
-        if left_margin > width - 25:
-            raise ValueError("Axis numbers exceed the page width")
+    legend.update(row_numbers=numbered, content=content)
+    statement = (
+        "Overlaid spectra." if overlay else "Stacked spectra."
+    ) + " Factors and offsets apply only to plotted values."
     return dict(
         order=[c["id"] for c in curves],
         active_id=settings["active_id"],
@@ -333,30 +580,27 @@ def layout(curves, settings):
         gap_fraction=0.2,
         mode=settings["mode"],
         peak_match=settings["peak_match"],
-        warnings=warnings,
-        axes={
-            "x": xaxis,
-            "y": yaxis,
-        },
-        grid=dict(mode="off", line="solid", color="#CBD5E1", width_pt=AXIS_PT),
-        legend=dict(
-            visible=True,
-            position="below",
-            content="names",
-            lines=lines,
-            row_numbers=numbered_rows,
-            bottom_mm=2,
-            line_pitch_mm=pitch,
+        options=options,
+        warnings=list(dict.fromkeys(warnings)),
+        annotation=annotation,
+        caption=statement + "\n" + caption,
+        axes=axes,
+        grid=dict(
+            mode=options["grid"],
+            line=options["grid_line"],
+            color="#CBD5E1",
+            width_pt=defaults["axes_width_pt"],
         ),
-        fit_style=dict(color=INK, width_pt=TRACE_PT, line="shortdash"),
+        legend=legend,
+        fit_style=dict(color=INK, width_pt=defaults["trace_width_pt"], line="shortdash"),
         page=dict(
-            width_mm=width,
+            width_mm=page_width,
             height_mm=height,
-            height_mode="auto",
-            margins_lbrt_mm=[left_margin, 13 + pitch * len(lines), 7 if numbered_rows else 4, 3],
-            axes_width_pt=AXIS_PT,
+            height_mode="explicit" if artwork["height_mm"] is not None else "auto",
+            margins_lbrt_mm=margins,
+            axes_width_pt=defaults["axes_width_pt"],
             tick_length_pt=2.6,
-            text_pt=TEXT_PT,
+            text_pt=text_pt,
             font=font,
             fallback_fonts=fallback,
             font_sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
@@ -365,6 +609,23 @@ def layout(curves, settings):
             color_space="RGB",
         ),
     )
+
+
+def verify_layout(fig):
+    """Check actual text and key bounds after drawing at physical size."""
+    renderer = fig.canvas.get_renderer()
+    boxes = [a.get_tightbbox(renderer) for a in fig.axes]
+    boxes.extend(item.get_window_extent(renderer) for item in [*fig.legends, *fig.texts])
+    for i, box in enumerate(boxes):
+        if (
+            box.x0 < -0.1
+            or box.y0 < -0.1
+            or box.x1 > fig.bbox.x1 + 0.1
+            or box.y1 > fig.bbox.y1 + 0.1
+        ):
+            raise ValueError("A label is clipped. Increase page size or shorten a label.")
+        if any(box.overlaps(other) for other in boxes[:i]):
+            raise ValueError("The plot and key overlap. Increase page size or shorten a label.")
 
 
 def draw(display, curves):
@@ -381,7 +642,10 @@ def draw(display, curves):
         getattr(ax, "set_" + dim + "ticks")(
             spec["ticks"], spec["numbers"] if spec["show_numbers"] else []
         )
-        getattr(ax, "set_" + dim + "lim")(*spec["limits"])
+        limits = spec["limits"]
+        getattr(ax, "set_" + dim + "lim")(
+            *(limits[::-1] if spec["direction"] == "decreasing" else limits)
+        )
         ax.tick_params(
             axis=dim,
             direction="out",
@@ -393,6 +657,28 @@ def draw(display, curves):
         )
         getattr(ax, "set_" + dim + "label")(
             spec["label"], color=page["ink"], fontsize=page["text_pt"], labelpad=3.4
+        )
+    grid = display["grid"]
+    ax.set_axisbelow(True)
+    if grid["mode"] != "off":
+        ax.grid(
+            True,
+            axis=grid["mode"],
+            which="major",
+            linewidth=grid["width_pt"],
+            color=grid["color"],
+            linestyle=STROKES["dot"] if grid["line"] == "dotted" else "-",
+        )
+    annotation = display.get("annotation")
+    if annotation:
+        fig.text(
+            0.5,
+            1 - 1.5 / h,
+            annotation,
+            ha="center",
+            va="top",
+            fontsize=page["text_pt"],
+            color=page["ink"],
         )
     artists = {}
     legend = display["legend"]
@@ -439,15 +725,17 @@ def draw(display, curves):
                 color=page["ink"],
             )
     origin = legend["bottom_mm"]
-    for line in reversed(legend["lines"]):
+    line_heights = legend.get("line_heights_mm") or [legend["line_pitch_mm"]] * len(legend["lines"])
+    for line, pitch in reversed(list(zip(legend["lines"], line_heights, strict=True))):
+        on_right = legend["position"] == "right"
         fig.legend(
             [artists[item["artist"]] for item in line],
             [item["text"] for item in line],
-            loc="lower center",
+            loc="lower left" if on_right else "lower center",
             ncol=len(line),
             frameon=False,
             fontsize=page["text_pt"],
-            bbox_to_anchor=(0.5, origin / h),
+            bbox_to_anchor=(legend["left_mm"] / w if on_right else 0.5, origin / h),
             borderpad=0,
             borderaxespad=0,
             handlelength=1.85,
@@ -455,8 +743,9 @@ def draw(display, curves):
             columnspacing=1.25,
             labelcolor=page["ink"],
         )
-        origin += legend["line_pitch_mm"]
+        origin += pitch
     fig.canvas.draw()
+    verify_layout(fig)
     return fig
 
 
