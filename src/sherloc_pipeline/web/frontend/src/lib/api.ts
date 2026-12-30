@@ -153,7 +153,18 @@ async function fetchJson<T>(
       const notice = { message: `Server busy, retrying in ${delay} s` };
       processingNotice.set(notice);
       try {
-        await new Promise<void>(resolve => setTimeout(resolve, delay * 1000));
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort',finish);
+            resolve();
+          };
+          const timer = setTimeout(finish,delay * 1000);
+          if (path.startsWith('/compare/')) {
+            signal.addEventListener('abort',finish,{ once:true });
+            if (signal.aborted) finish();
+          }
+        });
         if (generation !== sessionGeneration) throw new AuthRequiredError();
         signal.throwIfAborted();
         res = await request();
@@ -177,7 +188,9 @@ async function fetchJson<T>(
       }
       throw new ApiError(res.status, errorClass, detail);
     }
-    const data = responseType === 'blob' ? await res.blob() : await res.json();
+    const data = responseType === 'blob'
+      ? { status: res.status, length: res.headers.get('Content-Length'), blob: await res.blob() }
+      : await res.json();
     if (generation !== sessionGeneration) throw new AuthRequiredError();
     return data;
   }, init?.signal);
@@ -632,8 +645,49 @@ export function proofComparison(body: ExportRequest, signal: AbortSignal) {
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
-export function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
-  return comparisonRequest<Blob>('export', signal, {
-    ...body, mode: 'download', expected_proof_digest: digest,
-  }, 'blob');
+// The end record must close the file, its directory must name exactly these entries, and the
+// entries must fill the file one after the other, each with its bytes and a header of its own that
+// states the same checksum and sizes.
+async function holdsEntries(file: Blob, names: string[]) {
+  if (file.size < 22) return false;
+  const read = async (from: number, size: number) => new DataView(await file.slice(from, from + size).arrayBuffer());
+  const nameAt = (view: DataView, at: number, size: number) =>
+    new TextDecoder().decode(new Uint8Array(view.buffer).slice(at, at + size));
+  const end = await read(file.size - 22, 22);
+  const count = end.getUint16(10, true);
+  const length = end.getUint32(12, true);
+  const start = end.getUint32(16, true);
+  if (end.getUint32(0, true) !== 0x06054b50 || start + length !== file.size - 22) return false;
+  const directory = await read(start, length);
+  const found: string[] = [];
+  let at = 0;
+  let next = 0;
+  while (at + 46 <= length && directory.getUint32(at, true) === 0x02014b50) {
+    const size = directory.getUint16(at + 28, true);
+    const name = nameAt(directory, at + 46, size);
+    if (directory.getUint32(at + 42, true) !== next || next + 30 + size > start) return false;
+    const local = await read(next, 30 + size);
+    if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(26, true) !== size
+      || nameAt(local, 30, size) !== name || [20, 24].some(i => !directory.getUint32(at + i, true))
+      || [0, 4, 8].some(i => local.getUint32(14 + i, true) !== directory.getUint32(at + 16 + i, true))) return false;
+    next += 30 + size + local.getUint16(28, true) + directory.getUint32(at + 20, true);
+    found.push(name);
+    at += 46 + size + directory.getUint16(at + 30, true) + directory.getUint16(at + 32, true);
+  }
+  return at === length && next === start && found.length === count
+    && JSON.stringify(found.sort()) === JSON.stringify([...names].sort());
+}
+
+export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
+  const reply = await comparisonRequest<{ status: number; length: string | null; blob: Blob }>(
+    'export', signal, { ...body, mode: 'download', expected_proof_digest: digest }, 'blob',
+  );
+  const file = reply.blob;
+  const names = ['spectra.csv', 'metadata.json', ...body.outputs.map(o => 'figure.' + o.format)];
+  if (reply.status !== 200 || file.type.split(';')[0] !== 'application/zip'
+    || (reply.length !== null && Number(reply.length) !== file.size)
+    || !await holdsEntries(file, names)) {
+    throw new ApiError(502,'incomplete_export','Incomplete comparison download.');
+  }
+  return file;
 }

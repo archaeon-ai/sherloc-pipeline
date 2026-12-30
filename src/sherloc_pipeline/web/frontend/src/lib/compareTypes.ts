@@ -236,6 +236,21 @@ export interface ComparisonRow {
   scan: ComparisonScan['scan'];
 }
 
+export type FigureKind = 'png' | 'svg' | 'pdf' | 'eps' | 'tiff';
+
+export type FigureOutput =
+  | { format: 'png' | 'tiff'; dpi: number }
+  | { format: 'svg' | 'pdf' | 'eps'; dpi?: never };
+
+export interface PrintedFile {
+  filename: string;
+  format: FigureKind;
+  dpi: number | null;
+  pixels: Bounds | null;
+  width_mm: number;
+  height_mm: number;
+}
+
 export interface ExportRequest {
   revision: number;
   rows: { request: RowRequest; result_digest: string }[];
@@ -250,7 +265,7 @@ export interface ExportRequest {
     keep_own_settings: string[];
     x_limits?: Bounds;
   };
-  outputs: { format: 'svg' }[];
+  outputs: FigureOutput[];
 }
 
 export interface Proof {
@@ -262,8 +277,13 @@ export interface Proof {
       width_mm: number; height_mm: number; font: string;
       fallback_fonts: Record<string, string>; text_pt: number; axes_width_pt: number;
     };
-    rows: { id: string; label: string; offset: number; width_pt: number }[];
+    rows: { id: string; label: string; offset: number; width_pt: number; scale?: number; color?: string }[];
+    axes?: { x: { limits: Bounds; unit: string }; y: { limits: Bounds; unit: string } };
+    mode?: DisplayMode;
+    peak_match?: Match | null;
   };
-  preview_svg: string;
+  preview_png?: string;
+  preview_svg?: string | null;
+  outputs?: PrintedFile[];
   warnings: string[];
 }

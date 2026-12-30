@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -118,6 +119,14 @@ class Node(Record):
         description="Null for inputs used only to calculate a visible row"
     )
     input_sha256_le_f64: SHA
+    columns_sha256: SHA | None = Field(
+        description=(
+            "SHA-256 over channel, wavelength_nm, raman_shift_cm_1, despiked_y, background_scaled, "
+            "after_background, baseline, fit_line, fit_y and residual in that order: one uint8 "
+            "validity flag per sample, then the defined values as little-endian float64, in "
+            "native order. Set in every written document."
+        )
+    )
 
 
 # The browser receives these settings with the analytical defaults. The renderer
@@ -284,6 +293,7 @@ class Page(Record):
     text_pt: Pos
     font: str
     font_sha256: SHA
+    font_metrics: Provenance
     fallback_fonts: dict[str, SHA] = Field(default_factory=dict)
     ink: Color
     paper: Color
@@ -348,6 +358,21 @@ class Output(Record):
     dpi: Annotated[int, Field(ge=72, le=1200)] | None
     pixels: Annotated[list[Positive], Field(min_length=2, max_length=2)] | None
 
+    @model_validator(mode="after")
+    def check_size(self):
+        if self.filename != f"figure.{self.format}":
+            raise ValueError("Unexpected output filename")
+        if self.format in ("png", "tiff"):
+            if self.dpi is None or self.pixels != [
+                int(length * self.dpi / 25.4 + 0.5) for length in (self.width_mm, self.height_mm)
+            ]:
+                raise ValueError("Raster size does not match its page and density")
+            if self.pixels[0] * self.pixels[1] > 64_000_000:
+                raise ValueError("Raster exceeds 64 megapixels")
+        elif self.dpi is not None or self.pixels is not None:
+            raise ValueError("Vector output cannot specify a pixel size")
+        return self
+
 
 class Notes(Record):
     synthetic: bool
@@ -383,6 +408,19 @@ class Comparison(Record):
     def graph(self):
         if self.csv.columns != CSV_FIELDS:
             raise ValueError("Unexpected comparison CSV header")
+        if len({o.format for o in self.outputs}) != len(self.outputs) or any(
+            o.width_mm != self.display.page.width_mm or o.height_mm != self.display.page.height_mm
+            for o in self.outputs
+        ):
+            raise ValueError("Invalid output list or inconsistent page sizes")
+        if any(len(n.parents) != len(set(n.parents)) for n in self.nodes):
+            raise ValueError("Duplicate input node")
+        started, completed, created = map(
+            datetime.fromisoformat,
+            (self.analysis_started_utc, self.analysis_completed_utc, self.created_utc),
+        )
+        if not started <= completed <= created:
+            raise ValueError("Inconsistent UTC analysis times")
         ids = set()
         for n in self.nodes:
             if n.id in ids or not set(n.parents) <= ids:

@@ -768,6 +768,106 @@ On a database held at a revision before those columns were added (the public tie
 `b7e4f3a9c1d2`), the route selects only the columns the table has; `unavailable_fields` lists the
 missing ones, which are null in every band. At the current head it is empty.
 
+## Web HTTP API — Compare spectra
+
+Compare is read-only and disabled by default. An authorized configuration reports
+`capabilities.comparison` only when enabled. Scan access and selection use the same
+permissions as the single-scan views. A comparison has no server identifier or saved
+job. Its document is the `metadata.json` in the download.
+
+| Request | Result |
+|---|---|
+| `GET /api/compare/scans/{scan_id}` | Authorized scan and ordered point metadata without coordinates or image probes. Use the actual point indices, which may start at zero and have gaps. |
+| `POST /api/compare/row` | Re-resolved native samples, the applied steps, warnings, provenance, defaults and source and result digests for one selector and recipe. |
+| `POST /api/compare/export` | A proof or a complete ZIP of the reviewed comparison. Both modes recheck access and inputs. |
+
+A row has a client-assigned `row_id`, integer `revision`, `source` and `recipe`.
+Use a point with its index, a complete scan, a subset with explicit point indices,
+or a group of whole scans. An all-points group has a single averaging method.
+A mean of scan averages uses one reduction per scan followed by one mean.
+For unequal exposures, per-shot means use shot weights. Median and trimmed
+mean use individual per-shot values with equal weights. The largest count is
+the reference exposure. Combinations with no recorded counts use stored
+intensities and require manual background scaling.
+
+Send the returned `source_digest` as `expected_source_digest` for replay.
+A fit uses the committed row's `result_digest` as `expected_input_digest`.
+Use `expected_native_digest` to check the underlying acquisition across
+preparation changes. The selection and operations are explicit in the request.
+The server accepts no spectrum arrays, file locations or account fields.
+
+### Proof and download
+
+Include `revision`, ordered `rows` containing each `request` and `result_digest`,
+the `display` settings and an `outputs` list. The default output list is
+
+```json
+[{"format":"png","dpi":600},{"format":"svg"},{"format":"pdf"}]
+```
+
+EPS and TIFF are also available. Choose each format at most once. PNG and TIFF
+require integer dpi from 72 to 1200. Vector formats omit density. Raster dimensions
+are rounded once to the nearest pixel. TIFF uses LZW compression. SVG preserves
+editable text. PDF and EPS embed TrueType fonts. The physical page is RGB on white.
+The proof reports actual typefaces, including fallbacks, and the measured layout.
+
+Submit `mode: "proof"` and inspect the PNG preview, output sizes, warnings and
+account. The provider-qualified subject in the proof will be in the metadata.
+Only the figures and spectra belong in a publication. Review the metadata for
+identifying fields before sharing the full archive. Grayscale preview has no
+effect on the file colors. To download, resend the same selectors and settings
+with `mode: "download"` and the proof's `proof_digest` as `expected_proof_digest`.
+A changed actor, result, format or display requires another proof. The ZIP contains
+only `spectra.csv`, `metadata.json` and the selected `figure.*` files.
+
+The comparison API accepts up to 256 KiB per request, 32 plotted spectra, 64 scans
+per group, 16,384 samples per node and five million samples across the graph.
+Shared inputs count once. Each raster is limited to 64 megapixels. Uncompressed
+files are limited to 256 MiB in total. One figure job per web worker runs with a
+60-second deadline over reading, processing, drawing and packing, checked between
+those steps. Disconnecting cancels the active render. Responses carry
+`private, no-store`. A changed input returns 409, a size limit 413, incompatible
+settings 422, a busy renderer 429 with `Retry-After` and an unavailable renderer 503.
+A failed format never produces a smaller, partial archive.
+
+### Comparison document and offline reconstruction
+
+The [version 1 schema](schema/comparison-v1.json) defines the JSON document.
+Both files identify `sherloc-comparison/1`. Times are UTC. The document contains
+the verified account, software versions, contributing sources, ordered steps,
+parameters, fits, requested and resolved drawing options, citations when applicable
+and file sizes in physical or pixel units. Internal keys join nodes within the
+download. A scan name, sol and point selection identify an observation outside it.
+
+Use a CSV reader that preserves field order and round-trips binary64 numbers.
+The file is UTF-8 with CRLF line endings. Empty numerical fields mean unavailable.
+Each node precedes its dependents. The primary key is `(node_id, index)`. Native
+coordinates can repeat. `channel` is the detector index where available.
+`axis.break_before` lists the starting indices of new line segments.
+
+| Columns | Meaning |
+|---|---|
+| `input_y`, `despiked_y`, `background_scaled`, `after_background`, `baseline` | Input signal and the intermediate columns actually produced by the recipe. |
+| `y`, `fit_line`, `fit_y`, `residual` | Unscaled result, optional hydration line, supported model on the signal basis and residual. Values outside the fitted support are blank in the fit columns. |
+| `trace_order`, `scale`, `offset`, `plot_y`, `plot_fit_y` | One-based visible order and the final display transform for each plotted node. Multiply by the recorded factor before adding the offset. In Overlay the applied offset is zero. |
+
+To reconstruct locally, place the
+[standalone drawing script](../src/sherloc_pipeline/visualization/comparison.py)
+beside `spectra.csv` and `metadata.json`. With Python 3.12, NumPy, Matplotlib,
+Pillow and the recorded fonts available, run
+
+```sh
+python -I comparison.py
+```
+
+The script verifies the graph, document version, checksums, native coordinates,
+fit support, display arithmetic and rendered vertices. An SVG is also checked
+in printer points. On success it writes the selected figures to `rebuilt/` and
+prints `PASS`. On an inconsistency it prints `FAIL` and exits with nonzero status.
+This draws the recorded results offline. Repeating the analysis requires the
+authorized original sources. Checksums detect changes to the recorded data.
+They do not establish the origin of a file supplied by someone else.
+
 ## See Also
 
 - [README.md](../README.md) - CLI usage and examples
