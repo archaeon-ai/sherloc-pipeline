@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from sherloc_pipeline.models.reference_comparison import ComparisonEvidence
+from sherloc_pipeline.models.references import Digest, ReferenceModel
 from sherloc_pipeline.models.interactive import (
     API_SCHEMA_VERSION as API_SCHEMA_VERSION,
     BaselineParamsSchema as BaselineParamsSchema,
@@ -716,3 +718,44 @@ class MapJobResultsResponse(BaseModel):
     # dropped, so a client knows the recovered map is incomplete.
     truncated: bool = False
     points: List[MapJobFitPointDTO] = Field(default_factory=list)
+
+
+class ComparisonReference(ReferenceModel):
+    """Selected, authorized metadata for one laboratory measurement or source mean."""
+
+    release_id: Digest
+    file_revision_id: Digest
+    trace_revision_id: Digest
+    record_id: str
+    file_id: str
+    trace_index: int = Field(ge=0)
+    source_sha256: Digest
+    axis_sha256: Digest
+    intensity_sha256: Digest
+    point_count: int = Field(ge=1, le=16384)
+    source_label: str
+    sample_name: str
+    instrument: str | None
+    sample_form: str | None
+    column_role: Literal["measurement", "source_mean"]
+    modality: Literal["raman", "fluorescence"]
+    x_quantity: Literal["raman_shift", "wavelength"]
+    x_unit: Literal["cm-1", "nm"]
+    x_evidence: str
+    y_unit: str | None
+    excitation_value: float | None
+    excitation_unit: str | None
+    excitation_evidence: str | None
+    source_processing: list[str]
+    source_processing_state: Literal["unprocessed", "baseline_corrected", "unknown"]
+    source_processing_evidence: str | None
+    qa_flags: list[str]
+    citation_text: str | None
+    citation_doi: str | None
+    citation_source: str | None
+    license_identifier: str | None
+    license_text: str | None
+    license_source: str
+    rights_status: Literal["known"]
+    available_levels: list[Literal["supplied", "norm", "base"]]
+    evidence: ComparisonEvidence
