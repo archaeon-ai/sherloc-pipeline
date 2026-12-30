@@ -263,3 +263,32 @@ async def test_a_job_past_its_deadline_builds_no_archive(api, monkeypatch):
             late = await client.post(EXPORT, json=body)
         assert late.status_code == 503
         build.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["proof", "download"])
+async def test_a_deadline_that_passes_in_the_last_step_answers_no_result(api, monkeypatch, mode):
+    # The last step of a proof writes the metadata, that of a download the last figure.
+    owner, step = {
+        "proof": (comparison_export, "record"),
+        "download": (zipfile.ZipFile, "writestr"),
+    }[mode]
+    run = getattr(owner, step)
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        if mode == "download":
+            proof = (await client.post(EXPORT, json=body)).json()
+            body |= {"mode": mode, "expected_proof_digest": proof["proof_digest"]}
+        with monkeypatch.context() as patch:
+
+            def last(*args):
+                result = run(*args)
+                if mode == "proof" or args[1].startswith("figure."):
+                    patch.setattr(comparison_export.RenderJob, "seconds_left", lambda job: -1)
+                return result
+
+            patch.setattr(owner, step, last)
+            late = await client.post(EXPORT, json=body)
+        assert late.status_code == 503
+        assert late.json()["detail"] == "Rendering exceeded 60 seconds"
+        assert (await client.post(EXPORT, json=body)).status_code == 200

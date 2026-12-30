@@ -36,7 +36,7 @@ it('cancels a comparison in its retry interval without waiting or starting anoth
   expect(sessionRequests.size).toBe(0);
 });
 
-// An archive of empty stored entries: local headers, central directory, end record.
+// An archive of stored entries of four zero bytes: local headers with data, directory, end record.
 function archive(names: string[]) {
   const bytes: number[] = [];
   const put = (value: number, size: number) => {
@@ -45,12 +45,13 @@ function archive(names: string[]) {
   const text = (value: string) => bytes.push(...new TextEncoder().encode(value));
   const offsets = names.map((name) => {
     const at = bytes.length;
-    put(0x04034b50, 4); put(20, 2); put(0, 20); put(name.length, 2); put(0, 2); text(name);
+    put(0x04034b50, 4); put(20, 2); put(0, 12); put(4, 4); put(4, 4); put(name.length, 2); put(0, 2); text(name);
+    put(0, 4);
     return at;
   });
   const start = bytes.length;
   names.forEach((name, i) => {
-    put(0x02014b50, 4); put(20, 2); put(20, 2); put(0, 20); put(name.length, 2); put(0, 12);
+    put(0x02014b50, 4); put(20, 2); put(20, 2); put(0, 12); put(4, 4); put(4, 4); put(name.length, 2); put(0, 12);
     put(offsets[i], 4); text(name);
   });
   const length = bytes.length - start;
@@ -60,6 +61,12 @@ function archive(names: string[]) {
 }
 
 const names = ['spectra.csv', 'metadata.json', 'figure.pdf'];
+
+// The same archive after its directory start is known: `change` returns the damaged bytes.
+function damaged(change: (data: Uint8Array<ArrayBuffer>, start: number) => Uint8Array<ArrayBuffer>) {
+  const data = archive(names);
+  return change(data, new DataView(data.buffer).getUint32(data.length - 6, true));
+}
 
 function answer(data: Uint8Array<ArrayBuffer>, status = 200, headers: Record<string, string> = {}) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(data, {
@@ -82,6 +89,18 @@ it.each([
   ['fewer bytes than announced', () => answer(archive(names), 200, { 'Content-Length': '999999' })],
   ['no requested figure', () => answer(archive(names.slice(0, 2)))],
   ['no metadata', () => answer(archive(['spectra.csv', 'figure.pdf']))],
+  ['two names that read like three', () => answer(archive(['figure.pdf/metadata.json', 'spectra.csv']))],
+  ['a directory without the headers it points to', () => answer(damaged((data, start) => data.fill(0, 0, start)))],
+  ['a directory without any entry in the file', () => answer(damaged((data, start) => {
+    const rest = data.slice(start);
+    new DataView(rest.buffer).setUint32(rest.length - 6, 0, true);
+    return rest;
+  }))],
+  ['an entry with fewer bytes than its directory states', () => answer(damaged((data, start) => {
+    const rest = new Uint8Array([...data.slice(0, start - 2), ...data.slice(start)]);
+    new DataView(rest.buffer).setUint32(rest.length - 6, start - 2, true);
+    return rest;
+  }))],
 ])('refuses %s', async (_, download) => {
   await expect(download()).rejects.toMatchObject({ status: 502, errorClass: 'incomplete_export' });
 });
