@@ -1,4 +1,4 @@
-import type { ScanPoint } from './types';
+import type { ScanFilterParams, ScanListResponse, ScanListItem, ScanPoint } from './types';
 
 export type LinkSelection =
   | { mode: 'average'; indices: number[] }
@@ -70,4 +70,26 @@ export function workbenchLink(scanId: string, selection: LinkSelection, domain?:
   if (domain) parts.push(`domain=${domain}`);
   const query = parts.length ? `?${parts.join('&')}` : '';
   return `#/scan/${encodeURIComponent(scanId)}/workbench${query}`;
+}
+
+/** Resolve all same-tier collisions before either page may choose a scan. */
+export async function exactScans(
+  scanName: string, sol: number,
+  read: (params: ScanFilterParams) => Promise<ScanListResponse>,
+  active: () => boolean,
+  stable = false,
+): Promise<ScanListItem[]> {
+  const matches: ScanListItem[] = [];
+  let total: number | undefined;
+  do {
+    const result = await read({ scan_name: scanName, sol, offset: matches.length, limit: 200 });
+    if (!active()) return [];
+    if ((stable && total !== undefined && total !== result.total)
+      || (!result.scans.length && matches.length < result.total)) {
+      throw new Error('The scan list changed. Reload this link to try again.');
+    }
+    total = result.total;
+    matches.push(...result.scans);
+  } while (matches.length < total);
+  return matches;
 }

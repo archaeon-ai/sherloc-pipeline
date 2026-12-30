@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { getScans, getScanPoints } from '../lib/api';
   import { currentHash } from '../lib/stores';
-  import { parseScanLink, validateLinkSelection, workbenchLink } from '../lib/scanLink';
+  import { exactScans, parseScanLink, validateLinkSelection, workbenchLink } from '../lib/scanLink';
   import type { ScanListItem } from '../lib/types';
 
   export let queryParams: Record<string, string> = {};
@@ -21,16 +21,8 @@
   async function resolve() {
     try {
       link = parseScanLink(queryParams);
-      // Read every page so duplicates beyond the first page remain visible.
-      let offset = 0;
-      do {
-        const result = await getScans({ scan_name: link.scanName, sol: link.sol, offset, limit: 200 });
-        if (!active) return;
-        matches = [...matches, ...result.scans];
-        offset += result.scans.length;
-        if (offset >= result.total) break;
-        if (!result.scans.length) throw new Error('The scan list changed. Reload this link to try again.');
-      } while (active);
+      matches = await exactScans(link.scanName, link.sol, getScans, () => active);
+      if (!active) return;
 
       if (matches.length === 0) {
         error = `No scan found for "${link.scanName}" on sol ${link.sol} in this tier.`;
