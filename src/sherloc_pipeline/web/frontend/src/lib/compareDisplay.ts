@@ -1,14 +1,15 @@
-import type { Bounds, ComparisonRow } from './compareTypes';
+import type { Bounds, ComparisonRow, DisplayMode, Match, RowResult } from './compareTypes';
 
 export const palette = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#000000'];
 export const strokes = ['solid', 'longdash', 'dashdot', 'dot'] as const;
 
-export function stroke(slot: number) {
-  return strokes[Math.floor(slot / palette.length) % strokes.length];
+export function stroke(slot: number, mode: DisplayMode = 'stack') {
+  const shift = mode === 'overlay' ? slot % palette.length : 0;
+  return strokes[(Math.floor(slot / palette.length) + shift) % strokes.length];
 }
 
-export function lineSample(slot: number) {
-  return { solid: 'none', longdash: '9,3', dashdot: '7.5,3,1.5,3', dot: '1.5,2.25' }[stroke(slot)];
+export function lineSample(slot: number, mode: DisplayMode = 'stack') {
+  return { solid: 'none', longdash: '9,3', dashdot: '7.5,3,1.5,3', dot: '1.5,2.25' }[stroke(slot, mode)];
 }
 
 export function median(values: number[]) {
@@ -23,35 +24,155 @@ export function tickInterval(span: number) {
   return [1, 2, 5, 10].map(n => n * power).find(step => step >= raw);
 }
 
-export function stack(rows: ComparisonRow[], range?: Bounds) {
-  const nm = rows[0].request.recipe.region === 'R123';
-  const axes = rows.map(row => row.result.x);
-  let low = range?.[0] ?? Math.max(nm ? 276 : 640, ...axes.map(x => Math.min(...x)));
-  let high = range?.[1] ?? Math.min(nm ? 357 : 4200, ...axes.map(x => Math.max(...x)));
-  const union = !range && (low >= high || axes.some(axis => !axis.some(x => low <= x && x <= high)));
-  if (union) {
-    low = Math.min(...axes.map(x => Math.min(...x)));
-    high = Math.max(...axes.map(x => Math.max(...x)));
+export function formatValue(n: number, digits = 6) {
+  return String(Number(n.toPrecision(digits)));
+}
+
+export interface Measurement {
+  left: number;
+  right: number;
+  peak: number;
+  position: number;
+  height: number;
+}
+
+type Signal = Pick<RowResult, 'x' | 'y'> & { axis: Pick<RowResult['axis'], 'break_before'> };
+
+export function measure({ x, y, axis }: Signal, [lo, hi]: Bounds): Measurement | null {
+  const indices = x.flatMap((v,i) => lo <= v && v <= hi ? [i] : []);
+  if (indices.length < 3 || !(lo < hi)) return null;
+  const left = indices[0], right = indices[indices.length - 1];
+  const starts = [0, ...axis.break_before, x.length];
+  if (indices.length !== right - left + 1 || !starts.slice(1).some((end,i) => {
+    const start = starts[i];
+    return start <= left && right < end && x[start] <= lo && hi <= x[end - 1];
+  })) return null;
+  if (indices.some(i => !Number.isFinite(y[i]) || (i !== left && x[i] <= x[i - 1]))) return null;
+  const values = y.slice(left, right + 1);
+  const highest = Math.max(...values);
+  if (highest === y[left] || highest === y[right] || values.indexOf(highest) !== values.lastIndexOf(highest)) {
+    return null;
   }
+  let peak = left, height = 0, tied = false;
+  for (let i = left + 1; i < right; i++) {
+    const chord = y[left] + (y[right] - y[left]) * (x[i] - x[left]) / (x[right] - x[left]);
+    const h = y[i] - chord;
+    if (h > height) {
+      peak = i;
+      height = h;
+      tied = false;
+    } else if (h === height) tied = true;
+  }
+  if (tied || !Number.isFinite(height) || height <= 0 || y[peak-1] >= y[peak] || y[peak+1] >= y[peak]) return null;
+  return { left, right, peak, position: x[peak], height };
+}
+
+export function measureAll(rows: ComparisonRow[], match: Match) {
+  const measurements = rows.map(r => measure(r.result, match.interval));
+  const anchor = measurements[rows.findIndex(r => r.request.row_id === match.anchor_id)];
+  if (rows.length < 2 || !anchor || measurements.some(m => !m)) {
+    return { measurements, scales: null };
+  }
+  const scales = measurements.map(m => anchor.height / m!.height);
+  if (scales.some(s => s <= 0 || !Number.isFinite(s))) return { measurements, scales: null };
+  return { measurements, scales };
+}
+
+// Do not infer a point in a gap. Equal distances choose the earlier native
+// index, and the readout retains every index at the chosen coordinate.
+export function nearest({ x, axis }: Signal, query: number) {
+  const starts = [0, ...axis.break_before, x.length];
+  let best = Infinity;
+  let position: number | undefined;
+  const indices: number[] = [];
+  for (let k = 1; k < starts.length; k++) {
+    const start = starts[k - 1], end = starts[k];
+    let low = Infinity, high = -Infinity;
+    for (let i = start; i < end; i++) {
+      low = Math.min(low, x[i]);
+      high = Math.max(high, x[i]);
+    }
+    if (query < low || query > high) continue;
+    for (let i = start; i < end; i++) {
+      const distance = Math.abs(query - x[i]);
+      if (distance < best) {
+        indices.length = 0;
+        best = distance;
+        position = x[i];
+      }
+      if (position === x[i]) indices.push(i);
+    }
+  }
+  return indices;
+}
+
+function extent(values: number[]) {
+  let min = Infinity, max = -Infinity;
+  for (const v of values) {
+    min = Math.min(min, v);
+    max = Math.max(max, v);
+  }
+  return { min, max };
+}
+
+export type Geometry = ReturnType<typeof stack>;
+
+export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode = 'stack', match?: Match) {
+  const nm = rows[0]?.request.recipe.region === 'R123';
+  const axes = rows.map(row => extent(row.result.x));
+  let low = range?.[0] ?? Math.max(nm ? 276 : 640, ...axes.map(a => a.min));
+  let high = range?.[1] ?? Math.min(nm ? 357 : 4200, ...axes.map(a => a.max));
+  const union = !range && (low >= high || rows.some(r => !r.result.x.some(x => low <= x && x <= high)));
+  if (union) {
+    low = Math.min(...axes.map(a => a.min));
+    high = Math.max(...axes.map(a => a.max));
+  }
+  const measured = match && measureAll(rows, match);
+  const scales = measured?.scales ?? rows.map(r => r.displayScale ?? 1);
+  let valid = (!match || !!measured?.scales) && low < high && Number.isFinite(high - low);
   const spans = rows.flatMap(({ result: { x, y, fit_y } }, index) => {
-    const visible = y.filter((_, i) => low <= x[i] && x[i] <= high);
-    fit_y?.forEach((value, i) => {
-      if (value != null && low <= x[i] && x[i] <= high) visible.push(value);
-    });
-    return visible.length ? [{ index, min: Math.min(...visible), max: Math.max(...visible) }] : [];
+    const values: number[] = [];
+    for (let i = 0; i < x.length; i++) {
+      if (low <= x[i] && x[i] <= high) {
+        values.push(y[i] * scales[index]);
+        const model = fit_y?.[i];
+        if (model != null) values.push(model * scales[index]);
+      }
+    }
+    return values.length ? [{ index, ...extent(values) }] : [];
   });
-  const offsets = rows.map(() => 0);
+  const automatic = rows.map(() => 0);
   const absent = rows.flatMap((_, i) => spans.some(s => s.index === i) ? [] : [i]);
   const span = Math.max(0, ...spans.map(s => s.max - s.min));
   const gap = 0.2 * (span || Math.max(0, ...spans.map(s => Math.abs(s.min))) || 1);
   for (let i = spans.length - 2; i >= 0; i--) {
     const next = spans[i + 1];
-    offsets[spans[i].index] = offsets[next.index] + next.max - spans[i].min + gap;
+    automatic[spans[i].index] = automatic[next.index] + next.max - spans[i].min + gap;
   }
-  const bottom = spans.at(-1)?.min ?? 0;
-  const top = spans.length ? spans[0].max + offsets[spans[0].index] : 1;
+  const offsets = rows.map((r, i) => {
+    const adjusted = automatic[i] + (r.adjustment ?? 0);
+    const scaled = (v: number | null) => v == null || Number.isFinite(v * scales[i] + adjusted);
+    if (scales[i] <= 0 || !Number.isFinite(scales[i]) || !r.result.y.every(scaled)
+      || (r.result.fit_y && !r.result.fit_y.every(scaled))) valid = false;
+    return mode === 'overlay' ? 0 : adjusted;
+  });
+  const bounds = spans.map(({ index, min, max }) => ({ min: min + offsets[index], max: max + offsets[index] }));
+  const overlap = mode === 'stack' && bounds.some((b,i) => i > 0 && bounds[i - 1].min <= b.max);
+  const bottom = spans.length ? Math.min(...bounds.map(b => b.min)) : 0;
+  const top = spans.length ? Math.max(...bounds.map(b => b.max)) : 1;
   const pad = 0.05 * (top - bottom || 1);
-  return { low, high, bottom: bottom - pad, top: top + pad, offsets, union, absent };
+  if (!Number.isFinite(top + pad - (bottom - pad)) || top + pad <= bottom - pad) valid = false;
+  const relative = !!match || rows.some(r => r.displayScale != null);
+  const unit = rows[0]?.result.y_unit;
+  const comparable = (unit === 'counts' || unit === 'au') && rows.every(r => r.result.y_unit === unit);
+  const yUnit = comparable ? unit : 'source units';
+  const label = relative
+    ? 'Relative intensity' + (mode === 'stack' ? ' (offset)' : '')
+    : 'Intensity (' + yUnit + (mode === 'stack' ? ', offset)' : ')');
+  return {
+    low, high, bottom: bottom - pad, top: top + pad, automatic, offsets, scales, gap, overlap, union, absent,
+    mode, label, comparable, valid, measurements: measured?.measurements, match,
+  };
 }
 
 // Plotly interprets a subset of HTML in names and labels.

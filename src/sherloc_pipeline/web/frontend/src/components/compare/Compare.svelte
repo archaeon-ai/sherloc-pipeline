@@ -2,8 +2,14 @@
   import { tick, onDestroy } from 'svelte';
   import { currentHash } from '../../lib/stores';
   import { ApiError, resolveComparisonRow } from '../../lib/api';
-  import { canUndo, comparison, clearComparison, moveRow, processing, removeRow, setKeepOwn, undoComparison, zoom } from '../../lib/compareStore';
-  import { lineSample, palette } from '../../lib/compareDisplay';
+  import {
+    canUndo, comparison, clearComparison, matchPeaks, moveRow, processing, removeRow, resetScale,
+    setDisplayMode, setKeepOwn, setOffset, undoComparison, zoom,
+  } from '../../lib/compareStore';
+  import type { Bounds, Match } from '../../lib/compareTypes';
+  import Format from './Format.svelte';
+  import MatchPeak from './MatchPeak.svelte';
+  import { formatValue, lineSample, palette, stack } from '../../lib/compareDisplay';
   import AverageSummary from './AverageSummary.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import { memberText } from '../../lib/compareGroups';
@@ -13,7 +19,7 @@
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
 
-  let panel: 'picker' | 'edit' | 'export' | 'process' | null = $comparison.rows.length ? null : 'picker';
+  let panel: 'picker' | 'edit' | 'export' | 'process' | 'match' | 'format' | null = $comparison.rows.length ? null : 'picker';
   let launch = '';
   let launchRevision = 0;
 
@@ -30,9 +36,47 @@
   let add: HTMLButtonElement;
   let exportButton: HTMLButtonElement;
   let processButton: HTMLButtonElement;
+  let matchButton: HTMLButtonElement;
+  let formatButton: HTMLButtonElement;
+  let anchor = '';
+  let interval: Bounds | undefined;
+  let badOffset = '';
+  $: matching = panel === 'match';
+  $: mode = $comparison.mode;
+  $: scaled = !!$comparison.match || $comparison.rows.some(r => r.displayScale != null);
   $: rows = $comparison.rows;
   $: wavelength = rows[0]?.request.recipe.region === 'R123';
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
+
+  $: placement = stack(rows, $comparison.xRange, mode, $comparison.match);
+  $: draft = matching && interval ? stack(rows, $comparison.xRange, mode, { anchor_id: anchor, interval }) : undefined;
+  $: geometry = draft?.valid ? draft : matching ? { ...placement, match: undefined } : placement;
+  $: total = placement.offsets[rows.findIndex(r => r === selected)] ?? 0;
+
+  function escapePanel(event: KeyboardEvent) {
+    if (event.key === 'Escape' && (panel === 'match' || panel === 'format')) void close();
+  }
+
+  function startMatch() {
+    if (matching) { void close(); return; }
+    anchor = $comparison.match?.anchor_id ?? $comparison.activeId;
+    interval = $comparison.match?.interval;
+    panel = 'match';
+  }
+
+  function applyMatch(match: Match) {
+    if (matchPeaks(match)) void close();
+  }
+
+  function changeRange(bounds: Bounds | undefined) {
+    if (matching) interval = bounds;
+    else zoom(bounds);
+  }
+
+  function adjust(id: string, input: HTMLInputElement) {
+    badOffset = setOffset(id,input.valueAsNumber) ? '' : id;
+    if (badOffset) input.value = String(selected?.adjustment ?? 0);
+  }
 
   let restoring = false;
   let restored = 0;
@@ -67,7 +111,8 @@
   $: if (selected && !panel) void reveal(selected.request.row_id);
 
   function select(id: string) {
-    $comparison = { ...$comparison, activeId: id };
+    if (matching) anchor = id;
+    else $comparison = { ...$comparison, activeId: id };
   }
 
   async function close() {
@@ -75,25 +120,35 @@
     panel = null;
     launch = '';
     await tick();
-    const opener = closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
+    const opener = closing === 'match' ? matchButton : closing === 'format' ? formatButton : closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
     opener?.focus();
   }
 
 </script>
+
+<svelte:window on:keydown={escapePanel} />
 
 <div class="page-container">
   <header>
     <h1 class="page-title">Compare</h1>
     <span aria-live="polite">{wavelength ? 'Fluorescence' : 'Raman'} &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
     {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
-    <button class="undo" disabled={!$canUndo || restoring} on:click={undo}>↶ &nbsp; Undo</button>
-    <button class="btn-primary export" bind:this={exportButton} disabled={!rows.length || restoring || !!$processing}
+    <button class="undo" disabled={!$canUndo || restoring || matching || panel === 'format'} on:click={undo}>↶ &nbsp; Undo</button>
+    <button class="btn-secondary" bind:this={formatButton}
+      disabled={!rows.length || restoring || !!$processing || matching} on:click={() => panel = 'format'}>Format</button>
+    <button class="btn-primary export" bind:this={exportButton}
+      disabled={!rows.length || restoring || !!$processing || matching || panel === 'format' || !placement.valid || !!placement.absent.length}
       on:click={() => panel = 'export'}>Export</button>
   </header>
+  {#if $comparison.matchCleared}<p role="status">Peak match cleared.</p>{/if}
   {#if undoError}<p role="alert">{undoError}</p>{/if}
   <div class="workspace">
     <div class="sidebar">
-      {#if panel === 'process' && selected}
+      {#if matching && selected}
+        <MatchPeak {rows} bind:anchor bind:interval geometry={draft ?? placement} on:apply={e => applyMatch(e.detail)} on:close={close} />
+      {:else if panel === 'format' && selected}
+        {#key selected.request.row_id}<Format row={selected} on:close={close} />{/key}
+      {:else if panel === 'process' && selected}
         {#key selected.request.row_id + ':' + restored}<Process row={selected} on:close={close} />{/key}
       {:else}
       <section class="card">
@@ -113,7 +168,7 @@
                   <strong>
                     <svg width="22" height="8" aria-hidden="true">
                       <line x1="0" x2="22" y1="4" y2="4" stroke={palette[row.paletteSlot % palette.length]}
-                        stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot)} />
+                        stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot, mode)} />
                     </svg>
                     {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
                     {#if row.request.source.kind === 'point'}Point {row.request.source.point_index}
@@ -127,7 +182,9 @@
                     {:else}
                       <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
                     {/if}
-                    <span class="level">{row.result.path.join(' → ')} <span>{row.result.y_unit}</span></span>
+                    <span class="level">{row.result.path.join(' → ')}
+                      {#if scaled && placement.scales[i] !== 1} · Display ×{formatValue(placement.scales[i],7)}{/if}
+                      <span>{row.result.y_unit}</span></span>
                   </span>
                   {#if row.result.selection?.average}
                     <span>{row.result.selection.n_used} of {row.result.selection.n_requested} points</span>
@@ -157,6 +214,14 @@
             <button class="btn-secondary btn-sm" bind:this={processButton} disabled={restoring}
               on:click={() => panel = 'process'}>Process</button>
           </div>
+          <div class="offset">
+            <label>Offset
+              <input type="number" step="any" disabled={mode === 'overlay'}
+                value={selected.adjustment ?? 0} on:change={e => adjust($comparison.activeId,e.currentTarget)} />
+            </label>
+            <span>Total</span><output>{total >= 0 ? '+' : ''}{formatValue(total,7)}</output>
+          </div>
+          {#if badOffset === selected.request.row_id}<p role="alert">Choose a finite offset.</p>{/if}
           <dl class="card-body">
             <dt>Source</dt><dd>{selected.scan.target || 'Unnamed target'}</dd>
             {#if selected.request.source.kind === 'group'}
@@ -174,6 +239,11 @@
             {#if selected.result.selection?.average && selected.request.source.kind !== 'group'}
               <dt>Average</dt><dd><AverageSummary result={selected.result} /></dd>
             {/if}
+            <dt>Median step</dt><dd>{selected.result.axis.median_spacing == null ? 'Unstated'
+              : formatValue(selected.result.axis.median_spacing) + (wavelength ? ' nm' : ' cm⁻¹')}</dd>
+            <dt>Resolution</dt><dd>{selected.result.axis.reported_resolution?.value ?? 'Unstated'}</dd>
+            <dt>Excitation</dt><dd>{selected.result.provenance?.excitation_nm == null ? 'Unstated'
+              : selected.result.provenance.excitation_nm + ' nm'}</dd>
             <dt>Processing</dt>
             <dd><label class="protect"><input type="checkbox" checked={selected.keepOwn}
               on:change={e => setKeepOwn($comparison.activeId, e.currentTarget.checked)} />Keep own settings</label></dd>
@@ -184,11 +254,23 @@
     </div>
     <div class="figures">
     <section class="card plot">
-      <div class="card-header"><h2>Spectrum</h2><span>Stack</span>
-        <button class="btn-secondary btn-sm reset" disabled={!$comparison.xRange} on:click={() => zoom()}>Reset axes</button>
+      <div class="card-header"><h2>Spectrum</h2>
+        <div class="mode">
+          <button aria-pressed={mode === 'stack'} disabled={matching} on:click={() => setDisplayMode('stack')}>Stack</button>
+          <button aria-pressed={mode === 'overlay'} disabled={matching} on:click={() => setDisplayMode('overlay')}>Overlay</button>
+        </div>
+        <button class="btn-sm match" class:btn-primary={matching} class:btn-secondary={!matching}
+          bind:this={matchButton} aria-pressed={matching}
+          disabled={rows.length < 2 || restoring || !!$processing || panel === 'format'} on:click={startMatch}>Match peak</button>
+        {#if scaled || matching}
+          <button class="btn-secondary btn-sm" on:click={() => { if (matching) void close(); if (scaled) resetScale(); }}>Reset scale</button>
+        {/if}
+        <button class="btn-secondary btn-sm" disabled={!$comparison.xRange || matching} on:click={() => zoom()}>Reset axes</button>
       </div>
-      {#if rows.length}
-        <StackPlot {rows} range={$comparison.xRange} on:range={e => zoom(e.detail)} on:select={e => select(e.detail)} />
+      {#if rows.length && placement.valid}
+        <StackPlot {rows} {geometry} {matching} active={$comparison.activeId} on:range={e => changeRange(e.detail)} on:select={e => select(e.detail)} />
+      {:else if rows.length}
+        <p role="alert">Choose finite, distinct axis limits.</p>
       {:else}
         <div class="empty-state"><button class="btn-secondary" on:click={() => panel = 'picker'}>Add spectra</button></div>
       {/if}
@@ -213,13 +295,21 @@
   .figures { min-width: 0; }
   .plot { overflow: hidden; }
   .plot .card-header { justify-content: flex-start; }
-  .reset { margin-left: auto; }
+  .mode { display: flex; background: #f1f5f9; border: 1px solid var(--color-border); border-radius: 6px; padding: 3px; }
+  .mode button { font-size: 0.86rem; font-weight: 500; background: none; color: #475569; padding: 6px 16px; border-radius: 4px; }
+  .mode button[aria-pressed=true] { background: var(--color-primary); color: white; font-weight: 600; }
+  .match { margin-left: auto; }
+  .offset, .offset label { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.87rem; color: #475569; }
+  .offset { padding: 16px 18px; border-bottom: 1px solid var(--color-border); }
+  .offset input { width: 82px; padding: 6px; font-size: 0.87rem; }
+  .offset label { margin: 0; }
+  output { color: var(--color-text); font-family: var(--font-mono); }
+  p[role] { padding: 8px 18px; color: #92400e; font-size: 0.9rem; }
   .undo { background: transparent; color: #475569; margin-left: auto; padding-inline: 4px; }
   .export { min-width: 105px; }
   .workspace { display: grid; grid-template-columns: minmax(300px, 26%) minmax(0, 1fr); gap: 16px; align-items: start; }
   .sidebar, .identity { display: grid; min-width: 0; gap: 16px; }
   .card-header { min-height: 56px; justify-content: space-between; }
-  .card-header span { font-size: 0.85rem; color: #475569; font-weight: 400; }
   .rows { max-height: min(61vh, 740px); overflow-y: auto; }
   .rows.dense { max-height: min(73vh, 900px); }
   .item { display: grid; position: relative; border-left: 3px solid transparent; }

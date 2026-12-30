@@ -1,18 +1,22 @@
 import { get, writable } from 'svelte/store';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
-import type { Bounds, ComparisonRow, ExportRequest, Recipe, RowRequest, RowResult } from './compareTypes';
+import { stack } from './compareDisplay';
+import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, Match, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
   revision: number;
   rows: ComparisonRow[];
   activeId: string;
   xRange?: Bounds;
+  mode: DisplayMode;
+  match?: Match;
+  matchCleared?: boolean;
 }
 
 type Resolver = (request: RowRequest, signal: AbortSignal) => Promise<RowResult>;
 
 function empty(): Comparison {
-  return { revision: 0, rows: [], activeId: '' };
+  return { revision: 0, rows: [], activeId: '', mode: 'stack' };
 }
 
 // Only committed snapshots are retained. Each undo entry shares unchanged arrays.
@@ -49,8 +53,19 @@ function commit(
   const previous = get(comparison);
   history = [...history.slice(-19), undoState ?? previous];
   canUndo.set(true);
+  // A fit alone does not change the measured signal. Revisions, selection
+  // highlights and row order are independent of its analytical digest.
+  const signalDigest = (r: ComparisonRow) => (r.beforeFit?.result ?? r.result).result_digest;
+  const invalidated = !!previous.match && (
+    rows.length !== previous.rows.length ||
+    rows.some(r => !previous.rows.some(old =>
+      old.request.row_id === r.request.row_id && signalDigest(old) === signalDigest(r)))
+  );
   comparison.set({
-    ...previous, xRange: rows.length ? previous.xRange : undefined, ...changes,
+    ...previous, matchCleared: invalidated,
+    ...(invalidated ? { match: undefined } : {}),
+    ...(!rows.length ? { mode: 'stack' as const } : {}),
+    xRange: rows.length ? previous.xRange : undefined, ...changes,
     revision: previous.revision + 1, rows, activeId,
   });
 }
@@ -192,6 +207,14 @@ export function exportRequest(state: Comparison): ExportRequest {
     })),
     display: {
       active_id: state.activeId,
+      mode: state.mode,
+      manual_offsets: Object.fromEntries(state.rows.filter(r => r.adjustment != null)
+        .map(r => [r.request.row_id, r.adjustment!])),
+      manual_scales: Object.fromEntries(state.rows.filter(r => r.displayScale != null)
+        .map(r => [r.request.row_id, r.displayScale!])),
+      peak_match: state.match && {
+        ...state.match, rule: 'endpoint-chord/1', participants: state.rows.map(r => r.request.row_id),
+      },
       x_limits: state.xRange,
       keep_own_settings: state.rows.filter(r => r.keepOwn).map(r => r.request.row_id),
       palette_slots: Object.fromEntries(state.rows.map(r => [r.request.row_id, r.paletteSlot])),
@@ -218,6 +241,49 @@ export function setKeepOwn(id: string, keepOwn: boolean) {
   cancelProcessing();
   const state = get(comparison);
   commit(state.rows.map(r => r.request.row_id === id ? { ...r, keepOwn } : r), state.activeId);
+}
+
+export function setDisplayMode(mode: DisplayMode) {
+  const state = get(comparison);
+  if (state.mode !== mode) commit(state.rows, state.activeId, { mode });
+}
+
+export function setOffset(id: string, value: number) {
+  const state = get(comparison);
+  if (state.mode !== 'stack' || !Number.isFinite(value)) return false;
+  const target = state.rows.find(row => row.request.row_id === id);
+  if (!target) return false;
+  if ((target.adjustment ?? 0) === value) return true;
+  const rows = state.rows.map(r => r === target ? { ...r, adjustment: value } : r);
+  if (!stack(rows, state.xRange, state.mode, state.match).valid) return false;
+  commit(rows, state.activeId);
+  return true;
+}
+
+export function setDisplayScale(id: string, value: number) {
+  const state = get(comparison);
+  if (state.match || !Number.isFinite(value) || value <= 0) return false;
+  const target = state.rows.find(row => row.request.row_id === id);
+  if (!target) return false;
+  if ((target.displayScale ?? 1) === value) return true;
+  const rows = state.rows.map(r => r === target ? { ...r, displayScale: value } : r);
+  if (!stack(rows, state.xRange, state.mode).valid) return false;
+  commit(rows, state.activeId);
+  return true;
+}
+
+export function matchPeaks(match: Match) {
+  const state = get(comparison);
+  if (!stack(state.rows, state.xRange, state.mode, match).valid) return false;
+  const rows = state.rows.map(r => ({ ...r, displayScale: undefined }));
+  commit(rows, state.activeId, { match: { ...match, interval: [...match.interval] } });
+  return true;
+}
+
+export function resetScale() {
+  const state = get(comparison);
+  const rows = state.rows.map(r => ({ ...r, displayScale: undefined }));
+  commit(rows, state.activeId, { match: undefined });
 }
 
 export function zoom(range?: Bounds) {
