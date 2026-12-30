@@ -100,16 +100,28 @@ export async function addSelections(items: Selection[], signal: AbortSignal, res
     return true;
   });
   if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
+  // Selections that are already rows are read again, so Add never keeps a stale spectrum.
+  const selected = new Map(items.map(item => [selectionKey(item), item]));
+  const kept = before.rows.filter(row => selected.has(selectionKey(row.request)));
+  const checks = kept.map(({ request, result }): RowRequest => ({
+    ...request, revision: before.revision + 1, expected_source_digest: result.source_digest,
+  }));
   const requests = additions.map((item): RowRequest => ({
     row_id: 'r' + nextId++, revision: before.revision + 1,
     source: item.source, recipe: item.recipe, expected_source_digest: item.expectedSourceDigest,
   }));
-  const results = await resolveAll(requests, signal, resolve);
+  const results = await resolveAll([...checks, ...requests], signal, resolve);
   if (generation !== session || signal.aborted) return;
+  const changed = kept.some((row, i) => {
+    const inspected = selected.get(selectionKey(row.request))!.expectedSourceDigest;
+    const digest = row.result.source_digest;
+    return results[i].source_digest !== digest || (inspected !== undefined && inspected !== digest);
+  });
+  if (changed) throw new Error('Source changed. Refresh the selection.');
   const current = get(comparison);
   const rows = current.rows.slice();
   const taken = new Set(rows.map(r => r.paletteSlot));
-  for (const [i, result] of results.entries()) {
+  for (const [i, result] of results.slice(checks.length).entries()) {
     const request = requests[i];
     if (rows.some(r => selectionKey(r.request) === selectionKey(request))) continue;
     if (rows.length >= maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');

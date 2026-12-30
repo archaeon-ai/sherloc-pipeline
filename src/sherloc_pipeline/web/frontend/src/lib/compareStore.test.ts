@@ -26,11 +26,28 @@ it('deduplicates across a pending selection and committed rows, preserving the a
   expect(get(comparison).rows.map(row => row.request.source.id)).toEqual(['a','b']);
   await addSelections([select(5)], signal, resolve);
   expect(get(comparison).activeId).toBe('r2');
-  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(resolve.mock.calls.at(-1)![0]).toMatchObject({ row_id: 'r2', expected_source_digest: 's' });
   const changed = select(5);
   changed.recipe.despike_method = 'ml';
   await addSelections([changed], signal, resolve);
   expect(ids()).toEqual(['r1', 'r2', 'r3']);
+});
+
+it('adds nothing when the source of a selected row has changed since it was added', async () => {
+  await addSelections([select(0)], signal, resolve);
+  const before = get(comparison);
+  const server = async (r: RowRequest) => {
+    const source_digest = r.source.point_index === 0 ? 'changed' : 's';
+    if (r.expected_source_digest && r.expected_source_digest !== source_digest) {
+      throw new Error('Source changed. Refresh the selection.');
+    }
+    return { ...answer(r), source_digest };
+  };
+  const inspected = { ...select(0), expectedSourceDigest: 'changed' };
+  await expect(addSelections([inspected, select(1)], signal, server)).rejects.toThrow(/Source changed/);
+  await expect(addSelections([select(0), select(1)], signal, server)).rejects.toThrow(/Source changed/);
+  expect(get(comparison)).toBe(before);
 });
 
 it('draws ten distinct slots, keeps styles with a moved row and restores the removed input', async () => {
