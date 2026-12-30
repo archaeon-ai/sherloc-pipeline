@@ -413,9 +413,14 @@ def create_app(
         raise HTTPException(status_code=404, detail="Not Found")
 
     app.include_router(scan_routes.router, dependencies=auth_dep)
-    app.include_router(
-        compare_routes.router, dependencies=auth_dep, include_in_schema=feature_policy.comparison_enabled,
-    )
+    if feature_policy.comparison_enabled:
+        app.include_router(compare_routes.router, dependencies=auth_dep)
+    else:
+        # The same 404 for every caller, before sign-in and before a body is read.
+        @app.api_route("/api/compare/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
+        def comparison_disabled():
+            raise HTTPException(status_code=404, detail="Comparison is disabled")
+
     app.include_router(spectra_routes.router, dependencies=auth_dep)
     app.include_router(stored_bands_routes.router, dependencies=auth_dep)
     app.include_router(references_routes.router, dependencies=auth_dep)

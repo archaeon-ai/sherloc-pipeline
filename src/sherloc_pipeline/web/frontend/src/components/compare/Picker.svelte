@@ -91,11 +91,17 @@
     error = '';
   }
 
+  // Leaving a scan whose point input is malformed drops all of that scan's staged points.
+  function leaveScan() {
+    if (pointError && active) remove(active);
+    pointError = '';
+  }
+
   function scheduleSearch() {
     clearTimeout(filterTimer);
     browsing?.abort();
+    leaveScan();
     expanded = null;
-    pointError = '';
     scans = [];
     loading = true;
     resetError();
@@ -109,8 +115,8 @@
     const { signal } = browsing;
     resetError();
     loading = true;
+    leaveScan();
     expanded = null;
-    pointError = '';
     scans = [];
     try {
       const params = searchParams(filters, next);
@@ -134,8 +140,8 @@
     browsing = new AbortController();
     const { signal } = browsing;
     const close = expanded?.scan.id === id;
+    leaveScan();
     expanded = null;
-    pointError = '';
     resetError();
     if (close) return;
     loading = true;

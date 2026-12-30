@@ -97,6 +97,20 @@ it('previews only the last unique selection, supports refocusing and cancels the
   expect(screen.getAllByRole('button', { name: 'Add spectra' })[0]).toHaveFocus();
 });
 
+it.each(['collapsing the scan', 'opening another scan', 'searching again', 'turning the page'])(
+  'adds no part of malformed point input after %s', async way => {
+    const field = await first();
+    for (const value of ['0', '0-', '0-2']) await fireEvent.input(field, { target: { value } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/);
+    if (way === 'collapsing the scan') await fireEvent.click(screen.getByText('synthetic_detail_0'));
+    else if (way === 'opening another scan') await fireEvent.click(screen.getByText('synthetic_detail_1'));
+    else if (way === 'searching again') await fireEvent.submit(screen.getByLabelText('Target').closest('form')!);
+    else await fireEvent.click(buttons('Next'));
+    await tick();
+    expect(buttons('Add 0')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Preview point 0 on sol 9000' })).toBeNull();
+  });
+
 it('discards a late success after deselection and aborts the earlier request', async () => {
   let answer!: () => void;
   let signal!: AbortSignal;
