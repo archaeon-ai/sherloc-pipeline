@@ -39,3 +39,45 @@ def test_hydration_from_loupe_files(tmp_path, stub_detector_factory):
         assert counts.pop(MASK_METHOD) == POINTS
         assert counts.pop(NOT_MEASURED_METHOD) == POINTS - 1
         assert sum(counts.values()) == 3 * POINTS
+
+        _compare_workbench(conn, root, result.metadata["preprocessing"]["despike"]["hydration_mask"]["masks"])
+
+
+def _compare_workbench(conn, root, masks):
+    """A user who submits the batch input should recover every stored band."""
+    from sherloc_pipeline.config import load_config
+    from sherloc_pipeline.models.interactive import FitRequest
+    from sherloc_pipeline.web.routes.processing import interactive_steps
+
+    config = load_config()
+    steps = interactive_steps(config)
+    settings = config.fitting
+    request = {"fitting": {
+        "domain": "hydration", "model_selection": "aicc", "min_snr": settings["hydration_min_snr"],
+        "max_peaks": settings["hydration_max_peaks"], "wavenumber_range": settings["hydration_fit_range"],
+        "fwhm_bounds": [settings["hydration_fwhm_min_cm1"], settings["hydration_fwhm_max_cm1"]],
+    }}
+    frame = pd.read_csv(next(root.glob("*_R1_normalized_despiked.csv")))
+    for i in range(POINTS):
+        response = steps.fit(FitRequest(
+            wavenumber=frame.raman_shift.tolist(), intensity=frame[str(i)].tolist(), params=request,
+            hydration_masked_positions=[ch - 52 for ch in masks[str(i)]["R1"]],
+        )).response
+        check = response.hydration_batch_check
+        assert check and not check.setting_differences
+        assert len(check.bands) == len(response.peaks)
+        if i in (3, 4):
+            assert check.outcome == "not_measured"
+        if i == 5:
+            assert check.outcome == "not_assessed"
+        live = sorted(
+            (peak.center_cm1, peak.fwhm_cm1, peak.snr, peak.amplitude)
+            for peak, band in zip(response.peaks, check.bands) if band.kept
+        )
+        stored = conn.execute("""
+            SELECT f.center_cm1, f.fwhm_cm1, f.snr, f.amplitude FROM fitted_peaks f
+            JOIN spectra s ON s.id = f.spectrum_id JOIN scan_points p ON p.id = s.scan_point_id
+            WHERE f.fit_modality = 'hydration' AND p.point_index = ? ORDER BY f.center_cm1
+        """, (i,)).fetchall()
+        # The batch CSV writer and reader round the last binary digits.
+        np.testing.assert_allclose(live, stored, atol=1e-12, rtol=1e-12, err_msg=f"point {i}")
