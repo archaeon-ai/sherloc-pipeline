@@ -112,10 +112,10 @@ export function buildFitParams(
   const defaults = domainDefaults[domain];
   return {
     domain,
-    wavenumber_range: settings.wavenumber_range ?? [...defaults.range],
+    wavenumber_range: [...(settings.wavenumber_range ?? defaults.range)],
     max_peaks: settings.max_peaks ?? defaults.peaks,
     min_snr: settings.min_snr ?? defaults.snr,
-    fwhm_bounds: settings.fwhm_bounds ?? [...defaults.fwhm],
+    fwhm_bounds: [...(settings.fwhm_bounds ?? defaults.fwhm)],
     model_selection: domain === 'fluorescence' || domain === 'hydration'
       ? 'aicc' : settings.model_selection ?? 'aicc',
   };

@@ -33,8 +33,11 @@ export function stack(rows: ComparisonRow[], range?: Bounds) {
     low = Math.min(...axes.map(x => Math.min(...x)));
     high = Math.max(...axes.map(x => Math.max(...x)));
   }
-  const spans = rows.flatMap(({ result: { x, y } }, index) => {
+  const spans = rows.flatMap(({ result: { x, y, fit_y } }, index) => {
     const visible = y.filter((_, i) => low <= x[i] && x[i] <= high);
+    fit_y?.forEach((value, i) => {
+      if (value != null && low <= x[i] && x[i] <= high) visible.push(value);
+    });
     return visible.length ? [{ index, min: Math.min(...visible), max: Math.max(...visible) }] : [];
   });
   const offsets = rows.map(() => 0);

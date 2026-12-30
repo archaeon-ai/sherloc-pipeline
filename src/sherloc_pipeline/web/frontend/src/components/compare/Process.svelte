@@ -5,6 +5,7 @@
     applyRecipe, cancelProcessing, comparison, processing, processTargets, setKeepOwn,
   } from '../../lib/compareStore';
   import type { ComparisonRow, Recipe } from '../../lib/compareTypes';
+  import Fit from './Fit.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import { processingNotice } from '../../lib/stores';
 
@@ -14,6 +15,8 @@
   const id = row.request.row_id;
   const raman = initial.region === 'R1';
   let all = false;
+  let dirty = false;
+  let editRevision = 0;
   let level = initial.level;
   let cleaning = raman || initial.despike_method !== 'modz' ? initial.despike_method : 'none';
   let modz = { ...(initial.despike_params ?? row.result.defaults.modz) };
@@ -37,10 +40,17 @@
     && (!needsBg || (!!background && !(autoScale && missingExposure))) && (!needsBase || range !== 'zoom' || !!$comparison.xRange);
   $: appliedBg = row.result.steps.find(step => step.operation === 'background');
   $: appliedBase = row.result.steps.find(step => step.operation === 'baseline');
+  $: fitMessages = (row.result.steps.find(step => step.operation === 'fit')?.results.reasons ?? []) as string[];
   $: appliedModz = row.result.steps.find(step => step.operation === 'modz');
   $: pending = !!$processing && !$processing.error;
 
-  function apply() {
+  function edit(e: Event) {
+    cancelProcessing();
+    editRevision++;
+    if (!(e.target as Element)?.closest('.check-keep')) dirty = true;
+  }
+
+  async function apply() {
     if (!valid || pending) return;
     const recipe: Recipe = {
       region: initial.region,
@@ -55,7 +65,11 @@
         ...(range === 'zoom' && $comparison.xRange ? { wavenumber_range: $comparison.xRange } : {}),
       };
     }
-    void applyRecipe(id, all, recipe, resolveComparisonRow);
+    const revision = editRevision;
+    await applyRecipe(id, all, recipe, resolveComparisonRow);
+    if (revision === editRevision && !$processing && (!all || !row.keepOwn)) {
+      dirty = false;
+    }
   }
 
   onDestroy(cancelProcessing);
@@ -67,7 +81,7 @@
     <span>{row.result.label}</span>
     <button class="close" aria-label="Close" on:click={() => dispatch('close')}>×</button>
   </div>
-  <form class="card-body" on:submit|preventDefault={apply} on:input={cancelProcessing} on:change={cancelProcessing}>
+  <form class="card-body" on:submit|preventDefault={apply} on:input={edit} on:change={edit}>
     <div class="pair">
       <label>Apply to
         <select bind:value={all}>
@@ -140,16 +154,16 @@
       </label>
     {/if}
     <div class="actions">
-      <label class="check">
+      <label class="check check-keep">
         <input type="checkbox" checked={row.keepOwn}
           on:change={e => setKeepOwn(id, e.currentTarget.checked)} /> Keep own settings
       </label>
       <button type="submit" class="btn-primary" disabled={!valid || pending}>
-        {$processing?.error ? 'Retry' : all ? 'Apply ' + targets.length : 'Apply'}
+        {$processing?.error && !$processing.fitting ? 'Retry' : all ? 'Apply ' + targets.length : 'Apply'}
       </button>
     </div>
     <div class="status" aria-live="polite">
-      {#if $processing}
+      {#if $processing && !$processing.fitting}
         {#if $processing.error}
           <p role="alert"><strong>Unavailable</strong> · {$processing.error}</p>
         {:else}
@@ -159,6 +173,7 @@
       {/if}
     </div>
   </form>
+  <Fit {row} {dirty} />
   <div class="committed card-body">
     <h3>Selected spectrum</h3>
     <div class="path">{row.result.path.join(' → ')}</div>
@@ -180,19 +195,26 @@
       {/if}
     </dl>
     {#each row.result.warnings as warning}
-      {#if !pointWarning || !warning.startsWith("Background subtraction on single points")}<p class="warning">{warning}</p>{/if}
+      {#if (!pointWarning || !warning.startsWith("Background subtraction on single points"))
+        && !(row.result.fit && row.result.steps.at(-1)?.operation === 'fit'
+          && fitMessages.includes(warning))}
+        <p class="warning">{warning}</p>
+      {/if}
     {/each}
   </div>
 </section>
 
 <style>
+  @media (min-width: 1025px) {
+    .process { max-height: max(660px, calc(100vh - 151px)); overflow-y: auto; scrollbar-gutter: stable; }
+  }
   .card-header, .actions, .check, .status { display: flex; align-items: center; gap: 10px; }
   .card-header { min-height: 56px; }
   h2 { font-size: 1.04rem; }
   h3 { color: var(--color-text); font-size: 0.96rem; }
   .card-header span { color: #475569; font-size: 0.82rem; font-weight: 400; overflow-wrap: anywhere; }
   .close { background: none; font-size: 1.45rem; color: #475569; padding: 0 2px; margin-left: auto; }
-  form { display: grid; gap: 14px; }
+  form { display: grid; gap: 11px; }
   .pair, .triple { display: grid; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .triple { grid-template-columns: repeat(3,minmax(0,1fr)); }
   label { font-size: 0.83rem; color: #475569; font-weight: 600; margin-bottom: 0; }

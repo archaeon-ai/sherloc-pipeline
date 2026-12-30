@@ -7,6 +7,7 @@
   import AverageSummary from './AverageSummary.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import { memberText } from '../../lib/compareGroups';
+  import FitValues from './FitValues.svelte';
   import Process from './Process.svelte';
   import Picker from './Picker.svelte';
   import Export from './Export.svelte';
@@ -34,6 +35,7 @@
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
 
   let restoring = false;
+  let restored = 0;
   let undoError = '';
   let restoration: AbortController | undefined;
   let list: HTMLDivElement;
@@ -46,6 +48,7 @@
     restoring = true;
     try {
       await undoComparison(restoration.signal, resolveComparisonRow);
+      restored++;
     } catch (e) {
       if (e instanceof ApiError && [401,403].includes(e.status)) clearComparison();
       else undoError = e instanceof Error ? e.message : 'Spectrum unavailable';
@@ -91,7 +94,7 @@
   <div class="workspace">
     <div class="sidebar">
       {#if panel === 'process' && selected}
-        {#key selected.request.row_id}<Process row={selected} on:close={close} />{/key}
+        {#key selected.request.row_id + ':' + restored}<Process row={selected} on:close={close} />{/key}
       {:else}
       <section class="card">
         <div class="card-header">
@@ -179,6 +182,7 @@
       {/if}
       {/if}
     </div>
+    <div class="figures">
     <section class="card plot">
       <div class="card-header"><h2>Spectrum</h2><span>Stack</span>
         <button class="btn-secondary btn-sm reset" disabled={!$comparison.xRange} on:click={() => zoom()}>Reset axes</button>
@@ -189,6 +193,8 @@
         <div class="empty-state"><button class="btn-secondary" on:click={() => panel = 'picker'}>Add spectra</button></div>
       {/if}
     </section>
+    {#if selected}<FitValues row={selected} />{/if}
+    </div>
   </div>
 </div>
 
@@ -204,6 +210,7 @@
   h1 { color: var(--color-text); margin: 0; }
   h2 { font-size: 1.02rem; }
   header .badge { background: #f1f5f9; font-weight: 600; }
+  .figures { min-width: 0; }
   .plot { overflow: hidden; }
   .plot .card-header { justify-content: flex-start; }
   .reset { margin-left: auto; }
@@ -243,6 +250,6 @@
   .empty-state { display: grid; min-height: 45vh; place-items: center; }
   @media (max-width: 1024px) {
     .workspace { grid-template-columns: minmax(0,1fr); }
-    .plot { grid-row: 1; }
+    .figures { grid-row: 1; }
   }
 </style>

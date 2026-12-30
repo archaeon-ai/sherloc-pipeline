@@ -43,9 +43,11 @@ export function clearComparison() {
   comparison.set(empty());
 }
 
-function commit(rows: ComparisonRow[], activeId: string, changes: Partial<Comparison> = {}) {
+function commit(
+  rows: ComparisonRow[], activeId: string, changes: Partial<Comparison> = {}, undoState?: Comparison,
+) {
   const previous = get(comparison);
-  history = [...history.slice(-19), previous];
+  history = [...history.slice(-19), undoState ?? previous];
   canUndo.set(true);
   comparison.set({
     ...previous, xRange: rows.length ? previous.xRange : undefined, ...changes,
@@ -200,6 +202,7 @@ export function exportRequest(state: Comparison): ExportRequest {
 
 interface Processing {
   ids: string[];
+  fitting: boolean;
   error?: string;
 }
 export const processing = writable<Processing | null>(null);
@@ -237,12 +240,23 @@ function reduction(result: RowResult) {
 
 export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {
   cancelProcessing();
-  const targets = processTargets(get(comparison).rows, id, all);
-  if (!targets.length) return;
-  const ids = targets.map(row => row.request.row_id);
+  const fitting = !!recipe.fitting;
+  if (fitting && all) throw new Error('Fit one selected row.');
+  const before = get(comparison);
+  const ids = processTargets(before.rows, id, all).map(row => row.request.row_id);
+  if (!ids.length) return;
+  // Withhold a previous fit immediately. Even a failed retry must leave a
+  // valid signal and digest for the next edit, without an old model.
+  if (before.rows.some(r => r.beforeFit && ids.includes(r.request.row_id))) {
+    const rows = before.rows.map(r => r.beforeFit && ids.includes(r.request.row_id)
+      ? { ...r, ...r.beforeFit, beforeFit: undefined } : r);
+    comparison.set({ ...before, rows, revision: before.revision + 1 });
+  }
+  const starting = get(comparison);
+  const targets = processTargets(starting.rows, id, all);
   const job = new AbortController();
   calculation = job;
-  processing.set({ ids });
+  processing.set({ ids, fitting });
   try {
     const inputs = targets.map(({ request, result }): RowRequest => {
       const changeMask = (request.recipe.despike_method === 'ml') !== (recipe.despike_method === 'ml');
@@ -251,6 +265,7 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
         revision: request.revision + 1,
         expected_source_digest: changeMask ? undefined : result.source_digest,
         expected_native_digest: result.native_digest,
+        expected_input_digest: fitting ? result.result_digest : undefined,
       };
     });
     const results = await resolveAll(inputs, job.signal, resolve);
@@ -265,9 +280,15 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
       if (reduction(results[i]) !== reduction(row.result)) {
         throw new Error('Result changed. Refresh the selection.');
       }
-      return { ...row, request: inputs[i], result: results[i] };
+      if (fitting && (!results[i].fit || results[i].fit?.status === 'failed')) {
+        throw new Error('Fit unavailable.');
+      }
+      return {
+        ...row, request: inputs[i], result: results[i],
+        beforeFit: fitting ? { request: row.request, result: row.result } : undefined,
+      };
     });
-    commit(rows, state.activeId);
+    commit(rows, state.activeId, {}, starting === state ? before : undefined);
     cancelProcessing();
   } catch (e) {
     if (job.signal.aborted || calculation !== job) return;
@@ -277,7 +298,7 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
       return;
     }
     const detail = (e as { detail?: string }).detail;
-    processing.set({ ids, error: detail || (e instanceof Error ? e.message : 'Processing unavailable') });
+    processing.set({ ids, fitting, error: detail || (e instanceof Error ? e.message : 'Processing unavailable') });
   }
 }
 
@@ -291,6 +312,7 @@ export async function editGroup(
   const original = edited.request;
   // Corrections belong to the combined signal and must be recomputed after any member edit.
   const recipe = { ...original.recipe };
+  delete recipe.fitting;
   if (recipe.despike_method !== 'modz' || group.recipe.despike_method === 'ml') {
     recipe.despike_method = group.recipe.despike_method;
     delete recipe.despike_params;
@@ -308,6 +330,6 @@ export async function editGroup(
     throw new Error('This selection is already included.');
   }
   const rows = state.rows.slice();
-  rows[index] = { ...rows[index], request, result, scan: group.scan, memberScans: group.memberScans };
+  rows[index] = { ...rows[index], request, result, beforeFit: undefined, scan: group.scan, memberScans: group.memberScans };
   commit(rows, original.row_id);
 }

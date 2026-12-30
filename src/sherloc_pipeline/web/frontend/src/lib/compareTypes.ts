@@ -1,4 +1,4 @@
-import type { ScanDetail, ScanPoint, SpectrumProvenance, DespikeParams, BaselineParams } from './types';
+import type { ScanDetail, ScanPoint, SpectrumProvenance, DespikeParams, BaselineParams, FitParams, FitResponse } from './types';
 
 export interface ComparisonScan {
   scan: Omit<ScanDetail, 'colorized_aci_available' | 'processing_error' | 'shots_per_point'> & {
@@ -107,7 +107,15 @@ export interface Recipe {
   level: 'norm' | 'base' | 'bkg_base';
   background?: { bg_type: 'as' | 'fs'; scale: 'auto' | number };
   baseline?: Baseline;
+  fitting?: Required<FitParams>;
 }
+
+export type ComparisonFit = Pick<FitResponse, 'n_peaks' | 'peaks' | 'r_squared' | 'model_selection_method'> & {
+  status: 'applied' | 'empty' | 'refused' | 'skipped' | 'failed';
+  request: { fitting: Required<FitParams> };
+  interval_indices: Bounds | null;
+  provenance: { input_result_digest: string; warnings: string[]; config_hash: string };
+};
 
 export interface RowRequest {
   row_id: string;
@@ -116,6 +124,7 @@ export interface RowRequest {
   recipe: Recipe;
   expected_source_digest?: string;
   expected_native_digest?: string;
+  expected_input_digest?: string;
   membership_reviewed?: boolean;
 }
 
@@ -143,6 +152,10 @@ export interface RowResult {
   wavenumber: number[];
   level: string;
   path: string[];
+  fit: ComparisonFit | null;
+  fit_y?: (number | null)[];
+  fit_line?: (number | null)[];
+  residual?: (number | null)[];
   steps: {
     operation: string;
     status: string;
@@ -157,6 +170,7 @@ export interface RowResult {
 export interface ComparisonRow {
   paletteSlot: number;
   keepOwn?: boolean;
+  beforeFit?: { request: RowRequest; result: RowResult };
   memberScans?: ComparisonScan['scan'][];
   request: RowRequest;
   result: RowResult;
