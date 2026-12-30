@@ -142,7 +142,7 @@ def _load_point_spectra(
     region: str = "R1",
     *,
     skip_unreadable: bool = False,
-    parent_ids: dict[str, str] | None = None,
+    mask_parents: dict[str, tuple[SpectrumORM, np.ndarray]] | None = None,
     spectrum_type: str = "dark_subtracted",
 ) -> dict[str, np.ndarray]:
     """Load spectra for scan points from DB.
@@ -152,7 +152,10 @@ def _load_point_spectra(
         scan_point_ids: Scan point UUIDs to load.
         region: Detector region ("R1", "R2", "R3").
         spectrum_type: Measured representation resolved from the scan's source.
-        parent_ids: When supplied, record the spectrum ID for each decoded point.
+        mask_parents: When supplied, record each point's earliest row and its array.
+            The batch stores its masks on that row
+            (``CRMaskService.persist_masks``), which can differ from the one
+            returned here when a point has more than one.
         skip_unreadable: How to treat a stored blob that will not decode.
             The default, False, lets the decode error out and fail the job
             that asked for it. A corrupt spectrum must not be downgraded to
@@ -202,8 +205,10 @@ def _load_point_spectra(
             )
             continue
         result[s.scan_point_id] = data
-        if parent_ids is not None:
-            parent_ids[s.scan_point_id] = s.id
+        if mask_parents is not None:
+            first, _ = mask_parents.get(s.scan_point_id, (None, None))
+            if first is None or (s.created_at, s.id) < (first.created_at, first.id):
+                mask_parents[s.scan_point_id] = (s, data)
     return result
 
 
@@ -708,13 +713,13 @@ class MapFitService:
         sp_ids = [sp.id for sp in scan_points]
         spectrum_type = resolve_spectrum_type(session.get(ScanORM, scan_id))
         r1_spectra: dict[str, np.ndarray] = {}
-        parents = {}
+        parents: dict[str, tuple[SpectrumORM, np.ndarray]] = {}
         if raman_domains:
             r1_spectra = _load_point_spectra(
-                session, sp_ids, region="R1", spectrum_type=spectrum_type, parent_ids=parents,
+                session, sp_ids, region="R1", spectrum_type=spectrum_type, mask_parents=parents,
             )
         hydration_masks = (
-            stored_masks(session, parents)
+            stored_masks(session, {point: row.id for point, (row, _) in parents.items()})
             if "hydration" in domains and spectrum_type == "dark_subtracted" else {}
         )
 
@@ -864,8 +869,9 @@ class MapFitService:
                     try:
                         if domain == "hydration":
                             factor = None if spectrum_type == "laser_normalized" else (max_pd / pd_val if pd_val else 1.0)
+                            _, raw_r1 = parents.get(sp.id, (None, r1_spectra[sp.id]))
                             axis, signal, masked = map_hydration_input(
-                                r1_spectra[sp.id], wavenumber_r1, r1_mask, factor,
+                                raw_r1, wavenumber_r1, r1_mask, factor,
                                 hydration_masks.get(sp.id, (None, None)), self.config,
                             )
                             result = _fit_raman_domain(

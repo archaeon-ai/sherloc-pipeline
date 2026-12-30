@@ -186,7 +186,7 @@ class CRMaskService:
                                     region=region,
                                     spectrum_type=PARENT_SPECTRUM_TYPE,
                                 )
-                                .order_by(SpectrumORM.created_at)
+                                .order_by(SpectrumORM.created_at, SpectrumORM.id)
                                 .first()
                             )
                         if spectrum is None:

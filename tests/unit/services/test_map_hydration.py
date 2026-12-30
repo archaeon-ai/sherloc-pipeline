@@ -360,3 +360,56 @@ def test_older_profile_uses_the_batch_threshold_fallback(floor, fallback):
     del profile[floor]
     assert not _fit(y, **profile).peaks
     assert floor not in profile
+
+
+@pytest.mark.parametrize("later_first", [False, True])
+def test_map_reads_the_r1_row_that_carries_the_stored_masks(database, monkeypatch, later_first):
+    """With two R1 rows at a point, the batch's masks and the map's O-H input belong to the same one."""
+    from sherloc_pipeline.database.models import ScanORM, SpectrumORM
+    from sherloc_pipeline.services import map_fitting
+    from sherloc_pipeline.services.cr_masks import CRMaskService
+
+    with get_session_factory(database).begin() as session:
+        kept = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        values = np.frombuffer(map_fitting.zlib.decompress(kept.intensities), dtype=np.float32)
+        doubled = map_fitting.zlib.compress((2 * values).astype(np.float32).tobytes())
+        original = kept.intensities
+        # The earliest row counts, whichever of the two the table returns first.
+        kept.created_at = datetime(2001 if later_first else 2000, 1, 1)
+        session.add(SpectrumORM(
+            id="00000000-0000-4000-8000-000000000001", scan_point_id=kept.scan_point_id, region="R1",
+            spectrum_type=kept.spectrum_type, processing_level="derived", intensities=doubled,
+            created_at=datetime(2000 if later_first else 2001, 1, 1),
+        ))
+        session.flush()
+        scan = session.get(ScanORM, SCAN)
+        where = dict(sol=f"{scan.sol.sol_number:04d}", target=scan.target, scan=scan.scan_name)
+        points = [synthetic_id(9000, i) for i in range(2)]
+        others = {k: v.copy() for k, v in map_fitting._load_point_spectra(session, points).items()}
+    for method, channels in (("ml_test", [101]), (MASK_METHOD, [403])):
+        CRMaskService().persist_masks(**where, database_path=database.url.database, despike_metadata={
+            "method": method, "model_sha256": "a" * 64, "tau": {"R1": 3}, "masks": {"0": {"R1": channels}},
+        })
+
+    seen, inputs = {}, {}
+    decide, prepare = map_hydration.decide_hydration, map_fitting._preprocess_r1_intensity
+    monkeypatch.setattr(map_hydration, "decide_hydration",
+                        lambda point, **kw: seen.setdefault(point["point_idx"], point) and decide(point, **kw))
+
+    def capture(x, y, *args, **kwargs):
+        inputs[len(inputs)] = y.copy()
+        return prepare(x, y, *args, **kwargs)
+
+    monkeypatch.setattr(map_fitting, "_preprocess_r1_intensity", capture)
+    fitted = []
+    with get_session_factory(database)() as session:
+        MapFitService({}).run_map_fit(session, SCAN, ["hydration", "minerals"], [0, 1], {}, fitted.append,
+                                      lambda *a: None, lambda *a: None, threading.Event())
+    assert fitted[0].results["hydration"].screened and not fitted[1].results["hydration"].screened
+    assert np.flatnonzero(seen[0]["hydration_masked"]).tolist() == [403 - 52]
+    raw = np.frombuffer(map_fitting.zlib.decompress(doubled if later_first else original), dtype=np.float32)
+    expected = np.round(raw[52:575].astype(float) * (1033 / 1000), 3)
+    expected[49] = float(f"{expected[[48, 50]].mean():.3f}")
+    assert np.array_equal(seen[0]["y"], expected)
+    # The other domains read the row they read before.
+    assert np.array_equal(inputs[0], (others[points[0]] * (1033 / 1000))[52:575])
