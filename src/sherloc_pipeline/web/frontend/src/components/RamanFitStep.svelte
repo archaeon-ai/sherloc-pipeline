@@ -135,7 +135,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       // As in the batch, a point the rising-baseline rule flags is not assessed for
       // hydration: no fit is applied and no band is reported.
       if (hydrationRefused(domain, result)) {
-        refused = 'Rising baseline: hydration not assessed.';
+        refused = ['Rising baseline: hydration not assessed.', result.hydration_batch_check?.screening_note].join(' ').trim();
         batchCheckGeneration = gen;
         lastNPeaks = null;
         lastRSquared = null;

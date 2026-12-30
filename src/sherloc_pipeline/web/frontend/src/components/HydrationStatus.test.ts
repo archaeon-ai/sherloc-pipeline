@@ -129,3 +129,17 @@ it('offers the stored interval only on the hydration domain', async () => {
   await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'minerals' } });
   expect(screen.queryByText(/Stored result/)).toBeNull();
 });
+
+it('keeps the screening notice on a rising baseline without applying its peaks', async () => {
+  const result = response(true);
+  result.hydration_batch_check!.screening_note = 'O-H bands are not screened for cosmic rays.';
+  vi.spyOn(api, 'postFit').mockResolvedValue(result);
+  const { component } = render(RamanFitStep, { props });
+  const applied = vi.fn();
+  component.$on('apply', applied);
+  await fireEvent.click(screen.getByText('Fit Spectrum'));
+  expect(await screen.findByText(/hydration not assessed/)).toBeVisible();
+  expect(screen.getByText(/not screened for cosmic rays/)).toBeVisible();
+  expect(screen.queryByText('Would store')).toBeNull();
+  expect(applied).not.toHaveBeenCalled();
+});
