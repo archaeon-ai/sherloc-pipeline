@@ -136,6 +136,10 @@ export async function addSelections(
   const added = results.slice(checks.length);
   if (review && !review(added.map((result, i) => ({ item: additions[i], result })))) return false;
   const current = get(comparison);
+  // Undo may have restored rows of the other quantity in the meantime.
+  if (current.rows.some(row => row.request.recipe.region !== region)) {
+    throw new Error('Choose one spectral quantity.');
+  }
   const rows = current.rows.slice();
   const taken = new Set(rows.map(r => r.paletteSlot));
   for (const [i, result] of added.entries()) {
@@ -223,6 +227,12 @@ export function processTargets(rows: ComparisonRow[], id: string, all: boolean) 
   return rows.filter(row => all ? !row.keepOwn : row.request.row_id === id);
 }
 
+// The reduction as it was carried out. The configuration behind an automatic trim can change.
+function reduction(result: RowResult) {
+  const average = result.selection.average;
+  return JSON.stringify(average && [average.method, average.resolved_trim_pct, average.cut_per_tail]);
+}
+
 export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {
   cancelProcessing();
   const targets = processTargets(get(comparison).rows, id, all);
@@ -249,6 +259,9 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
       if (i < 0) return row;
       if (row.result !== targets[i].result || results[i].native_digest !== row.result.native_digest) {
         throw new Error('Source changed. Refresh the selection.');
+      }
+      if (reduction(results[i]) !== reduction(row.result)) {
+        throw new Error('Result changed. Refresh the selection.');
       }
       return { ...row, request: inputs[i], result: results[i] };
     });
