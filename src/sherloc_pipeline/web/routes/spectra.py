@@ -288,7 +288,8 @@ def _extract_intensities(spectrum: SpectrumORM) -> np.ndarray:
 
 
 def _stitch_point_r123(
-    session: Session, point_id: str, spectrum_type: str = "dark_subtracted"
+    session: Session, point_id: str, spectrum_type: str = "dark_subtracted",
+    *, sources: Optional[dict[str, SpectrumORM]] = None,
 ) -> Optional[np.ndarray]:
     """Fetch R1, R2, R3 for a scan point and return stitched 2148-channel spectrum."""
     from sherloc_pipeline.core.r123_stitching import stitch_r123_spectrum
@@ -306,6 +307,8 @@ def _stitch_point_r123(
         )
         if sp is None:
             return None
+        if sources is not None:
+            sources[reg] = sp
         parts[reg] = _extract_intensities(sp)
 
     try:
@@ -349,6 +352,7 @@ def _stitch_point_r123_despiked(
     region_windows,
     interp: str,
     apply_masks: bool = True,
+    *, sources: Optional[dict[str, SpectrumORM]] = None,
 ):
     """Constituent-first despiked R123 stitch (spec §4.6).
 
@@ -375,6 +379,8 @@ def _stitch_point_r123_despiked(
         )
         if sp is None:
             return None, [], []
+        if sources is not None:
+            sources[reg] = sp
         arr = _extract_intensities(sp).astype(float)
         mask = _select_stored_mask(masks_by_spectrum.get(sp.id, []))
         in_window = []
@@ -1083,6 +1089,9 @@ def load_point_spectrum(
         else 0
     )
 
+    # More than one row can share a region and spectrum type. Keep the
+    # actual source of each array, independent of the axis query's ordering.
+    sources: dict[str, SpectrumORM] = {}
     if region == "R123":
         if do_despike:
             region_windows = _despike_region_windows()
@@ -1098,14 +1107,14 @@ def load_point_spectrum(
             missing_regions = _r123_missing_regions(session, [point.id], masks_by_spectrum)
             stitched, applied, despike_lineage = _stitch_point_r123_despiked(
                 session, point.id, spec_type, masks_by_spectrum, region_windows, interp,
-                apply_masks=not missing_regions,
+                apply_masks=not missing_regions, sources=sources,
             )
             if stitched is not None and not missing_regions:
                 despike_applied = True
                 despike_method_out = _method_of_masks(masks_by_spectrum)
                 masked_channels = applied
         else:
-            stitched = _stitch_point_r123(session, point.id, spec_type)
+            stitched = _stitch_point_r123(session, point.id, spec_type, sources=sources)
         if stitched is None:
             raise HTTPException(status_code=404, detail="Could not stitch R123 for this point")
         intensity = stitched[mask]
@@ -1121,6 +1130,7 @@ def load_point_spectrum(
         )
         if spectrum is None:
             raise HTTPException(status_code=404, detail="Spectrum not found for this point")
+        sources[region] = spectrum
         raw = _extract_intensities(spectrum)
         fits = len(raw) >= len(mask)
         intensity = raw[mask] if fits else raw
@@ -1180,7 +1190,7 @@ def load_point_spectrum(
     hydration = {}
     if spec_type == PARENT_SPECTRUM_TYPE and region in ("R1", "R123"):
         # Use the R1 parent even when the displayed trace is stitched.
-        parent = next(sp for sp, _ in axis_rows if sp.region == "R1")
+        parent = sources["R1"]
         for field, name in (("hydration_masked_positions", MASK_METHOD),
                             ("hydration_not_measured_positions", NOT_MEASURED_METHOD)):
             stored = CRMaskService.get_masks_for_spectra(session, [parent.id], method=name)

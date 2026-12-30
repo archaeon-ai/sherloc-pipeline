@@ -365,3 +365,35 @@ def test_selected_window_with_too_few_channels_is_unmeasured():
         if remaining < 10:
             assert "O-H not measured over 3350–3450 cm⁻¹" in check.summary
             assert "9" in check.summary and not fit.response.peaks
+
+
+@pytest.mark.parametrize(("region", "method"), [("R1", "none"), ("R123", "none"), ("R123", "ml")])
+def test_positions_belong_to_the_actual_r1_constituent(database, region, method):
+    """An earlier UUID on a second representation must not redirect screening."""
+    from sherloc_pipeline.database.models import ScanORM, SpectrumORM
+    from sherloc_pipeline.web.routes.spectra import load_point_spectrum
+
+    with get_session_factory(database).begin() as session:
+        original = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        second = SpectrumORM(
+            id="00000000-0000-4000-8000-000000000001", scan_point_id=original.scan_point_id,
+            region="R1", spectrum_type=original.spectrum_type, processing_level="derived",
+            intensities=original.intensities,
+        )
+        session.add(second)
+        session.flush()
+        # Follow the query that selects the actual intensity array. The
+        # provenance query sorts the two source IDs in the opposite order.
+        first = session.query(SpectrumORM).filter_by(
+            scan_point_id=original.scan_point_id, region="R1", spectrum_type=original.spectrum_type,
+        ).first()
+        expected = 402 if first is original else 411
+        for source, channel in [(original, 402), (second, 411)]:
+            session.add(CosmicRayMaskORM(
+                id=synthetic_id(9000, channel), spectrum_id=source.id, method=MASK_METHOD,
+                model_sha256="a"*64, tau=5, channel_indices=[channel], n_flagged=1,
+            ))
+        session.flush()
+        point = load_point_spectrum(session, session.get(ScanORM, SCAN), 0, region,
+                                    original.spectrum_type, method, load_config())
+        assert point.hydration_masked_positions == [point.channel_indices.index(expected)]
