@@ -23,7 +23,7 @@ from sherloc_pipeline.services.reference_serving import (
     comparison_metadata,
     matches_reference,
 )
-from sherloc_pipeline.web.schemas import ComparisonReference
+from sherloc_pipeline.web.schemas import BaselineParamsSchema, ComparisonReference
 from sherloc_pipeline.services.reference_store import MAX_OBJECT_BYTES, LocalReferenceStore
 from sherloc_pipeline.web.reference_storage import R2ReferenceStore, can_serve_trace
 
@@ -127,7 +127,12 @@ def projected(row, file, policy, release, permissions):
         if not within_limits(row, file):
             raise HTTPException(422, "Reference admission limit exceeded")
         data = comparison_metadata(row, file, entry)
-        return ComparisonReference.model_validate(data) if data else None
+        if data is None:
+            return None
+        data["baseline_defaults"] = (
+            BaselineParamsSchema().model_dump() if "base" in data["available_levels"] else None
+        )
+        return ComparisonReference.model_validate({**data, "source_digest": digest(data)})
     except (TypeError, ValueError):
         return None
 
@@ -359,7 +364,9 @@ def native_values(request, policy, row, file, *, comparison=False):
     return result
 
 
-def comparison_reference(request, release_id, trace_revision_id):
+def comparison_reference(
+    request, release_id, trace_revision_id, *, region=None, level=None, expected_digest=None
+):
     """Authorize citation and numerical export on every access, including a cache hit."""
     policy, release = permitted_release(request, release_id)
     if not policy.comparison_enabled:
@@ -373,6 +380,12 @@ def comparison_reference(request, release_id, trace_revision_id):
     metadata = projected(row, file, policy, release, permissions) if file is not None else None
     if metadata is None:
         raise HTTPException(404, "Reference trace unavailable")
+    if expected_digest is not None and metadata.source_digest != expected_digest:
+        raise HTTPException(409, "Reference changed. Refresh the selection.")
+    if region is not None and ((region == "R1") != (metadata.modality == "raman")):
+        raise HTTPException(422, "Reference and comparison use different spectral quantities")
+    if level is not None and level not in metadata.available_levels:
+        raise HTTPException(422, "This level is unavailable for the selected reference")
     values = native_values(request, policy, row, file, comparison=True)
     x = values["x"]
     if not all(math.isfinite(v) for vector in values.values() for v in vector) or (

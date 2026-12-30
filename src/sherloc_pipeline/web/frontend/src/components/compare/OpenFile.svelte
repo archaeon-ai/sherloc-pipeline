@@ -1,11 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { ApiError } from '../../lib/api';
+  import { ApiError, comparisonRelease } from '../../lib/api';
   import { readComparisonFile } from '../../lib/compareArchive';
   import { parseComparison, type SavedComparison } from '../../lib/compareDocument';
   import { needsConfirmation, reviewComparison, reviewedState, type RowReview } from '../../lib/compareReopen';
   import { clearComparison, comparison, replaceComparison } from '../../lib/compareStore';
-  import { healthStatus, processingNotice, sessionGeneration } from '../../lib/stores';
+  import { appConfig, healthStatus, processingNotice, sessionGeneration } from '../../lib/stores';
   import Dialog from './Dialog.svelte';
 
   const dispatch = createEventDispatcher<{ close: void }>();
@@ -31,7 +31,9 @@
   onDestroy(() => controller?.abort());
 
   function active(signal: AbortSignal) {
-    return !signal.aborted && sessionGeneration === generation && $comparison.revision === revision;
+    // A review that finds a held reference withdrawn empties the comparison and goes on.
+    return !signal.aborted && sessionGeneration === generation
+      && ($comparison.revision === revision || !!$comparison.referenceUnavailable);
   }
 
   function start() {
@@ -71,8 +73,11 @@
     try {
       const checked = await reviewComparison(saved, choices, signal, open ? reviews : undefined);
       if (!active(signal)) return;
-      reviews = checked;
-      if (!open || checked.some(r => !r.row) || (checked.some(needsConfirmation) && !confirmed)) return;
+      // The release or access can change while the other spectra of the file are read.
+      const release = comparisonRelease($appConfig);
+      reviews = checked.map((r): RowReview => r.row?.result.reference && r.row.result.reference.release_id !== release
+        ? { saved:r.saved, status:'No longer available' } : r);
+      if (!open || reviews.some(r => !r.row) || (checked.some(needsConfirmation) && !confirmed)) return;
       const currentVersion = checked[0].row?.result.provenance.application?.version ?? $healthStatus?.pipeline_version;
       if (currentVersion !== version) {
         confirmed = false;
@@ -132,9 +137,14 @@
             <div>
               <strong>{item.saved.label}</strong>
               {#if item.row}
-                {#each item.row.memberScans ?? [item.row.scan] as scan}
-                  <p>Sol {scan.sol_number} · {scan.scan_name}</p>
-                {/each}
+                {#if item.row.result.reference}
+                  {@const ref = item.row.result.reference}
+                  <p>{ref.instrument || 'Unstated'} · {ref.file_id}:{ref.trace_index}</p>
+                {:else}
+                  {#each item.row.memberScans ?? (item.row.scan ? [item.row.scan] : []) as scan}
+                    <p>Sol {scan.sol_number} · {scan.scan_name}</p>
+                  {/each}
+                {/if}
                 <p>{item.row.result.path.join(' → ')}</p>
                 {#if item.row.result.selection.membership_incomplete}
                   <p class="notice">Check membership</p>

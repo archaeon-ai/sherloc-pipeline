@@ -1,7 +1,8 @@
 import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from './api';
 import { stack } from './compareDisplay';
+import { verifyReference } from './compareReferences';
 import type { SavedComparison, SavedRow, SavedSource, ScanIdentity } from './compareDocument';
-import type { Comparison } from './compareStore';
+import { discardRefusedReference, refusalMark, refusedSince, type Comparison } from './compareStore';
 import type { ComparisonRow, ComparisonScan, RowRequest, RowResult } from './compareTypes';
 import { exactScans } from './scanLink';
 import type { ScanListItem } from './types';
@@ -34,7 +35,10 @@ function sameScan(a: ScanIdentity, b: Record<string,unknown>) {
 
 function verifyIdentity(source: SavedSource, result: RowResult) {
   const id = result.identity;
-  if (source.kind === 'reference') return false;
+  if (source.kind === 'reference') {
+    verifyReference(source,result);
+    return id?.release_id === source.release_id && id.trace_revision_id === source.trace_revision_id;
+  }
   if (source.kind === 'group') {
     const members = id?.members;
     return Array.isArray(members) && members.length === source.members.length &&
@@ -73,7 +77,7 @@ function scanResolver(choices: Map<string,string>, signal: AbortSignal) {
 
   return async function resolve(saved: SavedRow): Promise<Selection | AmbiguousScan> {
     const src = saved.source;
-    if (src.kind === 'reference') throw new Missing();
+    if (src.kind === 'reference') return {source:src};
     if (src.kind === 'group') {
       const memberScans = [];
       for (const [i,identity] of src.members.entries()) {
@@ -116,6 +120,7 @@ export async function reviewComparison(
   saved: SavedComparison, choices: Map<string,string>, signal: AbortSignal, prior?: RowReview[],
 ): Promise<RowReview[]> {
   const lookup = scanResolver(choices, signal);
+  const mark = refusalMark();
   async function review(entry: SavedRow, previous?: ComparisonRow): Promise<RowReview> {
     try {
       signal.throwIfAborted();
@@ -144,6 +149,7 @@ export async function reviewComparison(
       const opened = statusFor(entry,result);
       return { saved:entry, status:opened.status, row:{...entry.presentation, ...scans, request, result, opened} };
     } catch (e) {
+      discardRefusedReference(entry.source as RowRequest['source'],e);
       signal.throwIfAborted();
       if (e instanceof ApiError && e.status === 401) throw e;
       if (e instanceof Missing || (e instanceof ApiError && [403,404].includes(e.status))) {
@@ -154,11 +160,14 @@ export async function reviewComparison(
     }
   }
   const results: RowReview[] = [];
-  for (let i = 0; i < saved.rows.length; i+=2) {
+  for (let i = 0; i < saved.rows.length;) {
+    const size = saved.rows[i].source.kind === 'reference' && saved.rows[i+1]?.source.kind === 'reference' ? 1 : 2;
     signal.throwIfAborted();
-    results.push(...await Promise.all(saved.rows.slice(i,i+2).map((entry,j) => review(entry,prior?.[i+j]?.row))));
+    results.push(...await Promise.all(saved.rows.slice(i,i+size).map((entry,j) => review(entry,prior?.[i+j]?.row))));
+    i += size;
   }
-  return results;
+  return results.map((r): RowReview => r.row && refusedSince(mark,r.row.request.source)
+    ? { saved:r.saved, status:'No longer available' } : r);
 }
 
 export function needsConfirmation(review: RowReview) {

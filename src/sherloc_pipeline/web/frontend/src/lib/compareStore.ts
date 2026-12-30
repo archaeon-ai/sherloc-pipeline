@@ -1,6 +1,8 @@
 import { get, writable } from 'svelte/store';
+import { ApiError, referenceRefusal } from './api';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
+import { batchSize, verifyReference } from './compareReferences';
 import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, FigureOptions, FigureOutput, FormatDraft, Match, PageOptions, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
@@ -14,6 +16,7 @@ export interface Comparison {
   outputs?: FigureOutput[];
   match?: Match;
   matchCleared?: boolean;
+  referenceUnavailable?: boolean;
   pipelineChange?: { previous: string; current: string };
 }
 
@@ -51,6 +54,57 @@ export function clearComparison() {
   comparison.set(empty());
 }
 
+// An unavailable protected input invalidates the complete comparison,
+// including plots and undo entries that would otherwise retain its arrays.
+export function discardUnavailableReference() {
+  clearComparison();
+  comparison.set({ ...empty(), referenceUnavailable:true });
+}
+
+type AskedReference = { kind:'reference'; release_id:string; trace_revision_id?:string };
+type Refusal = AskedReference & { scope: NonNullable<ReturnType<typeof referenceRefusal>> };
+
+// Every refusal in the order of arrival. A step that reads references notes where the list
+// ends when it begins, so its results never bring back what was refused in the meantime.
+const refusals: Refusal[] = [];
+export const refusalMark = () => refusals.length;
+
+// One trace of a release, a whole release, or the library.
+function covers(refusal: Refusal, source: RowRequest['source']) {
+  return source.kind === 'reference' && (refusal.scope === 'library' || (source.release_id === refusal.release_id
+    && (refusal.scope === 'release' || source.trace_revision_id === refusal.trace_revision_id)));
+}
+
+export function refusedSince(mark: number, source: RowRequest['source']) {
+  return refusals.slice(mark).some(refusal => covers(refusal,source));
+}
+
+// A refusal takes away every held copy it covers, undo entries included.
+// One that covers nothing held fails only the steps that are reading it.
+export function discardRefusedReference(source: RowRequest['source'] | AskedReference, cause: unknown) {
+  const scope = referenceRefusal(cause);
+  if (source.kind !== 'reference' || !scope) return;
+  const refusal: Refusal = { ...source, scope };
+  refusals.push(refusal);
+  if ([get(comparison), ...history].some(state => state.rows.some(r => covers(refusal,r.request.source)))) {
+    discardUnavailableReference();
+  }
+}
+
+export function checkReferenceRelease(release: string | null) {
+  const expired = (state: Comparison) => state.rows.some(r =>
+    r.result.reference && r.result.reference.release_id !== release);
+  if (expired(get(comparison))) {
+    discardUnavailableReference();
+    return false;
+  }
+  if (history.some(expired)) {
+    history = [];
+    canUndo.set(false);
+  }
+  return true;
+}
+
 // A file replaces the current comparison only after review and fresh reads.
 // Its contents cannot contribute to this tab's pending requests or undo history.
 export function replaceComparison(value: Omit<Comparison,'revision'>) {
@@ -78,7 +132,7 @@ function commit(
       old.request.row_id === r.request.row_id && signalDigest(old) === signalDigest(r)))
   );
   comparison.set({
-    ...previous, matchCleared: invalidated,
+    ...previous, referenceUnavailable:false, matchCleared: invalidated,
     ...(invalidated ? { match: undefined } : {}),
     ...(!rows.length ? { mode: 'stack' as const, options: undefined, pipelineChange: undefined } : {}),
     xRange: rows.length ? previous.xRange : undefined, ...changes,
@@ -109,14 +163,20 @@ export function removeRow(id: string) {
 async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: Resolver) {
   const results: RowResult[] = [];
   const generation = session;
-  for (let i = 0; i < requests.length; i += 2) {
+  const mark = refusalMark();
+  for (let i = 0; i < requests.length; i += batchSize(requests,i)) {
     signal.throwIfAborted();
     if (generation !== session) return [];
-    const batch = await Promise.allSettled(requests.slice(i, i + 2).map(async request => {
-      const result = await resolve(request, signal);
+    const batch = await Promise.allSettled(requests.slice(i, i + batchSize(requests,i)).map(async request => {
+      const result = await resolve(request, signal).catch(cause => {
+        // A refusal counts when it arrives, whatever becomes of the other requests or of this step.
+        discardRefusedReference(request.source, cause);
+        throw cause;
+      });
       if (result.row_id !== request.row_id || result.revision !== request.revision) {
         throw new Error('Selection changed. Review the selected points.');
       }
+      if (request.source.kind === 'reference') verifyReference(request.source,result);
       return result;
     }));
     signal.throwIfAborted();
@@ -124,6 +184,9 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
       if (reply.status === 'rejected') throw reply.reason;
       results.push(reply.value);
     }
+  }
+  if (requests.some(r => refusedSince(mark,r.source))) {
+    throw new ApiError(404,'unavailable','Reference trace unavailable.');
   }
   return results;
 }
@@ -266,6 +329,7 @@ export function cancelProcessing() {
 export function setKeepOwn(id: string, keepOwn: boolean) {
   cancelProcessing();
   const state = get(comparison);
+  if (state.rows.some(r => r.request.row_id === id && r.request.source.kind === 'reference')) return;
   commit(state.rows.map(r => r.request.row_id === id ? { ...r, keepOwn } : r), state.activeId);
 }
 
@@ -356,7 +420,7 @@ export function zoom(range?: Bounds) {
 }
 
 export function processTargets(rows: ComparisonRow[], id: string, all: boolean) {
-  return rows.filter(row => all ? !row.keepOwn : row.request.row_id === id);
+  return rows.filter(row => all ? !row.keepOwn && row.request.source.kind !== 'reference' : row.request.row_id === id);
 }
 
 // The reduction as it was carried out. The configuration behind an automatic trim can change.
@@ -374,6 +438,11 @@ export async function applyRecipe(
   const fitting = !!recipe.fitting;
   if (fitting && all) throw new Error('Fit one selected row.');
   const before = get(comparison);
+  const selected = before.rows.find(r => r.request.row_id === id);
+  if (selected?.request.source.kind === 'reference' && (
+    all || fitting || recipe.despike_method !== 'none' || recipe.background || recipe.level === 'bkg_base'
+    || !selected.result.reference?.available_levels.includes(recipe.level)
+  )) throw new Error('Only documented laboratory processing is available for references.');
   const ids = processTargets(before.rows, id, all).map(row => row.request.row_id);
   if (!ids.length) return false;
   // Withhold a previous fit immediately. Even a failed retry must leave a

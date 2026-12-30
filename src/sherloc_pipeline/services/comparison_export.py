@@ -34,6 +34,7 @@ from sherloc_pipeline.models.comparison import (
 )
 from sherloc_pipeline.services.comparison import ResolvedRow
 from sherloc_pipeline.services.reference_import import digest
+from sherloc_pipeline.services.comparison_references import publication_credits
 
 RENDERER = Path(__file__).resolve().parents[1] / "visualization" / "comparison.py"
 MAX_BYTES = 256 * 1024 * 1024
@@ -220,6 +221,15 @@ def render(
             fit_y=row.fit_columns.get("fit_y"),
             fit_domain=row.node.fit.request["fitting"]["domain"] if row.node.fit else None,
             y_unit=row.node.y_unit,
+            stated_unit=row.node.source.get("provenance", {}).get("intensity_unit"),
+            laboratory=row.node.kind == "reference",
+            excitation_nm=row.node.source.get("provenance", {}).get("excitation_nm"),
+            resolution=row.node.axis.reported_resolution,
+            trace_label=(
+                f"{row.node.source['reference']['file_id']}:{row.node.source['reference']['trace_index']}"
+                if "reference" in row.node.source
+                else None
+            ),
             break_before=row.node.axis.break_before,
         )
         for i, row in enumerate(rows)
@@ -490,7 +500,7 @@ def record(rows, proof, actor, started, completed, nodes, checksum):
                 if proof.display.mode == "overlay"
                 else "Stacked spectra. Factors and offsets apply only to the plotted values."
             ),
-            publications=[],
+            publications=publication_credits(nodes),
             example_limits=[],
             hash_definition=HASH_DEFINITION,
         ),

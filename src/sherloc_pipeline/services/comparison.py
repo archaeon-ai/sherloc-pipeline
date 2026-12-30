@@ -16,6 +16,30 @@ def array_sha256(values) -> str:
     return hashlib.sha256(np.asarray(values, dtype="<f8").tobytes()).hexdigest()
 
 
+def reference_digest(data: dict) -> str:
+    """Keep catalog hashes distinct from the portable binary64 CSV digests."""
+    return digest(
+        {
+            key: data[key]
+            for key in (
+                "release_id",
+                "trace_revision_id",
+                "file_revision_id",
+                "source_sha256",
+                "axis_sha256",
+                "intensity_sha256",
+                "point_count",
+                "x_quantity",
+                "x_unit",
+                "y_unit",
+                "excitation_value",
+                "excitation_unit",
+                "column_role",
+            )
+        }
+    )
+
+
 def native_axis(x, channels, provenance):
     if not x or len(x) != len(channels) or len(x) > MAX_CHANNELS:
         raise ValueError(f"Expected 1 to {MAX_CHANNELS} native samples with detector channels")
@@ -63,6 +87,8 @@ class ResolvedRow:
     @cached_property
     def native_digest(self):
         """Identify the acquisition independently of local keys, builds and cleaning choices."""
+        if self.node.kind == "reference":
+            return reference_digest(self.node.source["reference"])
         if self.node.kind == "group":
             return digest([m["native_digest"] for m in self.node.selection["members"]])
         p = self.node.source["provenance"]
@@ -138,6 +164,7 @@ class ResolvedRow:
             "fit": n.fit,
             **self.fit_columns,
             "provenance": n.source["provenance"],
+            **({"reference": n.source["reference"]} if n.kind == "reference" else {}),
             "warnings": n.warnings,
         }
 

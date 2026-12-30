@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { unitLabel } from '../../lib/compareFormat';
   import type { ComparisonRow } from '../../lib/compareTypes';
 
   export let row: ComparisonRow;
   $: fit = row.result.fit;
+  $: intensity = unitLabel(row.result);
   $: unit = row.result.axis.unit === 'nm' ? 'nm' : 'cm⁻¹';
   const number = (n: number | null, digits = 2) => n == null ? '—' : n.toFixed(digits);
 </script>
@@ -20,7 +22,7 @@
           <thead><tr>
             <th>Center ({unit})</th>
             <th>FWHM ({unit})</th>
-            <th>Height ({row.result.y_unit})</th>
+            <th>Height ({intensity})</th>
             <th>SNR</th>
             <th>Fit range ({unit})</th>
           </tr></thead>
@@ -29,7 +31,7 @@
               <tr>
                 <td data-label={'Center ('+unit+')'}>{number(peak.center_cm1)}</td>
                 <td data-label={'FWHM ('+unit+')'}>{number(peak.fwhm_cm1)}</td>
-                <td data-label={'Height ('+row.result.y_unit+')'}>{number(peak.amplitude, 4)}</td>
+                <td data-label={'Height ('+intensity+')'}>{number(peak.amplitude, 4)}</td>
                 <td data-label="SNR">{number(peak.snr, 1)}</td>
                 <td data-label={'Fit range ('+unit+')'}>{fit.request.fitting.wavenumber_range.join('–')}</td>
               </tr>

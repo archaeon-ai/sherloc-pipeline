@@ -1,4 +1,5 @@
-import type { AxisOptions, ComparisonRow, DisplayMode, Pattern, RowStyle } from './compareTypes';
+import { referenceKey } from './compareReferences';
+import type { AxisOptions, ComparisonRow, DisplayMode, Pattern, RowResult, RowStyle } from './compareTypes';
 
 export const palette = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#000000'];
 export const strokes = ['solid', 'longdash', 'dashdot', 'dot'] as const;
@@ -29,13 +30,17 @@ export function styleOf(row: ComparisonRow, mode: DisplayMode) {
 }
 
 export function rowLabels(rows: ComparisonRow[]) {
-  // An automatic name takes the slot number when its label is repeated or a typed name
-  // already uses it. Format refuses to type the name another row has.
+  // An automatic name takes its library trace, if only one row shows it, or the slot number
+  // when its label is repeated or a typed name already uses it. Format refuses to type the
+  // name another row has.
   const automatic = rows.map((r,i) => r.result.label || String(i+1));
   const typed = rows.map(r => r.style?.name?.trim());
+  const traces = rows.map(r => r.result.reference && referenceKey(r.result.reference));
   return automatic.map((label,i) => {
     const repeated = automatic.indexOf(label) !== automatic.lastIndexOf(label);
-    const settled = repeated || typed.includes(label) ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
+    const trace = traces[i];
+    const suffix = trace && traces.indexOf(trace) === traces.lastIndexOf(trace) ? trace : rows[i].paletteSlot + 1;
+    const settled = repeated || typed.includes(label) ? label + ' · ' + suffix : label;
     return typed[i] || settled;
   });
 }
@@ -89,4 +94,9 @@ export function formatTicks(low: number, high: number, step: number) {
   const ticktext = tickvals.map(v => digits > 9 || Math.abs(v)>=1e10
     ? Number(v.toPrecision(12)).toExponential().toUpperCase() : v.toFixed(digits));
   return { tickmode:'array' as const, tickvals, ticktext };
+}
+
+export function unitLabel(result: RowResult) {
+  if (result.y_unit === 'other') return result.provenance.intensity_unit || 'other';
+  return result.y_unit === 'au' ? 'a.u.' : result.y_unit;
 }

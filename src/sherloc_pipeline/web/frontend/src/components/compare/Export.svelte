@@ -1,9 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
-  import { ApiError, downloadComparison, proofComparison } from '../../lib/api';
-  import { clearComparison, comparison, exportRequest, setExportOptions } from '../../lib/compareStore';
+  import { ApiError, downloadComparison, proofComparison, referenceRefusal } from '../../lib/api';
+  import { clearComparison, comparison, discardUnavailableReference, exportRequest, setExportOptions } from '../../lib/compareStore';
   import type { FigureOutput, PageOptions, Proof } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
+  import { conciseWarnings, sourceCredits } from '../../lib/compareReferences';
   import { formatValue } from '../../lib/compareDisplay';
   import Formats from './Formats.svelte';
   import Artwork from './Artwork.svelte';
@@ -16,7 +17,9 @@
   let page: PageOptions = $comparison.page ?? { preset:'one_column' };
   const rows = $comparison.rows;
   const fitCount = rows.filter(row => row.result.fit_y).length;
-  const scans = new Set(rows.flatMap(row => row.memberScans?.map(s => s.id) ?? [row.scan.id]));
+  const scans = new Set(rows.flatMap(row => row.memberScans?.map(s => s.id) ?? (row.scan ? [row.scan.id] : [])));
+  const references = rows.flatMap(r => r.result.reference ? [r.result.reference] : []);
+  const credits = sourceCredits(references);
   let outputs = first.outputs;
   let body = first;
   let controller = new AbortController();
@@ -42,6 +45,11 @@
   }
 
   function failure(cause: unknown) {
+    if (referenceRefusal(cause) && references.length) {
+      discardUnavailableReference();
+      dispatch('close');
+      return;
+    }
     if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
       clearComparison();
       dispatch('close');
@@ -106,7 +114,7 @@
       dispatch('close');
     } catch (e) {
       if (current(signal)) {
-        if (e instanceof ApiError && e.status === 409) proof = null;
+        if (e instanceof ApiError && [404,409].includes(e.status)) proof = null;
         failure(e);
       }
     } finally {
@@ -139,10 +147,22 @@
         <p class="data">spectra.csv &nbsp; metadata.json</p>
         <p>{rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}
           {#if fitCount} · {fitCount} {fitCount === 1 ? 'fit' : 'fits'}{/if}
-          · {scans.size} {scans.size === 1 ? 'source scan' : 'source scans'}</p>
+          {#if scans.size} · {scans.size} {scans.size === 1 ? 'source scan' : 'source scans'}{/if}
+          {#if references.length} · {references.length} {references.length === 1 ? 'reference' : 'references'}{/if}</p>
         <h3>Account</h3>
         <p>metadata.json &nbsp; · &nbsp; {proof.account.provider} / {proof.account.subject} / {proof.account.tier}</p>
-        {#each proof.warnings as warning}<p class="warning">{warning}</p>{/each}
+        {#each credits as credit}
+          {@const item = credit.source}
+          <div class="credit">
+            {#each credit.labels as label}<strong>{label}</strong>{/each}
+            <p>{item.citation_text || item.citation_doi}</p>
+            {#if item.citation_text && item.citation_doi && !item.citation_text.includes(item.citation_doi)}
+              <p>{item.citation_doi}</p>
+            {/if}
+            <p>{item.license_identifier || item.license_text} · {item.license_source}</p>
+          </div>
+        {/each}
+        {#if proof.warnings.length}<p class="warning">{conciseWarnings(proof.warnings).join(' ')}</p>{/if}
       {/if}
       <div aria-live="polite">
         {#if badOutputs}
@@ -212,6 +232,9 @@
   .note { margin-right: auto; font-size: 0.84rem; color: #475569; }
   .summary, ol { color: #475569; display: flex; gap: 4px 16px; flex-wrap: wrap; justify-content: center; font-size: 0.81rem; margin-top: 12px; }
   ol { list-style: none; margin-top: 6px; overflow-wrap: anywhere; }
+  .credit { border: 1px solid #bfdbfe; background: #f5f9ff; padding: 10px; border-radius: 6px; font-size: 0.84rem; margin: 10px 0; }
+  .credit strong { display: block; }
+  .credit p { margin: 6px 0 0; font-size: 0.8rem; }
   .warning { color: #92400e; background: #fffbeb; padding: 6px 8px; border-radius: 5px; }
   [role=alert] { color: var(--color-error); }
   aside { background: var(--color-background); padding: 22px; display: flex; flex-direction: column; align-items: center; }
@@ -222,6 +245,9 @@
   .tools input { width: 16px; height: 16px; accent-color: var(--color-primary); }
   img { box-shadow: var(--shadow-md); width: min(100%,640px); margin-block: auto; }
   .gray { filter: url(#comparison-luminance); }
+  @media (min-width: 1025px) {
+    aside { position: sticky; top: 0; align-self: start; min-height: min(64vh,660px); max-height: calc(92vh - 132px); overflow: auto; }
+  }
   @media (max-width: 1024px) {
     .content { display: flex; flex-direction: column-reverse; }
     aside, section { padding: 16px; }

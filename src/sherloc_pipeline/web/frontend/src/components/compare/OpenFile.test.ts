@@ -167,7 +167,7 @@ it('reads all collision pages and requires the user to select an available scan'
   await fireEvent.change(choice,{target:{value:'second-id'}});
   await screen.findByText('Unchanged');
   await fireEvent.click(button('Open'));
-  await waitFor(() => expect(get(comparison).rows[0]?.scan.id).toBe('second-id'));
+  await waitFor(() => expect(get(comparison).rows[0]?.scan?.id).toBe('second-id'));
   expect(live.mock.calls[0][0].source.id).toBe('second-id');
 });
 

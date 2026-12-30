@@ -925,6 +925,32 @@ physical axis. Unknown intensity or excitation units remain unset.
 flag reads the two native vectors through the verified loader. It preserves
 repeated coordinates. Permissions are checked before using a cached vector.
 
+### References in a comparison
+
+Select a laboratory curve with a `reference` source, the pinned `release_id`
+and `trace_revision_id`. Use the digest returned by discovery as
+`expected_source_digest`. The request's `region` selects the common axis family.
+Raman shift uses `R1` and wavelength uses `R123`. It assigns no detector region to
+the reference. A laboratory row always has `despike_method` set to `none`.
+
+Use the levels in `available_levels`. The initial level is `supplied`.
+A documented starting signal with an explicit normalization basis can expose
+`norm`. A reference can use the interactive `base` step only with evidence of
+an uncorrected baseline, continuous strictly increasing Raman shifts and the
+same validated asPLS parameters. The original array is retained. Neither a
+processed mean nor a maximum of one establishes a normalized starting signal.
+A reference cannot use a rover background, laser or mask correction, contribute
+to a scan average or request an instrument fit. The bulk sample controls skip it.
+
+The comparison stores the approved projection at `node.source.reference`.
+The reference catalog's typed-array digests and the CSV binary64 digests have
+different definitions. The CSV has empty detector indices and no inferred
+secondary axis for a reference. The JSON preserves the source unit, missing
+excitation evidence, measurement role, publication and license. Shared citations
+appear once in `notes.publications`. Reopening checks the same release and trace
+again. If export permission is withdrawn after proof, the complete download is
+refused.
+
 ## See Also
 
 - [README.md](../README.md) - CLI usage and examples

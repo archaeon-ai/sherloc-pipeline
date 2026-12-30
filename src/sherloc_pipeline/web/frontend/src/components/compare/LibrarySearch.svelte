@@ -1,12 +1,30 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy } from 'svelte';
   import { searchComparisonReferences } from '../../lib/api';
+  import { discardRefusedReference } from '../../lib/compareStore';
   import { sessionGeneration } from '../../lib/stores';
   import type { ComparisonReference, ReferenceModality, ReferenceQuery, ReferenceRole } from '../../lib/types';
+  import type { ReferenceLevel as Level } from '../../lib/types';
+  import { referenceKey, type ReferenceChoice } from '../../lib/compareReferences';
+  import ReferenceLevel from './ReferenceLevel.svelte';
   import ReferenceDetails from './ReferenceDetails.svelte';
 
   export let releaseId: string;
   export let modality: ReferenceModality;
+  export let selected: ReferenceChoice[] = [];
+  export let selectable = false;
+  export let disabled = false;
+  const dispatch = createEventDispatcher<{ toggle:ReferenceChoice; change:ReferenceChoice }>();
+  let levels: Record<string,Level> = {};
+  function change(item: ComparisonReference, level: Level) {
+    levels = { ...levels, [item.trace_revision_id]:level };
+    dispatch('change',{item,level});
+  }
+  function toggle(item: ComparisonReference, level: Level) {
+    expanded=item.trace_revision_id;
+    dispatch('toggle',{item,level});
+  }
+
   const generation = sessionGeneration;
   let sample = '';
   let instrument = '';
@@ -57,7 +75,8 @@
       next = page.next_cursor;
       instruments = [...new Set([...instruments,...items.flatMap(r => r.instrument ? [r.instrument] : [])])].sort();
       forms = [...new Set([...forms,...items.flatMap(r => r.sample_form ? [r.sample_form] : [])])].sort();
-    } catch {
+    } catch (e) {
+      discardRefusedReference({ kind:'reference',release_id:query.release_id },e);
       if (current(signal)) error = true;
     } finally {
       if (current(signal)) pending = false;
@@ -112,14 +131,30 @@
   </div>
   {#each items as item (item.trace_revision_id)}
     {@const open = expanded === item.trace_revision_id}
+    {@const choice = selected.find(r => r.item.trace_revision_id === item.trace_revision_id)}
+    {@const level = choice?.level ?? levels[item.trace_revision_id] ?? 'supplied'}
     <div class="record" class:open>
+      <div class="heading">
+      {#if selectable}
+        <input type="checkbox" aria-label={'Select '+item.sample_name+' '+referenceKey(item)}
+          checked={!!choice} {disabled} on:change={() => toggle(item,level)} />
+      {/if}
       <button class="entry" aria-expanded={open} on:click={() => expanded = open ? '' : item.trace_revision_id}>
         <strong>{item.sample_name}</strong>
         <span>{item.instrument || 'Unstated'} &nbsp;/&nbsp; {item.sample_form || 'Unstated'} &nbsp;/&nbsp;
           {item.column_role === 'source_mean' ? 'Mean' : 'Individual'}</span>
         <span class="mono">{item.file_id}:{item.trace_index}</span>
       </button>
-      {#if open}<ReferenceDetails {item} />{/if}
+      </div>
+      {#if open}
+        <ReferenceDetails {item} />
+        {#if selectable}
+          <div class="level">
+            <ReferenceLevel {item} value={level} {disabled} on:change={e => change(item,e.detail)} />
+            <p>Instrument settings and processing may differ from the sample's.</p>
+          </div>
+        {/if}
+      {/if}
     </div>
   {/each}
   {#if history.length || next}
@@ -142,7 +177,12 @@
   strong { color: var(--color-text); }
   .record { border: 1px solid var(--color-border); margin-top: 7px; border-radius: 7px; }
   .record.open { border-color: #93c5fd; }
-  .entry { display: grid; width: 100%; grid-template-columns: 1fr 1.85fr auto; gap: 12px; text-align: left;
+  .heading { display: flex; align-items: center; gap: 0; }
+  .heading input { width: 17px; height: 17px; margin: 0 0 0 14px; accent-color: var(--color-primary); flex: none; }
+  .open .heading { background: #eff6ff; border-radius: 7px; }
+  .level { padding: 12px 16px; border-top: 1px solid var(--color-border); }
+  .level p { margin-top: 10px; font-size: 0.82rem; color: #475569; }
+  .entry { min-width: 0; display: grid; width: 100%; grid-template-columns: 1fr 1.85fr auto; gap: 12px; text-align: left;
     padding: 12px 16px; align-items: center; color: #475569; background: white; font-size: 0.86rem; font-weight: 400; overflow-wrap: anywhere; }
   .entry strong { font-size: 0.95rem; }
   .entry:hover, .entry[aria-expanded=true] { background: #eff6ff; }

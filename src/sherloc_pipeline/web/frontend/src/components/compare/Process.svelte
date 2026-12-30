@@ -32,7 +32,7 @@
 
   $: targets = processTargets($comparison.rows, id, all);
   $: canMask = targets.every(r => (r.memberScans ?? [r.scan])
-    .every(s => (s.ml_mask_count ?? 0) > 0 && s.data_source !== 'pds4'));
+    .every(s => (s?.ml_mask_count ?? 0) > 0 && s?.data_source !== 'pds4'));
   $: missingExposure = targets.some(r => r.request.source.kind === 'group'
     && r.result.selection.exposure?.reference_count == null);
   $: needsBg = level === 'bkg_base';
@@ -181,7 +181,7 @@
     <div class="path">{row.result.path.join(' → ')}</div>
     {#if row.request.source.kind === 'group'}<GroupDetails info={row.result.selection} />{/if}
     <dl>
-      {#if row.request.source.kind !== 'group'}<dt>Scan</dt><dd>{row.scan.scan_name}</dd>{/if}
+      {#if row.request.source.kind !== 'group'}<dt>Scan</dt><dd>{row.scan?.scan_name}</dd>{/if}
       <dt>Calibration</dt><dd>{row.result.provenance.calibration_version || row.result.provenance.axis_source || '—'}</dd>
       <dt>Excitation</dt><dd>{row.result.provenance.excitation_nm ?? '—'} nm</dd>
       {#if appliedModz}

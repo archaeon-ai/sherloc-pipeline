@@ -1,16 +1,18 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from '../../lib/api';
-  import { addSelections, clearComparison, comparison, editGroup, takeInitialFilters } from '../../lib/compareStore';
+  import { ApiError, comparisonRelease, getComparisonScan, getScans, resolveComparisonRow, searchComparisonReferences } from '../../lib/api';
+  import { addSelections, clearComparison, comparison, discardRefusedReference, editGroup, takeInitialFilters } from '../../lib/compareStore';
   import {
     maxRows, pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
     type Filters, type Mode, type Pending, type Selection,
   } from '../../lib/compareSelection';
   import type { Average, ComparisonRow, ComparisonScan, GroupOption, Region, RowResult } from '../../lib/compareTypes';
-  import { processingNotice, sessionGeneration } from '../../lib/stores';
+  import { appConfig, processingNotice, sessionGeneration } from '../../lib/stores';
   import type { ScanListItem } from '../../lib/types';
   import { combinedSelection, editMembers, maskChoice, type Cleaning } from '../../lib/compareGroups';
+  import { referenceKey, referenceLevels, referenceSelection, type ReferenceChoice } from '../../lib/compareReferences';
+  import LibrarySearch from './LibrarySearch.svelte';
   import GroupOptions from './GroupOptions.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import LinkedSelections from './LinkedSelections.svelte';
@@ -28,6 +30,53 @@
   let cleaning: Cleaning | undefined = editing ? (editing.request.recipe.despike_method === 'ml' ? 'ml' : 'none') : undefined;
   let lastGroup = '';
 
+  let library = false;
+  let references: ReferenceChoice[] = [];
+  let release: string | null = null;
+  let libraryProbe: AbortController | undefined;
+  $: void checkLibrary(!editing ? comparisonRelease($appConfig) : null);
+
+  async function checkLibrary(candidate: string | null) {
+    libraryProbe?.abort();
+    release = null;
+    if (!candidate) return;
+    libraryProbe = new AbortController();
+    const { signal } = libraryProbe;
+    // A configured read release can lack a comparison export projection.
+    // Require one authorized result before exposing the library tab.
+    try {
+      for (const modality of ['raman','fluorescence'] as const) {
+        const page = await searchComparisonReferences({ release_id:candidate, modality, limit:25 },signal);
+        if (!current(signal)) return;
+        if (page.items.length) {
+          release = candidate;
+          return;
+        }
+      }
+    } catch (e) {
+      discardRefusedReference({ kind:'reference',release_id:candidate },e);
+      if (current(signal)) release = null;
+    }
+  }
+  $: if (!release || references.some(choice => choice.item.release_id !== release)) {
+    library = false;
+    if (references.length) references = [];
+  }
+
+  function toggleReference(choice: ReferenceChoice) {
+    if (disabled || !release || release !== choice.item.release_id) return;
+    resetError();
+    const selected = references.some(r => r.item.trace_revision_id === choice.item.trace_revision_id);
+    references = selected ? references.filter(r => r.item.trace_revision_id !== choice.item.trace_revision_id)
+      : [...references,choice];
+  }
+
+  function referenceLevel(choice: ReferenceChoice) {
+    if (disabled || !release || release !== choice.item.release_id) return;
+    resetError();
+    references = references.map(r => r.item.trace_revision_id === choice.item.trace_revision_id ? choice : r);
+  }
+
   let resolving = !!launch;
   let blocked = !!launch;
   let initialized = false;
@@ -35,7 +84,7 @@
   const generation = sessionGeneration;
   let region: Region = $comparison.rows[0]?.request.recipe.region ?? 'R1';
   let filters = takeInitialFilters();
-  if (editing) {
+  if (editing?.scan) {
     filters.target = editing.scan.target || '';
     filters.type = editing.scan.scan_type || '';
   }
@@ -76,11 +125,11 @@
 
   $: selectedScans = groups.filter(g => g.mode === 'scan');
   $: pointCount = groups.reduce((sum, g) => sum + (g.mode === 'scan' ? g.scan.n_points : g.indices.length), 0);
-  $: quantityLocked = !!$comparison.rows.length || !!groups.length || disabled;
+  $: quantityLocked = !!$comparison.rows.length || !!groups.length || !!references.length || disabled;
   $: combined = combining ? combinedSelection(selectedScans, region, groupOption, groupAverage, cleaning) : null;
   $: combinedKey = combined ? selectionKey(combined) : '';
   $: evidence = combinedKey ? inspected[combinedKey] : undefined;
-  $: items = selections(groups, region, combined);
+  $: items = [...selections(groups, region, combined), ...references.map(referenceSelection)];
   $: invalid = blocked || !!pointError || (combining && (!combined || !evidence))
     || groups.some(g => g.mode !== 'each' && !(combining && g.mode === 'scan') && !validAverage(g.average));
   $: inspectGroup(combinedKey, combined);
@@ -178,6 +227,7 @@
       clearTimeout(filterTimer);
       clearTimeout(previewTimer);
       browsing?.abort();
+      libraryProbe?.abort();
       previewing?.abort();
       addingRows?.abort();
       collecting?.abort();
@@ -193,6 +243,7 @@
     if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
       clearComparison();
       groups = [];
+      references = [];
       bulk = null;
       inspected = {};
       expanded = null;
@@ -377,7 +428,7 @@
   function remove(group: Pending) {
     const edited = group === active;
     groups = groups.filter(g => g !== group);
-    if (previewItem?.scan.id === group.scan.id) inspect(null);
+    if (previewItem?.scan?.id === group.scan.id) inspect(null);
     if (edited) edit(groups.find(g => !g.bulk && g.scan.id === group.scan.id));
     if (!groups.some(g => g.bulk)) bulk = null;
     resetError();
@@ -422,6 +473,7 @@
       const keys = new Set([
         ...$comparison.rows.map(row => selectionKey(row.request)),
         ...selections(chosen, region, together).map(selectionKey),
+        ...references.map(referenceSelection).map(selectionKey),
       ]);
       if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {
@@ -467,7 +519,7 @@
     // A preview is evidence of the inspected input. Resolve again on Add,
     // requiring the same source, without posting or copying any preview array.
     const inputs = items.map(item => ({
-      ...item, expectedSourceDigest: inspected[selectionKey(item)]?.source_digest,
+      ...item, expectedSourceDigest: inspected[selectionKey(item)]?.source_digest ?? item.expectedSourceDigest,
       membershipReviewed: inspected[selectionKey(item)]?.selection?.membership_incomplete,
     }));
     clearTimeout(previewTimer);
@@ -508,14 +560,24 @@
 
 <Dialog title={editing ? 'Edit scans' : 'Add spectra'} on:cancel={() => dispatch('close')}>
   <svelte:fragment slot="heading">
-    <span class="tab">Scans</span>
+    {#if release}
+      <div class="choices">
+        <button aria-pressed={!library} {disabled} on:click={() => library = false}>Scans</button>
+        <button aria-pressed={library} disabled={disabled || blocked} on:click={() => library = true}>Library</button>
+      </div>
+    {:else}<span class="tab">Scans</span>{/if}
     <div class="choices quantity">
       <button disabled={quantityLocked} aria-pressed={region === 'R1'} on:click={() => region = 'R1'}>Raman</button>
       <button disabled={quantityLocked} aria-pressed={region === 'R123'} on:click={() => region = 'R123'}>Fluorescence</button>
     </div>
   </svelte:fragment>
   <div class="picker">
-    <section aria-label="Scans">
+    {#if library && release}
+      <LibrarySearch releaseId={release} modality={region==='R1' ? 'raman' : 'fluorescence'}
+        selected={references} selectable {disabled} on:toggle={e => toggleReference(e.detail)}
+        on:change={e => referenceLevel(e.detail)} />
+    {/if}
+    <section aria-label="Scans" hidden={library}>
       {#if launch}
         <LinkedSelections {launch} on:stage={e => stage(e.detail)} on:status={e => linkedStatus(e.detail)} />
       {/if}
@@ -656,14 +718,24 @@
           {/if}
         </div>
       {/each}
+      {#each references as choice (choice.item.trace_revision_id)}
+        {@const item = choice.item}
+        <div class="card card-body reference">
+          <button class="remove" {disabled} aria-label={'Remove '+item.sample_name+' '+referenceKey(item)}
+            on:click={() => toggleReference(choice)}>×</button>
+          <strong>{item.sample_name}</strong>
+          <p>{item.instrument || 'Unstated'} &nbsp;/&nbsp; {item.sample_form || 'Unstated'} &nbsp;/&nbsp; {referenceKey(item)}</p>
+          <p class="basis">{referenceLevels[choice.level]}</p>
+        </div>
+      {/each}
       {#if groups.some(g => g.linkIndex !== undefined)}<p>No fit or display settings are transferred.</p>
-      {:else if items.length && groups.every(g => g.mode === 'each')}<p>Each point will be a separate curve.</p>{/if}
-      {#if previewItem}
+      {:else if groups.length && !references.length && groups.every(g => g.mode === 'each')}<p>Each point will be a separate curve.</p>{/if}
+      {#if previewItem && !library}
         {@const previewName = previewItem.source.kind === 'point' ? 'Point preview' : 'Average preview'}
         <section class="card preview" aria-label={previewName} aria-live="polite">
           <div class="card-header">
             <strong>{previewName}</strong>
-            <span>{#if previewItem.source.kind === 'group'}{selectedScans.length} scans{:else}Sol {previewItem.scan.sol_number}{/if}{#if previewItem.source.kind === 'point'} &nbsp; / &nbsp; Point {previewItem.source.point_index}{/if}
+            <span>{#if previewItem.source.kind === 'group'}{selectedScans.length} scans{:else}Sol {previewItem.scan?.sol_number}{/if}{#if previewItem.source.kind === 'point'} &nbsp; / &nbsp; Point {previewItem.source.point_index}{/if}
               {#if preview} &nbsp; / &nbsp; {preview.path.join(' → ')}{/if}</span>
           </div>
           {#if previewError}
@@ -695,7 +767,8 @@
       {:else if items.length}
         {@const count = new Set(groups.map(g => g.scan.id)).size}
         {#if groups.some(g => g.scan.synthetic)}Synthetic {count === 1 ? 'sample' : 'samples'} &nbsp; · &nbsp; {/if}
-        {pointCount} {pointCount === 1 ? 'point' : 'points'} from {count} {count === 1 ? 'scan' : 'scans'}
+        {#if count}{pointCount} {pointCount === 1 ? 'point' : 'points'} from {count} {count === 1 ? 'scan' : 'scans'}{/if}
+        {#if references.length}{count ? ' · ' : ''}{references.length} {references.length === 1 ? 'reference' : 'references'}{/if}
       {/if}
     </div>
     <button class="btn-secondary" on:click={() => dispatch('close')}>Cancel</button>
@@ -707,6 +780,8 @@
 
 <style>
   .open-file { background: none; color: #1d4ed8; font-size: 0.86rem; padding: 5px 0; }
+  .reference p { margin-top: 6px; }
+  .reference .basis { color: #1d4ed8; }
   .picker { display: grid; grid-template-columns: minmax(0, 2.04fr) minmax(300px, 1fr); min-height: min(72vh, 660px); }
   .tab { background: var(--color-primary); color: white; padding: 5px 19px; border-radius: 5px; font-weight: 600; font-size: 0.85rem; }
   .quantity { margin-left: auto; margin-right: 10px; color: #475569; font-size: 0.9rem; }

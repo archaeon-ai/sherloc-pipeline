@@ -15,6 +15,7 @@ class ComparisonEvidence(ReferenceModel):
     """Disclosed fields for one approved comparison trace."""
 
     numeric_export: bool
+    synthetic: bool = False
     citation_export: bool
     institution: str | None = None
     formula: str | None = None

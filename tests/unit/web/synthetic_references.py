@@ -148,6 +148,7 @@ def synthetic_catalog(db, rows):
             subset_id=subset_id,
             serving_policy_version=policy_id,
             numeric_export=True,
+            synthetic=True,
             citation_export=True,
             saturated=False,
             institution="Synthetic laboratory",

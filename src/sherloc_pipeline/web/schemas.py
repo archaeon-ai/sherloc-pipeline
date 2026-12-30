@@ -759,3 +759,5 @@ class ComparisonReference(ReferenceModel):
     rights_status: Literal["known"]
     available_levels: list[Literal["supplied", "norm", "base"]]
     evidence: ComparisonEvidence
+    source_digest: Digest
+    baseline_defaults: BaselineParamsSchema | None

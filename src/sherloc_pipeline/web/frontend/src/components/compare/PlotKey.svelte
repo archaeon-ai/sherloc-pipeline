@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { styleOf } from '../../lib/compareFormat';
+  import { styleOf, unitLabel } from '../../lib/compareFormat';
   import type { Geometry } from '../../lib/compareDisplay';
   import type { ComparisonRow } from '../../lib/compareTypes';
 
@@ -23,7 +23,7 @@
           {#if numbers || rows.length >= 3}{i+1} {/if}
           {#if !numbers}
             {geometry.labels[i]}
-            {#if !geometry.comparable} ({row.result.y_unit}){/if}
+            {#if !geometry.comparable} ({unitLabel(row.result)}){/if}
           {/if}
           {#if content === 'names_and_path'}<small>{row.result.path.join(' → ')}</small>{/if}
         </span>

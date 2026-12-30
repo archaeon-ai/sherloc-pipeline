@@ -25,6 +25,12 @@ RowKey = Annotated[Key, Field(max_length=48)]
 Index = Annotated[int, Field(ge=0, le=2**31 - 1)]
 
 
+class ReferenceSource(Record):
+    kind: Literal["reference"]
+    release_id: SHA
+    trace_revision_id: SHA
+
+
 class PointSource(Record):
     kind: Literal["point"]
     id: UUID = Field(strict=False)
@@ -131,7 +137,7 @@ class Recipe(Record):
     region: Literal["R1", "R123"]
     despike_method: Literal["none", "ml", "modz"]
     despike_params: Despike | None = None
-    level: Literal["norm", "base", "bkg_base"]
+    level: Literal["norm", "base", "bkg_base", "supplied"]
     background: Background | None = None
     baseline: Baseline | None = None
     fitting: Fitting | None = None
@@ -146,7 +152,7 @@ class Recipe(Record):
             raise ValueError("modz requires R1")
         if (self.level == "bkg_base") != (self.background is not None):
             raise ValueError("The background must match the selected level")
-        if (self.level != "norm") != (self.baseline is not None):
+        if (self.level in ("base", "bkg_base")) != (self.baseline is not None):
             raise ValueError("The baseline must match the selected level")
         if self.region != "R1" and self.baseline and self.baseline.wavenumber_range:
             raise ValueError("Current zoom requires R1")
@@ -163,7 +169,9 @@ class Recipe(Record):
 class RowRequest(Record):
     row_id: RowKey
     revision: Index
-    source: PointSource | ScanSource | SubsetSource | GroupSource = Field(discriminator="kind")
+    source: PointSource | ScanSource | SubsetSource | GroupSource | ReferenceSource = Field(
+        discriminator="kind"
+    )
     recipe: Recipe
     expected_source_digest: SHA | None = None
     expected_native_digest: SHA | None = None
@@ -172,6 +180,18 @@ class RowRequest(Record):
 
     @model_validator(mode="after")
     def check_members(self):
+        if self.source.kind == "reference":
+            if (
+                self.recipe.despike_method != "none"
+                or self.recipe.fitting
+                or self.recipe.background
+                or self.recipe.level == "bkg_base"
+            ):
+                raise ValueError(
+                    "Only documented laboratory processing is available for references"
+                )
+        elif self.recipe.level == "supplied":
+            raise ValueError("As supplied is a reference level")
         if bool(self.expected_input_digest) != bool(self.recipe.fitting):
             raise ValueError("A fit, and only a fit, names the digest of its processed input")
         if self.source.kind == "group":
@@ -254,7 +274,8 @@ class ExportRequest(Record):
             if match.interval[0] >= match.interval[1]:
                 raise ValueError("Order the peak interval from minimum to maximum")
         protected = self.display.keep_own_settings
-        if len(set(protected)) != len(protected) or not set(protected) <= set(ids):
+        samples = {r.request.row_id for r in self.rows if r.request.source.kind != "reference"}
+        if len(set(protected)) != len(protected) or not set(protected) <= samples:
             raise ValueError("Unknown or repeated protected row")
         if self.display.x_limits and self.display.x_limits[0] >= self.display.x_limits[1]:
             raise ValueError("Order the horizontal bounds from minimum to maximum")

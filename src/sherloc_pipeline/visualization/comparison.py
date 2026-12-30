@@ -324,15 +324,19 @@ def line_styles(curves, factors, settings, warnings):
     """Keep each automatic slot stable after reordering and inside an overlay."""
     overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    # An automatic name takes the slot number when its label is repeated or a typed name
-    # already uses it. The page refuses to type the name another row has.
+    # An automatic name takes its library trace, if only one row shows it, or the slot number
+    # when its label is repeated or a typed name already uses it. The page refuses to type the
+    # name another row has.
     automatic = [c["label"].strip() for c in curves]
     counts = Counter(automatic)
     typed = {(overrides.get(c["id"], {}).get("name") or "").strip() for c in curves}
-    names = [
-        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 or label in typed else label
-        for c, label in zip(curves, automatic, strict=True)
-    ]
+    traces = Counter(c.get("trace_label") for c in curves)
+    names = []
+    for c, label in zip(curves, automatic, strict=True):
+        if counts[label] > 1 or label in typed:
+            trace = c.get("trace_label")
+            label += f" · {trace if trace and traces[trace] == 1 else c['palette_slot'] + 1}"
+        names.append(label)
     seen = set()
     rows = []
     for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
@@ -370,6 +374,16 @@ def line_styles(curves, factors, settings, warnings):
     return rows
 
 
+def common_unit(curves):
+    same_role = len({bool(c.get("laboratory")) for c in curves}) == 1
+    units = {c["y_unit"] for c in curves}
+    return same_role and len(units) == 1 and not units.intersection({"unknown", "other"})
+
+
+def unit_label(unit):
+    return "a.u." if unit == "au" else unit
+
+
 def names_and_paths(curves, rows, xlim, options, warnings):
     visible = options["legend_position"] != "off"
     numbered = len(rows) >= 3
@@ -377,12 +391,15 @@ def names_and_paths(curves, rows, xlim, options, warnings):
     content = options["legend_content"]
     if content == "auto":
         content = "names"
-    unlike = len({c["y_unit"] for c in curves}) > 1
+    unlike = not common_unit(curves)
     caption = []
     groups = []
     for i, (c, row) in enumerate(zip(curves, rows, strict=True), 1):
         label = row["label"]
-        name = label + (f" ({c['y_unit']})" if unlike else "")
+        unit = (
+            (c.get("stated_unit") or "other") if c["y_unit"] == "other" else unit_label(c["y_unit"])
+        )
+        name = label + (f" ({unit})" if unlike else "")
         text = f"{i}  {name}" if numbered else name
         if content == "numbers":
             text = str(i)
@@ -583,8 +600,26 @@ def layout(curves, settings):
     horizontal = xo["title"] or ("Wavelength" if nm else "Raman shift")
     x_label = horizontal + (" (nm)" if nm else " (cm⁻¹)")
     units = {c["y_unit"] for c in curves}
-    comparable = len(units) == 1 and not units.intersection({"other", "unknown"})
-    unit = curves[0]["y_unit"] if comparable else "source units"
+    comparable = common_unit(curves)
+    if any(c.get("laboratory") for c in curves):
+        if not all(c.get("laboratory") for c in curves):
+            warnings.append("Instrument settings and processing may differ from the sample's.")
+        # A custom unit is compared as its source states it.
+        stated = {
+            (c["y_unit"], c.get("stated_unit") if c["y_unit"] == "other" else None) for c in curves
+        }
+        if len(stated) > 1 or "unknown" in units:
+            warnings.append("Intensity units differ or are unstated.")
+        excitation = {c.get("excitation_nm") for c in curves}
+        if None in excitation or len(excitation) > 1:
+            warnings.append("Excitation differs or is unstated.")
+        resolution = {
+            (c["resolution"]["value"], c["resolution"]["unit"]) if c.get("resolution") else None
+            for c in curves
+        }
+        if None in resolution or len(resolution) > 1:
+            warnings.append("Resolution differs or is unstated.")
+    unit = unit_label(curves[0]["y_unit"]) if comparable else "source units"
     scaled = any(f["scale_source"] != "native" for f in factors)
     if scaled:
         title = (yo["title"] or "Relative intensity") + ("" if overlay else " (offset)")
@@ -1207,7 +1242,13 @@ def read_node(reader, node, style):
         gaps == sorted(set(gaps)) and all(type(i) is int and 0 < i < count for i in gaps),
         f"{key}: invalid segment start",
     )
-    require(set(np.flatnonzero(np.diff(x) < 0) + 1) <= set(gaps), f"{key}: missing axis break")
+    if node["kind"] == "reference":
+        # A reference segment can run down in position. One that turns lacks a break.
+        steps = [np.diff(part) for part in np.split(x, gaps)]
+        complete = not any((s < 0).any() and (s > 0).any() for s in steps)
+    else:
+        complete = set(np.flatnonzero(np.diff(x) < 0) + 1) <= set(gaps)
+    require(complete, f"{key}: missing axis break")
     source = column("input_y")
     require(
         hashlib.sha256(array_bytes(source)).hexdigest() == node["input_sha256_le_f64"],

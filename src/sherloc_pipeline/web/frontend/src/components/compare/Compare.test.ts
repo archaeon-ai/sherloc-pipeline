@@ -6,7 +6,7 @@ import * as api from '../../lib/api';
 import { comparison } from '../../lib/compareStore';
 import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
 import { appConfig, clearSessionState, currentHash, parsedRoute } from '../../lib/stores';
-import type { ConfigResponse, ScanListItem } from '../../lib/types';
+import type { ComparisonReference, ConfigResponse, ScanListItem } from '../../lib/types';
 import Navigation from '../Navigation.svelte';
 import Compare from './Compare.svelte';
 
@@ -166,6 +166,29 @@ it('offers to open a comparison file and keeps the comparison when the file is n
   expect(dialog.getByRole('button', { name: 'Open' })).toBeDisabled();
   await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(get(comparison)).toBe(before);
+});
+
+it('lists an approved laboratory spectrum under Library in the picker', async () => {
+  const release = 'c'.repeat(64);
+  appConfig.set({
+    access_mode: 'internal', tier: 'team', capabilities: { comparison: true, references: true },
+    reference_release_id: release,
+  } as ConfigResponse);
+  const search = vi.spyOn(api, 'searchComparisonReferences').mockResolvedValue({
+    items: [{
+      sample_name: 'Synthetic mineral', sample_form: 'Powder', instrument: 'Synthetic instrument', file_id: 'file-1',
+      trace_index: 0, point_count: 4, modality: 'raman', x_unit: 'cm-1', y_unit: 'counts', release_id: release,
+      trace_revision_id: 'd'.repeat(64), available_levels: ['supplied'], column_role: 'source_mean',
+      source_processing_state: 'unknown', evidence: { numeric_export: true, citation_export: true },
+      citation_text: 'Synthetic publication',
+    } as unknown as ComparisonReference],
+    next_cursor: null,
+  });
+  render(Compare);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
+  expect(await screen.findByRole('checkbox', { name: 'Select Synthetic mineral file-1:0' })).toBeEnabled();
+  expect(search).toHaveBeenCalled();
+  expect(get(comparison).rows).toEqual([]);
 });
 
 it('keeps the draft on a failed row without committing the other spectrum', async () => {

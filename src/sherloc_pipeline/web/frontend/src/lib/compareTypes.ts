@@ -1,4 +1,4 @@
-import type { ScanDetail, ScanPoint, SpectrumProvenance, DespikeParams, BaselineParams, FitParams, FitResponse } from './types';
+import type { ComparisonReference, ScanDetail, ScanPoint, SpectrumProvenance, DespikeParams, BaselineParams, FitParams, FitResponse } from './types';
 
 export interface ComparisonScan {
   scan: Omit<ScanDetail, 'colorized_aci_available' | 'processing_error' | 'shots_per_point'> & {
@@ -8,6 +8,15 @@ export interface ComparisonScan {
   };
   points: Omit<ScanPoint, 'x_aci_pixel' | 'y_aci_pixel' | 'x_aci_pixel_colorized' | 'y_aci_pixel_colorized'>[];
   n_points: number;
+}
+
+export interface ReferenceSource {
+  kind: 'reference';
+  release_id: string;
+  trace_revision_id: string;
+  id?: never;
+  point_index?: never;
+  average?: never;
 }
 
 export interface PointSource {
@@ -104,7 +113,7 @@ export interface Recipe {
   region: Region;
   despike_method: 'none' | 'ml' | 'modz';
   despike_params?: Required<DespikeParams>;
-  level: 'norm' | 'base' | 'bkg_base';
+  level: 'norm' | 'base' | 'bkg_base' | 'supplied';
   background?: { bg_type: 'as' | 'fs'; scale: 'auto' | number };
   baseline?: Baseline;
   fitting?: Required<FitParams>;
@@ -120,7 +129,7 @@ export type ComparisonFit = Pick<FitResponse, 'n_peaks' | 'peaks' | 'r_squared' 
 export interface RowRequest {
   row_id: string;
   revision: number;
-  source: PointSource | AverageSource | GroupSource;
+  source: PointSource | AverageSource | GroupSource | ReferenceSource;
   recipe: Recipe;
   expected_source_digest?: string;
   expected_native_digest?: string;
@@ -129,6 +138,7 @@ export interface RowRequest {
 }
 
 export interface RowResult {
+  reference?: ComparisonReference;
   row_id: string;
   revision: number;
   source_digest: string;
@@ -146,6 +156,7 @@ export interface RowResult {
     break_before: number[];
     x_sha256_le_f64: string;
     median_spacing: number | null;
+    repeated_adjacent: number;
     reported_resolution: Record<string, unknown> | null;
   };
   x: number[];
@@ -166,7 +177,7 @@ export interface RowResult {
     parameters: Record<string, unknown>;
     results: Record<string, unknown>;
   }[];
-  provenance: SpectrumProvenance;
+  provenance: Omit<SpectrumProvenance,'wavenumber_unit'> & { wavenumber_unit:string | null };
   warnings: string[];
   synthetic: boolean;
 }
@@ -238,7 +249,7 @@ export interface ComparisonRow {
   memberScans?: ComparisonScan['scan'][];
   request: RowRequest;
   result: RowResult;
-  scan: ComparisonScan['scan'];
+  scan?: ComparisonScan['scan'];
 }
 
 export type FigureKind = 'png' | 'svg' | 'pdf' | 'eps' | 'tiff';

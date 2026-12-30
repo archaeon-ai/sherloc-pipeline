@@ -52,6 +52,20 @@ export class ApiError extends Error {
   }
 }
 
+// The fixed texts of a refused reference and what each takes away. The last one is this
+// page's own check: the release asked for is not the one in force.
+const referenceRefusals = new Map<string, 'library' | 'release' | 'trace'>([
+  ['References are disabled','library'], ['Comparison references unavailable','library'],
+  ['Reference release unavailable','release'], ['Reference trace unavailable','trace'],
+  ['Reference file unavailable','trace'], ['Library unavailable','release'],
+]);
+
+/** What a 404 about a reference covers. Undefined for any other failure, as a missing scan or point. */
+export function referenceRefusal(cause: unknown) {
+  return cause instanceof ApiError && cause.status === 404
+    ? referenceRefusals.get((cause.detail ?? '').replace(/\.$/,'')) : undefined;
+}
+
 /**
  * Thrown by protected helpers (fetchAciImage, getMapLayers) when no
  * authenticated session exists at request time. Distinct from ApiError
@@ -642,11 +656,21 @@ export function getComparisonScan(id: string, signal: AbortSignal) {
   return comparisonRequest<ComparisonScan>('scans/' + encodeURIComponent(id), signal);
 }
 
-export function resolveComparisonRow(row: RowRequest, signal: AbortSignal) {
-  return comparisonRequest<RowResult>('row', signal, row);
+export async function resolveComparisonRow(row: RowRequest, signal: AbortSignal) {
+  if (row.source.kind==='reference') requireRelease(row.source.release_id);
+  const resolved = await comparisonRequest<RowResult>('row', signal, row);
+  if (row.source.kind==='reference') requireRelease(row.source.release_id);
+  return resolved;
 }
 
-export function proofComparison(body: ExportRequest, signal: AbortSignal) {
+function checkReferenceReleases(body: ExportRequest) {
+  for (const {request} of body.rows) {
+    if (request.source.kind === 'reference') requireRelease(request.source.release_id);
+  }
+}
+
+export async function proofComparison(body: ExportRequest, signal: AbortSignal) {
+  checkReferenceReleases(body);
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
@@ -684,6 +708,7 @@ async function holdsEntries(file: Blob, names: string[]) {
 }
 
 export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
+  checkReferenceReleases(body);
   const reply = await comparisonRequest<{ status: number; length: string | null; blob: Blob }>(
     'export', signal, { ...body, mode: 'download', expected_proof_digest: digest }, 'blob',
   );

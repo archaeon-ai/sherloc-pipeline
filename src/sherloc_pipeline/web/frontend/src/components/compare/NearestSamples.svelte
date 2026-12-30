@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatValue, nearest, type Geometry } from '../../lib/compareDisplay';
-  import { styleOf } from '../../lib/compareFormat';
+  import { styleOf, unitLabel } from '../../lib/compareFormat';
   import { groupMethod, memberText } from '../../lib/compareGroups';
   import type { ComparisonRow } from '../../lib/compareTypes';
 
@@ -76,7 +76,7 @@
           </th>
           {#if count}
             <td>{formatValue(sample.x,9)}</td>
-            <td>{formatValue(sample.y,8)} {row.result.y_unit}</td>
+            <td>{formatValue(sample.y,8)} {unitLabel(row.result)}</td>
             <td>
               {sample.index}
               {#if count > 1}
