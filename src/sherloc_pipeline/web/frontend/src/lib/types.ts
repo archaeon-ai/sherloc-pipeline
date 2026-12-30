@@ -709,3 +709,87 @@ export interface PointSelectionState {
   indices?: number[];
   pointIdx?: number;
 }
+
+// --- Approved laboratory metadata for spectral comparisons ---
+
+export type ReferenceModality = 'raman' | 'fluorescence';
+export type ReferenceRole = 'measurement' | 'source_mean';
+export type ReferenceLevel = 'supplied' | 'norm' | 'base';
+
+export interface ReferenceQuery {
+  release_id: string;
+  modality: ReferenceModality;
+  q?: string;
+  instrument?: string;
+  form?: string;
+  role?: ReferenceRole;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ComparisonReference {
+  release_id: string;
+  trace_revision_id: string;
+  file_revision_id: string;
+  record_id: string;
+  file_id: string;
+  trace_index: number;
+  point_count: number;
+  source_sha256: string;
+  axis_sha256: string;
+  intensity_sha256: string;
+  source_label: string;
+  sample_name: string;
+  sample_form: string | null;
+  instrument: string | null;
+  column_role: ReferenceRole;
+  modality: ReferenceModality;
+  x_quantity: 'wavelength' | 'raman_shift';
+  x_unit: 'nm' | 'cm-1';
+  x_evidence: string;
+  y_unit: string | null;
+  excitation_value: number | null;
+  excitation_unit: string | null;
+  excitation_evidence: string | null;
+  source_processing: string[];
+  source_processing_state: 'unprocessed' | 'baseline_corrected' | 'unknown';
+  source_processing_evidence: string | null;
+  qa_flags: string[];
+  citation_text: string | null;
+  citation_doi: string | null;
+  citation_source: string | null;
+  license_identifier: string | null;
+  license_text: string | null;
+  license_source: string;
+  rights_status: 'known';
+  available_levels: ReferenceLevel[];
+  evidence: {
+    numeric_export: boolean;
+    citation_export: boolean;
+    institution: string | null;
+    formula: string | null;
+    acquisition: string | null;
+    processing_field: string | null;
+    y_evidence: string | null;
+    resolution: { value:number; unit:string; evidence:string } | null;
+    parse_notes: string[];
+    saturated: boolean | null;
+    quality_evidence: string | null;
+    break_before: number[];
+    normalization_basis: string | null;
+    normalization_evidence: string | null;
+    baseline_removed: boolean | null;
+    baseline_evidence: string | null;
+    strictly_increasing: boolean;
+  };
+}
+
+export interface ReferencePage {
+  items: ComparisonReference[];
+  next_cursor: string | null;
+}
+
+export interface NativeReference extends ComparisonReference {
+  x: number[];
+  y: number[];
+}
