@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
-import { contrastAgainstWhite, formatTicks, palette, styleOf } from '../../lib/compareFormat';
+import { contrastAgainstWhite, formatTicks, palette, rowLabels, styleOf } from '../../lib/compareFormat';
 import { pointSelection } from '../../lib/compareSelection';
 import {
   addSelections, clearComparison, comparison, exportRequest, hasBounds, horizontalRange,
@@ -135,6 +135,29 @@ it('warns about repeated or low-contrast colors, invalid names, ranges, steps an
   expect(button('Apply')).toBeDisabled();
   await input('Y Max','0.9');
   expect(button('Apply')).toBeDisabled();
+});
+
+it('never changes another row name when a name is typed, before or after a reorder', async () => {
+  const scan = {id:'synthetic',target:'Synthetic A'} as ComparisonScan['scan'];
+  await addSelections([0,1].map(i => pointSelection(scan,i,'R1')),new AbortController().signal,
+    async r => ({ ...await resolve(r), label:'Synthetic rock A' }));
+  render(Compare);
+  const state = get(comparison);
+  const active = state.rows.find(r => r.request.row_id === state.activeId)!;
+  const other = state.rows.find(r => r !== active)!;
+  const kept = 'Synthetic rock A · ' + (other.paletteSlot+1);
+  const names = () => rowLabels(get(comparison).rows);
+  await fireEvent.click(button('Format'));
+  await input('Name',kept);
+  expect(button('Apply')).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Choose a unique name for each spectrum.');
+  await input('Name','Synthetic vein');
+  await fireEvent.click(button('Apply'));
+  expect(names()).toContain(kept);
+  expect(names()).toContain('Synthetic vein');
+  moveRow(active.request.row_id,state.rows.indexOf(active) ? -1 : 1);
+  expect(rowLabels(get(comparison).rows)).toContain(kept);
+  expect(names()).toContain('Synthetic vein');
 });
 
 it('keeps the automatic ten-row order and palette attached through keyboard movement', async () => {

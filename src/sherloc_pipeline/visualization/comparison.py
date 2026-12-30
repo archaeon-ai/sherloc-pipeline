@@ -285,8 +285,13 @@ def line_styles(curves, factors, settings, warnings):
     """Keep each automatic slot stable after reordering and inside an overlay."""
     overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    names = [(overrides.get(c["id"], {}).get("name") or c["label"]).strip() for c in curves]
-    counts = Counter(names)
+    # Automatic names come first, so a typed name never changes another row's name.
+    automatic = [c["label"].strip() for c in curves]
+    counts = Counter(automatic)
+    names = [
+        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 else label
+        for c, label in zip(curves, automatic, strict=True)
+    ]
     seen = set()
     rows = []
     for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
@@ -294,10 +299,7 @@ def line_styles(curves, factors, settings, warnings):
         slot = curve["palette_slot"]
         block, position = divmod(slot, len(COLORS))
         pattern = (block + position if overlay else block) % len(PATTERNS)
-        if counts[name] > 1:
-            if choice.get("name"):
-                raise ValueError("Choose a unique name for each spectrum")
-            name += f" · {slot + 1}"
+        name = (choice.get("name") or name).strip()
         color = (choice.get("color") or COLORS[position]).upper()
         line = choice.get("line") or PATTERNS[pattern]
         if 1.05 / (relative_luminance(color) + 0.05) < 3:

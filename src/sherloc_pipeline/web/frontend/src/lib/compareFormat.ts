@@ -29,11 +29,12 @@ export function styleOf(row: ComparisonRow, mode: DisplayMode) {
 }
 
 export function rowLabels(rows: ComparisonRow[]) {
-  const base = rows.map((r,i) => r.style?.name?.trim() || r.result.label || String(i+1));
-  return base.map((label,i) => {
-    const repeated = base.indexOf(label) !== base.lastIndexOf(label);
-    const explicit = rows.some((row,j) => base[j] === label && !!row.style?.name);
-    return repeated && !explicit ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
+  // Automatic names come first, so a typed name never changes another row's name.
+  const automatic = rows.map((r,i) => r.result.label || String(i+1));
+  return automatic.map((label,i) => {
+    const repeated = automatic.indexOf(label) !== automatic.lastIndexOf(label);
+    const settled = repeated ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
+    return rows[i].style?.name?.trim() || settled;
   });
 }
 

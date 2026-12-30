@@ -132,7 +132,7 @@ def test_manual_labels_are_plain_text_and_order_and_identity_are_independent():
         assert any("$A$ <fit> & value" in text for text in svg.itertext())
         assert rows[0]["label"] == "Synthetic rock A · 9000 · p0"
     with pytest.raises(ValueError, match="unique"):
-        figure(rows, styles={"a": {"name": rows[1]["label"]}})
+        figure(rows, styles={"a": {"name": rows[1]["label"] + " · 2"}})
     with pytest.raises(ValueError, match="unique"):
         figure(rows, styles={"a": {"name": "same"}, "b": {"name": "same"}})
 
@@ -314,3 +314,15 @@ def test_an_automatic_name_must_carry_synthetic_as_a_word():
     curves[0]["label"] = "Photosynthetic pigment"
     d, _ = figure(curves)
     assert d.annotation == "Synthetic sample"
+
+
+def test_typing_a_name_never_changes_another_row_name():
+    curves = sources(2)
+    for c in curves:
+        c["label"] = "Synthetic rock A"
+    for ordered in (curves, curves[::-1]):
+        d = layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic vein"}}}))
+        names = {r["id"]: r["label"] for r in d["rows"]}
+        assert names == {"a": "Synthetic vein", "b": "Synthetic rock A · 2"}
+        with pytest.raises(ValueError, match="unique"):
+            layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic rock A · 2"}}}))
