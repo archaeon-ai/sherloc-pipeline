@@ -152,8 +152,9 @@ def test_shoulder_requires_a_link_at_the_top_and_a_small_relative_step():
     assert hm._rays(z, line, [(16, 20)], y, 1, cfg)[16]
 
 
-def test_height_scale_includes_all_input_channels_in_the_screening_window():
-    rng = np.random.default_rng(8)
+@pytest.mark.parametrize("seed", [3, 8])
+def test_height_scale_includes_all_input_channels_in_the_screening_window(seed):
+    rng = np.random.default_rng(seed)
     x = np.arange(2500, 4200, 8)
     e = rng.normal(size=len(x)+2)
     y = (e[2:] - 2*e[1:-1] + e[:-2]) / np.sqrt(6)
@@ -178,3 +179,19 @@ def test_dark_scatter_is_mad_in_normal_units():
     dark[:, 13] = [-1, -1, 0, 1, 7]
     dark[:, 17] = [-1, -1, 0, 1, 9]
     assert np.argwhere(hm._struck_in_the_dark(dark, CFG)).tolist() == [[4, 17]]
+
+
+def test_residual_scatter_uses_the_number_of_free_linear_parameters():
+    x = np.arange(2650., 4051., 5.)
+    use = np.ones(len(x), bool)
+    shape = np.exp(-4 * np.log(2) * ((x - 3290) / 110)**2)
+    # A smooth unmodeled oscillation dominates adjacent-channel noise.
+    y = 30 * shape + 8 * np.sin(x / 40)
+    rows = (2800 <= x) & (x <= 3900)
+    a = np.column_stack([shape[rows], np.ones(rows.sum()), (x[rows]-3350)/600])
+    beta = np.linalg.lstsq(a, y[rows], rcond=None)[0]
+    variance = np.sum((y[rows]-a@beta)**2) / (rows.sum() - 3)
+    expected = beta[0] / np.sqrt(variance * np.linalg.inv(a.T@a)[0, 0])
+    p = SimpleNamespace(m_cm1=3290, fwhm=110)
+    result, = hm.check_bands(x, y, use, [p], (2800, 3900), CFG)
+    assert result.height_over_error == pytest.approx(expected)

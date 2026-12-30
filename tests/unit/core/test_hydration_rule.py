@@ -100,13 +100,20 @@ def test_half_height_interpolation_has_a_minimum_denominator():
     assert not _line_shaped(y * 1e-10, 1e-12, 13, 18, HydrationMaskConfig())
 
 
-def test_rounding_at_the_height_threshold():
+@pytest.mark.parametrize(("center", "amplitude", "tilted"), [
+    (3400.0, 1.1502062617117739, False),
+    (3734.0, 1.4408944636386423, True),
+])
+def test_rounding_at_the_height_threshold(center, amplitude, tilted):
     x = np.arange(2600.0, 4101.0, 8.0)
-    peak = SimpleNamespace(m_cm1=3400.0, fwhm=100.0)
+    peak = SimpleNamespace(m_cm1=center, fwhm=100.0)
     use = np.ones(x.size, bool)
     m = (x >= 2800) & (x <= 3900)
     g = np.exp(-4 * np.log(2) * (x - peak.m_cm1) ** 2 / peak.fwhm ** 2)
-    y = np.random.default_rng(1).normal(size=x.size) + 1.1502062617117739 * g
+    y = np.random.default_rng(1).normal(size=x.size)
+    if tilted:
+        y = y + 0.03 * (x - 3350) + 100
+    y += amplitude * g
     # Use the specified basis even though changing the slope's units is
     # algebraically equivalent. One ulp at the cutoff can reverse the decision.
     a = np.stack([g[m], np.ones(m.sum()), (x[m] - 3350) / 600], axis=1)
