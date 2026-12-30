@@ -372,10 +372,13 @@ class CRMaskService:
             ``{spectrum_id: [CosmicRayMask, ...]}`` (pydantic domain
             models); spectrum ids with no stored mask are absent.
         """
+        from sqlalchemy import inspect
+
         from sherloc_pipeline.database.models import CosmicRayMaskORM
 
         ids = list(spectrum_ids)
-        if not ids:
+        # Older stores can serve raw spectra without the optional mask table.
+        if not ids or not inspect(session.connection()).has_table(CosmicRayMaskORM.__tablename__):
             return {}
         query = session.query(CosmicRayMaskORM).filter(
             CosmicRayMaskORM.spectrum_id.in_(ids)

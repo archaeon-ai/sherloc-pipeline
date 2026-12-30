@@ -18,6 +18,7 @@ from sherloc_pipeline.core.calibration import (
     calculate_loupe_wavelength_wavenumber,
     get_region_wavelength_mask,
 )
+from sherloc_pipeline.core.hydration_mask import MASK_METHOD, NOT_MEASURED_METHOD
 from sherloc_pipeline.core.mask_application import (
     apply_stored_mask_to_array,
     count_uncovered_contributor_channels,
@@ -1178,7 +1179,18 @@ def load_point_spectrum(
                 list(R123_CONTRIBUTORS) if region == "R123" else [region]
             )
 
+    hydration = {}
+    if spec_type == PARENT_SPECTRUM_TYPE and region in ("R1", "R123"):
+        # Use the R1 parent even when the displayed trace is stitched.
+        parent = next(sp for sp, _ in axis_rows if sp.region == "R1")
+        for field, name in (("hydration_masked_positions", MASK_METHOD),
+                            ("hydration_not_measured_positions", NOT_MEASURED_METHOD)):
+            stored = CRMaskService.get_masks_for_spectra(session, [parent.id], method=name)
+            if parent.id in stored:
+                hydration[field] = _channels_to_served_positions(stored[parent.id][0].channel_indices, selected_channels)
+
     return PointSpectrumResponse(
+        **hydration,
         scan_id=scan_id,
         point_index=idx,
         region=region,

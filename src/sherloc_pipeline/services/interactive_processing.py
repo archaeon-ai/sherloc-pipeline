@@ -24,6 +24,7 @@ from sherloc_pipeline.core.mineral_id import (
     classify_organic_band,
 )
 from sherloc_pipeline.core.preprocessing import DespikeParams
+from sherloc_pipeline.services.interactive_hydration import fit_interactive_hydration, fitted_channels
 from sherloc_pipeline.services.quality import classify_fit_quality
 from sherloc_pipeline.models.interactive import (
     BackgroundRequest,
@@ -77,13 +78,14 @@ class StepResult(Generic[Response]):
     fit: FitEvidence | None = None
 
 
-def fit_evidence(response, fit_result, x, model, line):
+def fit_evidence(response, fit_result, x, model, line, use=None):
     """Distinguish an actual computed curve from the fitter's placeholder arrays."""
     params = response.provenance.params_used.fitting
     domain = params.domain
     # The fitters read the first two values and accept a longer list.
     lo, hi = params.wavenumber_range[:2]
-    indices = tuple(int(i) for i in np.flatnonzero((x >= lo) & (x <= hi)))
+    inside = (x >= lo) & (x <= hi)
+    indices = tuple(int(i) for i in np.flatnonzero(inside if use is None else inside & use))
     warnings = tuple(getattr(fit_result, "warnings", ()) or ())
     check = response.hydration_batch_check
     if domain == "hydration" and check and check.rising_baseline.status == "flagged":
@@ -406,6 +408,7 @@ class InteractiveSteps:
         domain = fit_params_schema.domain
         peaks: list[PeakDTO] = []
         hydration_check = None
+        use = None
         line = None
 
         if is_fluor:
@@ -480,6 +483,13 @@ class InteractiveSteps:
         else:
             # Raman / organics / hydration: use fit_spectrum (cm⁻¹ space)
             fit_cfg = dict(config.fitting)
+            if domain == "hydration":
+                try:
+                    use = fitted_channels(config, x, body.hydration_masked_positions)
+                except ValueError as exc:
+                    raise StepError(status_code=400, detail=str(exc)) from exc
+            if use is None:
+                fit_cfg.pop("hydration_mask", None)  # preserve the unscreened fit's settings and hash
             fit_cfg["r1_fit_range"] = fit_params_schema.wavenumber_range
             fit_cfg["max_peaks"] = fit_params_schema.max_peaks
             fit_cfg["min_snr"] = fit_params_schema.min_snr
@@ -511,8 +521,8 @@ class InteractiveSteps:
             try:
                 if domain == "hydration":
                     fit_input = corrected
-                    fit_result, y_model_full, line = self.fit_hydration(
-                        x, fit_input, fit_cfg, tuple(fit_params_schema.wavenumber_range)
+                    fit_result, line = fit_interactive_hydration(
+                        self.fit_hydration, x, fit_input, fit_cfg, tuple(fit_params_schema.wavenumber_range), use
                     )
                     baseline = baseline + line
                     corrected = corrected - line
@@ -530,8 +540,9 @@ class InteractiveSteps:
                     # The R2 reported is that of the curve drawn; with no band kept there is
                     # no fit to describe, so none is reported. The fit's own R2 (all
                     # components, the value the batch gates on) stays in hydration_batch_check.
+                    scored = in_range if use is None else in_range & use
                     drawn_r2 = (
-                        float(compute_r2(corrected[in_range], y_model_full[in_range]))
+                        float(compute_r2(corrected[scored], y_model_full[scored]))
                         if kept.size
                         else None
                     )
@@ -595,7 +606,7 @@ class InteractiveSteps:
             )
             if domain == "hydration":
                 hydration_check = self._hydration_batch_check(
-                    config, body, x, y, fit_input, fit_result, fit_params_schema
+                    config, body, x, y, fit_input, fit_result, fit_params_schema, use
                 )
 
         if y_model_full is not None and len(y_model_full) > 0:
@@ -631,12 +642,12 @@ class InteractiveSteps:
             hydration_batch_check=hydration_check,
         )
         evidence = fit_evidence(
-            response, fluor_result if is_fluor else fit_result, x, y_model_full, line
+            response, fluor_result if is_fluor else fit_result, x, y_model_full, line, use
         )
         return StepResult(response, fluor_settings if is_fluor else fit_cfg, fit=evidence)
 
     def _hydration_batch_check(
-        self, config, body: FitRequest, x, y, fit_input, fit_result, fit_params_schema
+        self, config, body: FitRequest, x, y, fit_input, fit_result, fit_params_schema, use
     ):
         """The batch's hydration rules applied to this fit (warn and mark; the fit is unchanged).
 
@@ -664,6 +675,7 @@ class InteractiveSteps:
                 fit_range=fit_params_schema.wavenumber_range,
                 fwhm_bounds=fit_params_schema.fwhm_bounds,
                 max_peaks=fit_params_schema.max_peaks,
+                use=use,
             )
         except Exception:
             # The check is a record beside the fit, never a reason to fail the fit.

@@ -2,7 +2,7 @@
 
 from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, ValidationInfo, field_validator
 
 API_SCHEMA_VERSION = "1.0.0"
 
@@ -137,6 +137,17 @@ class FitRequest(BaseModel):
     # Hydration only: the fit input before the Workbench's baseline step, read by the
     # rising-baseline rule. Omit it when ``intensity`` has no baseline subtracted.
     unbaselined_intensity: Optional[List[float]] = None
+    # Zero-based positions on the submitted axis. [] means screened, none excluded.
+    hydration_masked_positions: Optional[List[StrictInt]] = None
+
+    @field_validator("hydration_masked_positions")
+    @classmethod
+    def validate_positions(cls, positions, info: ValidationInfo):
+        if positions:
+            size = len(info.data.get("wavenumber", []))
+            if positions != sorted(set(positions)) or positions[0] < 0 or positions[-1] >= size:
+                raise ValueError("Hydration mask positions must be distinct, increasing indices into wavenumber")
+        return positions
 
 
 class PeakDTO(BaseModel):
@@ -201,12 +212,15 @@ class BandBatchCheckDTO(BaseModel):
     center_cm1: Optional[float] = None
     kept: bool
     reasons: List[str] = Field(default_factory=list)
+    fitted_channels: Optional[BatchGateDTO] = None
+    height_over_error: Optional[BatchGateDTO] = None
 
 
 class HydrationBatchCheckDTO(BaseModel):
     """What the batch's hydration rules would do with this fit. The fit itself is unchanged."""
 
-    outcome: Literal["not_assessed", "not_fitted", "no_band", "stored"]
+    outcome: Literal["not_assessed", "not_fitted", "not_measured", "no_band", "stored"]
+    screening_note: Optional[str] = None
     summary: str
     rising_baseline: RisingBaselineCheckDTO
     prefit_snr: BatchGateDTO
