@@ -462,6 +462,7 @@ def record(rows, proof, actor, started, completed, nodes, checksum):
             "result_digests": {row.node.id: row.result_digest for row in rows},
             "source_digests": {row.node.id: row.source_digest for row in rows},
             "native_digests": {row.node.id: row.native_digest for row in rows},
+            "signal_digests": {row.node.id: row.signal_digest for row in rows},
         },
         csv=dict(
             filename="spectra.csv",

@@ -134,6 +134,9 @@ export interface RowResult {
   source_digest: string;
   result_digest: string;
   native_digest: string;
+  input_digest: string;
+  signal_digest: string;
+  identity: Record<string, unknown>;
   defaults: { figure?: ArtworkDefaults; modz: Required<DespikeParams>; baseline: Baseline };
   selection: Partial<AverageResult & GroupEvidence> & Record<string, unknown>;
   label: string;
@@ -141,6 +144,7 @@ export interface RowResult {
     quantity: 'raman_shift' | 'wavelength';
     unit: 'cm-1' | 'nm';
     break_before: number[];
+    x_sha256_le_f64: string;
     median_spacing: number | null;
     reported_resolution: Record<string, unknown> | null;
   };
@@ -224,6 +228,7 @@ export interface Match {
 }
 
 export interface ComparisonRow {
+  opened?: { status: 'Unchanged' | 'Changed'; resultChanged: boolean; fitNotRestored: boolean };
   style?: RowStyle;
   adjustment?: number;
   displayScale?: number;
