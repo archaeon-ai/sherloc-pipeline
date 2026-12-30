@@ -32,6 +32,8 @@ from uuid import UUID
 
 from rich.console import Console
 
+from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
+
 from .base import ServiceResult
 from .errors import CRMaskError, enrich
 
@@ -183,6 +185,13 @@ class CRMaskService:
                             regions_skipped += 1
                             continue
 
+                        # Idempotent re-run: replace this (spectrum, method)
+                        session.query(CosmicRayMaskORM).filter_by(
+                            spectrum_id=spectrum.id, method=method
+                        ).delete()
+                        if channels is None:  # nothing is known at this point: a former run's row must not stay
+                            continue
+
                         # The pydantic domain model is the write-boundary
                         # contract: channel range/ordering and n_flagged
                         # invariants are enforced before any row is created.
@@ -206,10 +215,6 @@ class CRMaskService:
                                 },
                             )
 
-                        # Idempotent re-run: replace this (spectrum, method)
-                        session.query(CosmicRayMaskORM).filter_by(
-                            spectrum_id=spectrum.id, method=method
-                        ).delete()
                         session.add(CosmicRayMaskORM.from_pydantic(mask_model))
                         masks_inserted += 1
 
@@ -269,7 +274,8 @@ class CRMaskService:
             scan: Scan name (e.g., "detail_1").
             database_path: Path to the phase.db SQLite database.
             method: Optional method filter; None returns the newest stored
-                record per (point, region) across methods.
+                despike mask per (point, region). Hydration rows
+                (``HYDRATION_METHODS``) come only when asked by name.
 
         Returns:
             ``{region: {point_index: sorted channel indices}}`` for every
@@ -319,6 +325,8 @@ class CRMaskService:
                 )
                 if method is not None:
                     query = query.filter(CosmicRayMaskORM.method == method)
+                else:
+                    query = query.filter(CosmicRayMaskORM.method.notin_(HYDRATION_METHODS))
                 # Newest record wins per (region, point) when several methods
                 # (or re-runs) are stored and no method filter is given.
                 query = query.order_by(CosmicRayMaskORM.created_at)
@@ -354,7 +362,8 @@ class CRMaskService:
             session: An open SQLAlchemy session.
             spectrum_ids: Spectrum row ids (string UUIDs).
             method: Optional method filter (e.g. ``ml_v1.3_tau_matched``);
-                None returns masks of every method.
+                None returns the masks of every despike method. Hydration
+                rows (``HYDRATION_METHODS``) come only when asked by name.
 
         Returns:
             ``{spectrum_id: [CosmicRayMask, ...]}`` (pydantic domain
@@ -370,6 +379,8 @@ class CRMaskService:
         )
         if method is not None:
             query = query.filter(CosmicRayMaskORM.method == method)
+        else:
+            query = query.filter(CosmicRayMaskORM.method.notin_(HYDRATION_METHODS))
 
         out: Dict[str, List[Any]] = {}
         for row in query.all():

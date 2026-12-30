@@ -4,6 +4,7 @@ provenance equality.
 
 import pytest
 
+from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
 from sherloc_pipeline.database.connection import get_session
 from sherloc_pipeline.database.models import (
     CosmicRayMaskORM,
@@ -14,6 +15,7 @@ from sherloc_pipeline.database.models import (
 from sherloc_pipeline.services.cr_masks import CRMaskService
 from sherloc_pipeline.services.errors import CRMaskError
 from sherloc_pipeline.services.ingestion import IngestionService
+from sherloc_pipeline.web.routes.scans import _count_ml_masks
 
 WORKSPACE_REL = (
     "loupe/sol_0921/detail_1/SrlcSpecSpecSohRaw_0748731411-51550-1_Loupe_working"
@@ -299,6 +301,36 @@ class TestIdempotency:
         assert stored["0"]["R1"] == [55, 56]
         with get_session(engine) as session:
             assert session.query(CosmicRayMaskORM).count() == 9
+
+
+class TestHydrationRows:
+    """The hydration fit's rows stand beside the despike masks, in the same table."""
+
+    def test_no_reader_gets_them_unasked_and_none_deletes(self, all_regions_db):
+        db_path, engine = all_regions_db
+        service = CRMaskService()
+        scan = dict(sol="0921", target="Test_Target", scan="detail_1", database_path=db_path)
+        service.persist_masks(despike_metadata=_metadata(MASKS_3REGION), **scan)
+        for method in HYDRATION_METHODS:
+            for masks in (
+                {"0": {"R1": [60]}, "1": {"R1": [61]}, "2": {"R1": []}},
+                {"0": {"R1": None}, "1": {"R1": [62]}, "2": {"R1": []}},
+            ):
+                hydration = {"method": method, "model_sha256": "0" * 64, "tau": {"R1": 3.0}, "masks": masks}
+                service.persist_masks(despike_metadata=hydration, **scan)
+            # None takes a former run's row away.
+            assert _stored_masks(engine, method)[0] == {"1": {"R1": [62]}, "2": {"R1": []}}
+            assert CRMaskService.get_masks_for_scan(method=method, **scan) == {"R1": {1: [62], 2: []}}
+
+        assert _stored_masks(engine, PROVENANCE["method"])[0] == MASKS_3REGION
+        read = CRMaskService.get_masks_for_scan(**scan)
+        assert {p: read["R1"][int(p)] for p in MASKS_3REGION} == {p: m["R1"] for p, m in MASKS_3REGION.items()}
+        with get_session(engine) as session:
+            ids = [row.id for row in session.query(SpectrumORM.id)]
+            found = CRMaskService.get_masks_for_spectra(session, ids)
+            assert {m.method for masks in found.values() for m in masks} == {PROVENANCE["method"]}
+            scan_id = session.query(ScanPointORM.scan_id).first().scan_id
+            assert _count_ml_masks(session, scan_id) == 9
 
 
 class TestSkipPath:
