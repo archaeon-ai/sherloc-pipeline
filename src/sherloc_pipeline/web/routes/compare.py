@@ -525,7 +525,9 @@ def prepare_export(request, body, actor, cancel):
         raise HTTPException(408, "Comparison canceled") from exc
     except comparison_export.RenderUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
-    except ValueError as exc:
+    except comparison_export.Refused as exc:
         raise HTTPException(422, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(503, "Figure renderer unavailable") from exc
     finally:
         slots.release()

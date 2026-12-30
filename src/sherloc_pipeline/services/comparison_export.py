@@ -88,6 +88,10 @@ MAX_SAMPLES = 5_000_000
 RENDER_SECONDS = 60
 
 
+class Refused(ValueError):
+    """A message written for the user. No other error text is answered."""
+
+
 class OutputLimit(ValueError):
     """The graph or bundle exceeds the comparison budget."""
 
@@ -230,7 +234,7 @@ def render(
             error = json.loads(raw)
             if error.get("limit"):
                 raise OutputLimit(error["error"])
-            raise ValueError(error["error"])
+            raise Refused(error["error"])
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             result = json.loads(archive.read("result.json"))
             display = Display.model_validate(result["display"])
@@ -330,7 +334,7 @@ def ordered_nodes(rows):
     def visit(row):
         if row.node.id in emitted:
             if emitted[row.node.id][0].result_digest != row.result_digest:
-                raise ValueError("Conflicting inputs share a comparison identifier")
+                raise Refused("Conflicting inputs share a comparison identifier")
             return row.node.id
         parents = {
             parent.node.id: visit(visible.get(parent.result_digest, parent))
