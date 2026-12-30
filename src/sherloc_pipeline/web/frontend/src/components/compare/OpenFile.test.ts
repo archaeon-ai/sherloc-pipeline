@@ -296,3 +296,35 @@ it('recognizes the numerical input of an early starting row independently of rec
   expect(reviews[0].status).toBe('Unchanged');
   expect(needsConfirmation(reviews[0])).toBe(false);
 });
+
+it('gives every opened row a fresh local id and never sends an identifier of the file', async () => {
+  const two = JSON.parse(JSON.stringify(dataset).replaceAll('r1','ArchiveMarkerA'));
+  const second = JSON.parse(JSON.stringify(two).replaceAll('ArchiveMarkerA','ArchiveMarkerB'));
+  two.csv.rows = 10;
+  two.nodes.push(second.nodes[0]);
+  for (const name of Object.keys(two.configuration)) {
+    Object.assign(two.configuration[name],second.configuration[name]);
+  }
+  two.display.order.push('ArchiveMarkerB');
+  two.display.active_id = 'ArchiveMarkerB';
+  two.display.rows.push({...second.display.rows[0],order:2,palette_slot:1,
+    scale_source:'peak',scale:1});
+  Object.assign(two.display.rows[0],{scale_source:'peak',scale:1});
+  Object.assign(two.display.options.styles,second.display.options.styles);
+  two.display.options.styles.ArchiveMarkerB.name = 'Synthetic second';
+  two.display.peak_match = {rule:'endpoint-chord/1',participants:['ArchiveMarkerA','ArchiveMarkerB'],
+    anchor_id:'ArchiveMarkerB',interval:[700,730]};
+  render(OpenFile);
+  await read(two);
+  await waitFor(() => expect(button('Open')).toBeEnabled());
+  await fireEvent.click(button('Open'));
+  await waitFor(() => expect(live.mock.calls.length).toBeGreaterThanOrEqual(4));
+  expect(JSON.stringify(live.mock.calls.map(c => c[0]))).not.toContain('ArchiveMarker');
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(2));
+  const state = get(comparison);
+  expect(state.rows.map(r => r.request.row_id)).toEqual(['r1','r2']);
+  expect(state.activeId).toBe('r2');
+  expect(state.match).toEqual({anchor_id:'r2',interval:[700,730]});
+  await addSelections([pointSelection(scan,6)],new AbortController().signal,live);
+  expect(get(comparison).rows.map(r => r.request.row_id)).toEqual(['r1','r2','r3']);
+});

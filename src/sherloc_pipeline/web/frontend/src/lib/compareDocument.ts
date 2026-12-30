@@ -321,6 +321,8 @@ export function parseComparison(value: unknown): SavedComparison {
     match = { anchor_id:key(rule.anchor_id), interval:pair(rule.interval) };
     requireValue(order.includes(match.anchor_id) && order.length > 1);
   }
+  // Identifiers of the file never leave the browser: rows take the store's own form.
+  const local = (id: string) => 'r' + (order.indexOf(id)+1);
   const rows = order.map((id,i): SavedRow => {
     const node = object(nodes.get(id));
     const style = resolved[i];
@@ -340,7 +342,7 @@ export function parseComparison(value: unknown): SavedComparison {
     const savedSignal = config.signal_digests != null ? object(config.signal_digests)[id]
       : beforeFit?.input_sha256_le_f64 ?? (starting ? node.input_sha256_le_f64 : undefined);
     return {
-      id,label:text(style.label,512),source, recipe:steps,
+      id:local(id),label:text(style.label,512),source, recipe:steps,
       fitted:fit != null, native, input:digest(node.input_sha256_le_f64), prepared,
       signal:savedSignal == null ? undefined : digest(savedSignal),
       result:digest(beforeFit?.input_result_digest ?? object(config.result_digests)[id]),
@@ -351,5 +353,6 @@ export function parseComparison(value: unknown): SavedComparison {
   });
   requireValue(new Set(rows.map(r => r.presentation.paletteSlot)).size === rows.length);
   requireValue(rows.every(r => r.recipe.region === rows[0].recipe.region));
-  return { pipeline,rows,mode,activeId,xRange,match,options,page:pageOptions(requested.page),outputs:outputs(doc.outputs) };
+  if (match) match.anchor_id = local(match.anchor_id);
+  return { pipeline,rows,mode,activeId:local(activeId),xRange,match,options,page:pageOptions(requested.page),outputs:outputs(doc.outputs) };
 }
