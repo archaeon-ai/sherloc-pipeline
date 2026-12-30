@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { ApiError, comparisonRelease, getComparisonScan, getScans, resolveComparisonRow, searchComparisonReferences } from '../../lib/api';
-  import { addSelections, clearComparison, comparison, editGroup, takeInitialFilters } from '../../lib/compareStore';
+  import { addSelections, clearComparison, comparison, discardRefusedReference, editGroup, takeInitialFilters } from '../../lib/compareStore';
   import {
     maxRows, pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
@@ -53,7 +53,8 @@
           return;
         }
       }
-    } catch {
+    } catch (e) {
+      discardRefusedReference({ kind:'reference',release_id:candidate },e);
       if (current(signal)) release = null;
     }
   }

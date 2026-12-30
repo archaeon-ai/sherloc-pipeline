@@ -52,16 +52,18 @@ export class ApiError extends Error {
   }
 }
 
-// The fixed texts of a refused reference: the server's, and the library's own release check.
-const referenceRefusals = [
-  'References are disabled','Reference release unavailable','Reference trace unavailable',
-  'Reference file unavailable','Comparison references unavailable','Library unavailable',
-];
+// The fixed texts of a refused reference and what each takes away. The last one is this
+// page's own check: the release asked for is not the one in force.
+const referenceRefusals = new Map<string, 'library' | 'release' | 'trace'>([
+  ['References are disabled','library'], ['Comparison references unavailable','library'],
+  ['Reference release unavailable','release'], ['Reference trace unavailable','trace'],
+  ['Reference file unavailable','trace'], ['Library unavailable','release'],
+]);
 
-/** A 404 about a reference, as opposed to a missing scan or point. */
-export function isReferenceRefusal(cause: unknown) {
+/** What a 404 about a reference covers. Undefined for any other failure, as a missing scan or point. */
+export function referenceRefusal(cause: unknown) {
   return cause instanceof ApiError && cause.status === 404
-    && referenceRefusals.includes((cause.detail ?? '').replace(/\.$/,''));
+    ? referenceRefusals.get((cause.detail ?? '').replace(/\.$/,'')) : undefined;
 }
 
 /**

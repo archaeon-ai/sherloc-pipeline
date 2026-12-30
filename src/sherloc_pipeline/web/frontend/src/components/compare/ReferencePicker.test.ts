@@ -12,6 +12,7 @@ import {
   exportRequest, processTargets, removeRow, setKeepOwn, undoComparison,
 } from '../../lib/compareStore';
 import OpenFile from './OpenFile.svelte';
+import Picker from './Picker.svelte';
 import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
 import type { ComparisonReference, ConfigResponse, ScanListItem } from '../../lib/types';
 import { appConfig, clearSessionState } from '../../lib/stores';
@@ -262,6 +263,45 @@ it.each([
   noArrays();
 });
 
+it.each(['References are disabled','Comparison references unavailable','Reference release unavailable'])(
+  'drops every reference when adding another one of the release is refused: %s',async detail => {
+  await addSelections([ref(0),ref(1)],signal(),resolve);
+  removeRow('r1');
+  await expect(addSelections([ref(2)],signal(),async () => { throw refused(detail); })).rejects.toThrow();
+  noArrays();
+});
+
+it('drops references that only an undo entry holds when the library is refused',async () => {
+  await addSelections([pointSelection(scan,0),ref(0)],signal(),resolve);
+  removeRow('r2');
+  await expect(addSelections([ref(2)],signal(),
+    async () => { throw refused('Comparison references unavailable'); })).rejects.toThrow();
+  noArrays();
+});
+
+it('drops the held references when a library search is refused',async () => {
+  await addSelections([ref(0)],signal(),resolve);
+  vi.mocked(api.searchComparisonReferences).mockRejectedValue(refused('Comparison references unavailable'));
+  render(Picker);
+  await waitFor(()=>expect(api.searchComparisonReferences).toHaveBeenCalled());
+  await waitFor(noArrays);
+});
+
+it('acts on a refusal that arrived before Add was canceled',async () => {
+  await addSelections([ref(0)],signal(),resolve);
+  await addSelections([ref(1)],signal(),resolve);
+  const controller=new AbortController();
+  const adding=addSelections([ref(0),pointSelection(scan,0)],controller.signal,async (r,stop) => {
+    if (r.source.kind==='reference') throw refused();
+    return new Promise((_,reject) => stop.addEventListener('abort',() => reject(stop.reason)));
+  });
+  const ended=expect(adding).rejects.toMatchObject({name:'AbortError'});
+  await tick();
+  controller.abort();
+  await ended;
+  noArrays();
+});
+
 it('drops the held copies when undoing a removal is refused',async () => {
   await addSelections([ref(0),ref(1)],signal(),resolve);
   removeRow('r1');
@@ -278,8 +318,8 @@ it('keeps the comparison when a reference held nowhere is refused',async () => {
 
 const hex = (c:string) => c.repeat(64);
 const identity = {scan_name:scan.scan_name,sol:scan.sol_number,point_index:0};
-function savedFile(withPoint=false) {
-  const source={release_id:release,trace_revision_id:entries[0].trace_revision_id};
+function savedFile(withPoint=false,release_id=release) {
+  const source={release_id,trace_revision_id:entries[0].trace_revision_id};
   const reference={
     id:'r1',kind:'reference',source:{identity:source,reference:source},
     selection:{recipe:{region:'R1',level:'supplied',despike_method:'none'}},
@@ -313,8 +353,19 @@ const saved = (r:RowRequest):RowResult => ({
     ? {release_id:r.source.release_id,trace_revision_id:r.source.trace_revision_id} : identity,
   native_digest:hex('a'),signal_digest:hex('a'),
 } as unknown as RowResult);
-const open = (withPoint=false) => fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),
-  {target:{files:[savedFile(withPoint)]}});
+const open = (withPoint=false,from=release) => fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),
+  {target:{files:[savedFile(withPoint,from)]}});
+
+it('keeps the comparison when a file asks for the same trace of another release',async () => {
+  await addSelections([ref(0),ref(1)],signal(),resolve);
+  const before=get(comparison);
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async () => { throw refused('Library unavailable.'); });
+  render(OpenFile);
+  await open(false,hex('9'));
+  expect(await screen.findByText('No longer available')).toBeVisible();
+  expect(get(comparison)).toBe(before);
+  expect(get(canUndo)).toBe(true);
+});
 
 it('drops a displayed reference that the review of a file finds withdrawn',async () => {
   await addSelections([ref(0)],signal(),resolve);

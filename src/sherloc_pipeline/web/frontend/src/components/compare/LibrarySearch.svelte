@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { searchComparisonReferences } from '../../lib/api';
+  import { discardRefusedReference } from '../../lib/compareStore';
   import { sessionGeneration } from '../../lib/stores';
   import type { ComparisonReference, ReferenceModality, ReferenceQuery, ReferenceRole } from '../../lib/types';
   import type { ReferenceLevel as Level } from '../../lib/types';
@@ -74,7 +75,8 @@
       next = page.next_cursor;
       instruments = [...new Set([...instruments,...items.flatMap(r => r.instrument ? [r.instrument] : [])])].sort();
       forms = [...new Set([...forms,...items.flatMap(r => r.sample_form ? [r.sample_form] : [])])].sort();
-    } catch {
+    } catch (e) {
+      discardRefusedReference({ kind:'reference',release_id:query.release_id },e);
       if (current(signal)) error = true;
     } finally {
       if (current(signal)) pending = false;

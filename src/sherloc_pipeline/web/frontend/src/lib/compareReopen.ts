@@ -148,9 +148,9 @@ export async function reviewComparison(
       const opened = statusFor(entry,result);
       return { saved:entry, status:opened.status, row:{...entry.presentation, ...scans, request, result, opened} };
     } catch (e) {
+      discardRefusedReference(entry.source as RowRequest['source'],e);
       signal.throwIfAborted();
       if (e instanceof ApiError && e.status === 401) throw e;
-      discardRefusedReference(entry.source as RowRequest['source'],e);
       if (e instanceof Missing || (e instanceof ApiError && [403,404].includes(e.status))) {
         return { saved:entry, status:'No longer available' };
       }

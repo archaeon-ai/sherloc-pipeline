@@ -1,5 +1,5 @@
 import { get, writable } from 'svelte/store';
-import { isReferenceRefusal } from './api';
+import { referenceRefusal } from './api';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
 import { batchSize, verifyReference } from './compareReferences';
@@ -61,12 +61,16 @@ export function discardUnavailableReference() {
   comparison.set({ ...empty(), referenceUnavailable:true });
 }
 
-// A refused reference takes away every copy this tab holds, undo entries included.
-// One that is held nowhere fails only the attempted step.
-export function discardRefusedReference(source: RowRequest['source'], cause: unknown) {
-  if (source.kind !== 'reference' || !isReferenceRefusal(cause)) return;
-  const held = [get(comparison), ...history].some(state => state.rows.some(r =>
-    r.request.source.kind === 'reference' && r.request.source.trace_revision_id === source.trace_revision_id));
+// A refusal takes away every held copy it covers, undo entries included: one trace of a
+// release, a whole release, or the library. One that covers nothing held fails only its step.
+export function discardRefusedReference(
+  source: RowRequest['source'] | { kind:'reference'; release_id:string; trace_revision_id?:string }, cause: unknown,
+) {
+  const scope = referenceRefusal(cause);
+  if (source.kind !== 'reference' || !scope) return;
+  const held = [get(comparison), ...history].some(state => state.rows.some(({ request:{ source:own } }) =>
+    own.kind === 'reference' && (scope === 'library' || (own.release_id === source.release_id
+      && (scope === 'release' || own.trace_revision_id === source.trace_revision_id)))));
   if (held) discardUnavailableReference();
 }
 
@@ -146,7 +150,11 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
     signal.throwIfAborted();
     if (generation !== session) return [];
     const batch = await Promise.allSettled(requests.slice(i, i + batchSize(requests,i)).map(async request => {
-      const result = await resolve(request, signal);
+      const result = await resolve(request, signal).catch(cause => {
+        // A refusal counts when it arrives, whatever becomes of the other requests or of this step.
+        discardRefusedReference(request.source, cause);
+        throw cause;
+      });
       if (result.row_id !== request.row_id || result.revision !== request.revision) {
         throw new Error('Selection changed. Review the selected points.');
       }
@@ -154,9 +162,6 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
       return result;
     }));
     signal.throwIfAborted();
-    batch.forEach((reply,j) => {
-      if (reply.status === 'rejected') discardRefusedReference(requests[i+j].source, reply.reason);
-    });
     for (const reply of batch) {
       if (reply.status === 'rejected') throw reply.reason;
       results.push(reply.value);
