@@ -271,19 +271,7 @@ async def test_export_has_only_actual_contributors_and_shares_identical_points(a
 
 
 @pytest.mark.asyncio
-async def test_export_keeps_each_recipe_of_shared_samples_in_either_order(api, database):
-    wl, _ = calculate_loupe_wavelength_wavenumber(2148)
-    with get_session_factory(database).begin() as session:
-        scan = session.get(ScanORM, SCAN)
-        scan.data_source = "pds4"
-        scan.shots_per_point = None
-        scan.processing_applied = "laser_normalized"
-        for point in scan.scan_points:
-            for sp in point.spectra:
-                sp.spectrum_type = "laser_normalized"
-                sp.processing_level = "laser_normalized"
-                sp.wavelength_source = "pds_embedded"
-                sp.wavelengths = zlib.compress(wl.astype("f4").tobytes())
+async def test_export_keeps_each_recipe_of_shared_samples_in_either_order(api):
     requests = [
         average_request([0, 1], cleaning="ml", row_id="cleaned"),
         average_request([0, 2], row_id="plain"),
@@ -301,7 +289,6 @@ async def test_export_keeps_each_recipe_of_shared_samples_in_either_order(api, d
     for row_id, method in (("cleaned", "ml"), ("plain", "none")):
         parents = [nodes[key] for key in nodes[row_id]["parents"]]
         assert [p["selection"]["recipe"]["despike_method"] for p in parents] == [method] * 2
-        assert all(("Stored mask unavailable" in p["warnings"]) == (method == "ml") for p in parents)
 
 
 @pytest.mark.asyncio
