@@ -236,6 +236,17 @@ async def test_both_options_are_closed_graphs_with_just_the_computed_intermediat
 
 
 @pytest.mark.asyncio
+async def test_pooled_auto_that_resolves_to_zero_trim_carries_the_zero_warning(api, fake_config):
+    fake_config.preprocessing["trim_mean_baseline_pct"] = 0.0
+    async with api() as client:
+        row = await result(client, group_request(method="trim_mean"))
+    info = row["selection"]["average"]
+    assert info["requested_trim_pct"] is None and info["resolved_trim_pct"] == 0
+    assert info["cut_per_tail"] == 1
+    assert any(warning.startswith("Zero percent") for warning in row["warnings"])
+
+
+@pytest.mark.asyncio
 async def test_normalization_method_matches_despite_different_maxima_and_missing_spellings(
     api, database
 ):

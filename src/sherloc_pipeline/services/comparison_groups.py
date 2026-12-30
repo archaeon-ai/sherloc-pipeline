@@ -327,7 +327,7 @@ def group_row(
     label = "Mean" if reduction["plain_mean_fallback"] else METHODS[average["method"]]
     if reduction["plain_mean_fallback"]:
         warnings.append("No values removed. Mean used.")
-    elif pooled and reduction["requested_trim_pct"] == 0:
+    elif pooled and reduction["resolved_trim_pct"] == 0:
         warnings.append(
             "Zero percent still trims at least one value per tail. For no trimming use Mean."
         )
