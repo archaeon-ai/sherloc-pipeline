@@ -1162,7 +1162,7 @@
           "title": "Input Sha256 Le F64",
           "type": "string"
         },
-        "native_columns_sha256": {
+        "columns_sha256": {
           "anyOf": [
             {
               "pattern": "^[0-9a-f]{64}$",
@@ -1172,8 +1172,8 @@
               "type": "null"
             }
           ],
-          "description": "SHA-256 over channel, wavelength_nm and raman_shift_cm_1 in that order: one uint8 validity flag per sample, then the defined values as little-endian float64, in native order. Set in every written document.",
-          "title": "Native Columns Sha256"
+          "description": "SHA-256 over channel, wavelength_nm, raman_shift_cm_1, despiked_y, background_scaled, after_background, baseline, fit_line, fit_y and residual in that order: one uint8 validity flag per sample, then the defined values as little-endian float64, in native order. Set in every written document.",
+          "title": "Columns Sha256"
         }
       },
       "required": [
@@ -1192,7 +1192,7 @@
         "warnings",
         "curve_sha256",
         "input_sha256_le_f64",
-        "native_columns_sha256"
+        "columns_sha256"
       ],
       "title": "Node",
       "type": "object"

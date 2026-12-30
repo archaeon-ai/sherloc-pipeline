@@ -954,6 +954,11 @@ CSV_FIELDS = (
     "y_unit,level,input_y,despiked_y,background_scaled,after_background,baseline,y,"
     "fit_line,fit_y,residual,scale,offset,plot_y,plot_fit_y,schema_version"
 ).split(",")
+# No other digest covers these; the document records one over all of them for each node.
+BOUND_COLUMNS = (
+    "channel,wavelength_nm,raman_shift_cm_1,despiked_y,background_scaled,after_background,"
+    "baseline,fit_line,fit_y,residual"
+).split(",")
 
 
 def require(condition, message):
@@ -1122,12 +1127,12 @@ def read_node(reader, node, style):
     def present(name):
         return any(r[name] for r in records)
 
-    native = hashlib.sha256()
-    for name in ("channel", "wavelength_nm", "raman_shift_cm_1"):
+    bound = hashlib.sha256()
+    for name in BOUND_COLUMNS:
         values = column(name, True)
         valid = np.isfinite(values)
-        native.update(valid.astype("u1").tobytes() + array_bytes(values[valid]))
-    require(native.hexdigest() == node["native_columns_sha256"], f"{key}: source digest")
+        bound.update(valid.astype("u1").tobytes() + array_bytes(values[valid]))
+    require(bound.hexdigest() == node["columns_sha256"], f"{key}: column digest")
 
     x = column("x")
     axis = node["axis"]

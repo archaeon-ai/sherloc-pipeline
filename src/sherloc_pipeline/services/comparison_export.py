@@ -293,7 +293,10 @@ def curve_sha256(x, y, model):
     return hasher.hexdigest()
 
 
-def native_columns_sha256(*columns):
+STEP_COLUMNS = ("despiked_y", "background_scaled", "after_background", "baseline")
+
+
+def columns_sha256(columns):
     hasher = hashlib.sha256()
     for values in columns:
         hasher.update(bytes(value is not None for value in values))
@@ -393,20 +396,18 @@ def spectra_csv(rows, display, sink):
     nodes = []
     styles = {style.id: style for style in display.rows}
     for row, n in ordered_nodes(rows):
-
-        def column(key, index, value=None):
-            return decimal(row.columns[key][index] if key in row.columns else value)
-
         style = styles.get(n.id)
         missing = [None] * n.count
+        source = row.columns.get("input_y", row.y)
         model = row.fit_columns.get("fit_y", missing)
         line = row.fit_columns.get("fit_line", missing)
         residual = row.fit_columns.get("residual", missing)
         channels = row.channel_indices or missing
         wavelength = row.wavelength or missing
         wavenumber = row.wavenumber or missing
-        native = native_columns_sha256(channels, wavelength, wavenumber)
-        n = n.model_copy(update={"native_columns_sha256": native})
+        steps = [row.columns.get(name, missing) for name in STEP_COLUMNS]
+        bound = columns_sha256([channels, wavelength, wavenumber, *steps, line, model, residual])
+        n = n.model_copy(update={"columns_sha256": bound})
         if style:
             plotted = [y * style.scale + style.offset for y in row.y]
             plotted_model = [
@@ -428,11 +429,8 @@ def spectra_csv(rows, display, sink):
                     decimal(wavenumber[j]),
                     n.y_unit,
                     n.level,
-                    column("input_y", j, y),
-                    column("despiked_y", j),
-                    column("background_scaled", j),
-                    column("after_background", j),
-                    column("baseline", j),
+                    decimal(source[j]),
+                    *(decimal(values[j]) for values in steps),
                     decimal(y),
                     decimal(line[j]),
                     decimal(model[j]),

@@ -121,7 +121,7 @@ def synthetic_reference():
         warnings=[],
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
-        native_columns_sha256=None,
+        columns_sha256=None,
     )
     return SyntheticMeasurement(
         node=node,
@@ -345,18 +345,36 @@ def test_proof_and_graph_digests_are_checked_without_the_optional_looking_fields
         drawing.read_bundle(folder)
 
 
-def test_native_channel_and_secondary_coordinate_are_bound_to_the_document(tmp_path):
+def test_columns_without_a_digest_of_their_own_are_bound_to_the_document(tmp_path):
     row = synthetic_reference()
-    row = dataclasses.replace(row, wavelength=[250.0 + i for i in range(len(row.x))])
+    n = len(row.x)
+    # Binary fractions, so that a consistent change of several steps is exact.
+    y = [i % 5 / 4 for i in range(n)]
+    steps = {"input_y": 3.0, "despiked_y": 3.0, "after_background": 2.0}
+    columns = {name: [v + shift for v in y] for name, shift in steps.items()}
+    columns.update(background_scaled=[1.0] * n, baseline=[2.0] * n)
+    node = row.node.model_copy(update={"input_sha256_le_f64": array_sha256(columns["input_y"])})
+    row = dataclasses.replace(
+        row, node=node, y=y, columns=columns, wavelength=[250.0 + i for i in range(n)]
+    )
     folder = export_reference(tmp_path, "svg", row=row)
     drawing.read_bundle(folder)
     source = (folder / "spectra.csv").read_bytes()
     doc = json.loads((folder / "metadata.json").read_text())
     edits = {
-        "blank channels filled": [(i, "channel", "99") for i in range(len(row.x))],
+        "blank channels filled": [(i, "channel", "99") for i in range(n)],
         "one channel filled": [(3, "channel", "99")],
         "one secondary coordinate": [(3, "wavelength_nm", "300")],
-        "secondary coordinates removed": [(i, "wavelength_nm", "") for i in range(len(row.x))],
+        "secondary coordinates removed": [(i, "wavelength_nm", "") for i in range(n)],
+        "background and baseline traded": [
+            (3, "background_scaled", "2"),
+            (3, "after_background", str(columns["after_background"][3] - 1)),
+            (3, "baseline", "1"),
+        ],
+        "despiking and background traded": [
+            (3, "despiked_y", str(columns["despiked_y"][3] + 1)),
+            (3, "background_scaled", "2"),
+        ],
     }
     for name, changes in edits.items():
         samples = list(csv.DictReader(io.StringIO(source.decode("utf-8"))))

@@ -119,9 +119,10 @@ class Node(Record):
         description="Null for inputs used only to calculate a visible row"
     )
     input_sha256_le_f64: SHA
-    native_columns_sha256: SHA | None = Field(
+    columns_sha256: SHA | None = Field(
         description=(
-            "SHA-256 over channel, wavelength_nm and raman_shift_cm_1 in that order: one uint8 "
+            "SHA-256 over channel, wavelength_nm, raman_shift_cm_1, despiked_y, background_scaled, "
+            "after_background, baseline, fit_line, fit_y and residual in that order: one uint8 "
             "validity flag per sample, then the defined values as little-endian float64, in "
             "native order. Set in every written document."
         )
