@@ -261,7 +261,10 @@ def download(rows, proof, actor, started, completed):
             )
         ],
         notes=dict(
-            synthetic=any(n.source.get("scan", {}).get("synthetic", False) for n in nodes),
+            synthetic=any(
+                n.source.get("synthetic", False) or n.source.get("scan", {}).get("synthetic", False)
+                for n in nodes
+            ),
             caption="Stacked spectra. Offsets apply only to the displayed values.",
             publications=[],
             example_limits=[],

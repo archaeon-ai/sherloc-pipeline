@@ -7,17 +7,26 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.comparison import Account
 from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikeParamsSchema
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
 from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
+from sherloc_pipeline.services.comparison_groups import (
+    Member,
+    check_compatibility,
+    compare_plain_mean,
+    group_row,
+    instrument_settings,
+)
 from sherloc_pipeline.services.comparison_processing import process_row
 from sherloc_pipeline.services.interactive_processing import StepError
 from sherloc_pipeline.web.routes.processing import interactive_steps
 from sherloc_pipeline.web.auth import TokenClaims, require_authenticated_request
 from sherloc_pipeline.web.compare_schemas import ExportRequest, RowRequest
-from sherloc_pipeline.web.routes.scans import ordered_points, read_scan_detail
+from sherloc_pipeline.web.routes import spectra
+from sherloc_pipeline.web.routes.scans import _get_data_access, ordered_points, read_scan_detail
 from sherloc_pipeline.web.routes.spectra import (
     average_contributors,
     average_spectrum,
@@ -101,61 +110,201 @@ def identify_by_evidence(row: ResolvedRow) -> ResolvedRow:
     return replace(row, node=node)
 
 
-def resolve_average(request: Request, body: RowRequest, scan, metadata):
-    source = body.source
-    subset = source.point_indices if source.kind == "subset" else None
+def prepare_inputs(request, scan, metadata, recipe, subset=None, missing_regions=()):
     records = ordered_points(request.state.db, scan.id, subset)
     points = {p.point_index: p.model_dump(exclude=DISPLAY_FIELDS) for p in records}
     if len(points) != len(records):
         raise HTTPException(422, "Duplicate point indices in this scan")
     if len(points) * scan.n_channels > 5_000_000:
         raise HTTPException(413, "Selection exceeds 5 million contributor samples")
-    config = request.app.state.config
-    cleaning = body.recipe.despike_method
+    if recipe.despike_method == "ml" and resolve_spectrum_type(scan) != "dark_subtracted":
+        raise HTTPException(422, "Stored masks require dark-subtracted spectra")
     inputs = collect_average_inputs(
         request.state.db,
         scan,
-        body.recipe.region,
-        cleaning,
-        config,
+        recipe.region,
+        recipe.despike_method,
+        request.app.state.config,
         subset,
+        missing_regions,
     )
     keys = [(idx, sp.region) for sp, idx in inputs.axis_rows]
     if len(keys) != len(set(keys)):
         raise HTTPException(422, "Duplicate spectra for a contributor")
-    spectrum = average_spectrum(
-        scan,
-        inputs,
-        cleaning,
-        source.average.method,
-        source.average.trim_pct,
-        config,
-    ).model_dump()
-    recipe = body.recipe.model_dump(exclude_none=True)
     parents = tuple(
         identify_by_evidence(
             point_row(
                 "P",
                 {"kind": "point", "id": scan.id, "point_index": idx},
-                recipe,
+                recipe.model_dump(exclude_none=True),
                 metadata,
                 points[idx],
                 data,
             )
         )
-        for idx, data in average_contributors(scan, inputs, spectrum)
+        for idx, data in average_contributors(scan, inputs)
     )
-    return average_row(
-        body.row_id,
+    return inputs, points, parents
+
+
+def reduce_inputs(config, scan, metadata, recipe, source, prepared, row_id=None):
+    inputs, points, parents = prepared
+    average = source.average
+    spectrum = average_spectrum(
+        scan,
+        inputs,
+        recipe.despike_method,
+        average.method,
+        average.trim_pct,
+        config,
+    ).model_dump()
+    row = average_row(
+        row_id or "S" + spectrum["provenance"]["source_digest"],
         source.model_dump(mode="json", exclude_none=True),
-        recipe,
+        recipe.model_dump(exclude_none=True),
         metadata,
         points,
         spectrum,
         parents,
-        resolve_trim_fraction(source.average.trim_pct, config)
-        if source.average.method == "trim_mean"
-        else None,
+        resolve_trim_fraction(average.trim_pct, config) if average.method == "trim_mean" else None,
+    )
+    mean = None
+    if average.method != "mean":
+        mean = spectra._compute_average(inputs.stacked, "mean", None, config)[0]
+        row = compare_plain_mean(row, mean)
+    return row, mean
+
+
+def resolve_average(request: Request, body: RowRequest, scan, metadata):
+    source = body.source
+    subset = source.point_indices if source.kind == "subset" else None
+    prepared = prepare_inputs(request, scan, metadata, body.recipe, subset)
+    return reduce_inputs(
+        request.app.state.config, scan, metadata, body.recipe, source, prepared, body.row_id
+    )[0]
+
+
+def check_lineage(request: Request, scans):
+    """Reject shared ancestry and require authorization for every recorded ancestor."""
+    access = _get_data_access(request)
+    db = request.state.db
+    seen = set()
+    incomplete = False
+    cache = {s.id: s for s in scans}
+    complete = {}
+
+    def lineage(scan, path):
+        nonlocal incomplete
+        if scan.id in path or len(path) > 64 or len(cache) > 256:
+            raise HTTPException(422, "Scan membership cannot be resolved.")
+        if scan.id in complete:
+            return complete[scan.id]
+        ids = {scan.id}
+        sources = scan.source_scan_ids
+        if sources is not None and not isinstance(sources, list):
+            raise HTTPException(422, "Scan membership cannot be resolved.")
+        related = list(sources or [])
+        if scan.parent_scan_id:
+            related.append(scan.parent_scan_id)
+        if not related and scan.scan_class in ("sub_scan", "composite"):
+            incomplete = True
+        for parent in related:
+            if not isinstance(parent, str) or not parent:
+                raise HTTPException(422, "Scan membership cannot be resolved.")
+            if parent not in cache:
+                permitted = (
+                    access.filter_scans_query(db.query(ScanORM))
+                    .filter(ScanORM.id == parent)
+                    .first()
+                )
+                if permitted is None:
+                    raise HTTPException(403, "A related scan is unavailable in this tier.")
+                cache[parent] = permitted
+            ids.update(lineage(cache[parent], path | {scan.id}))
+        complete[scan.id] = ids
+        return ids
+
+    for scan in scans:
+        linked = lineage(scan, set())
+        if seen.intersection(linked):
+            raise HTTPException(422, "Shared source. Choose each acquisition only once.")
+        seen.update(linked)
+    return incomplete
+
+
+def group_mask_gaps(db, scans, recipe):
+    if recipe.region != "R123" or recipe.despike_method != "ml":
+        return ()
+    points = [
+        r[0]
+        for r in db.query(ScanPointORM.id).filter(ScanPointORM.scan_id.in_([s.id for s in scans]))
+    ]
+    spectra_ids = [
+        r[0]
+        for r in db.query(SpectrumORM.id).filter(
+            SpectrumORM.scan_point_id.in_(points),
+            SpectrumORM.region.in_(spectra.R123_CONTRIBUTORS),
+            SpectrumORM.spectrum_type == "dark_subtracted",
+        )
+    ]
+    masks = spectra._fetch_stored_masks(db, spectra_ids)
+    return tuple(spectra._r123_missing_regions(db, points, masks))
+
+
+def resolve_group(request: Request, body: RowRequest):
+    source = body.source
+    config = request.app.state.config
+    scans = []
+    metadata = []
+    for member in source.members:
+        scan, detail = read_scan_detail(request, str(member.id))
+        scans.append(scan)
+        metadata.append(scan_metadata(scan, detail))
+    if sum(s.n_points * s.n_channels for s in scans) > 5_000_000:
+        raise HTTPException(413, "Selection exceeds 5 million contributor samples")
+    incomplete = check_lineage(request, scans)
+    gaps = group_mask_gaps(request.state.db, scans, body.recipe)
+    prepared = []
+    members = []
+    for scan, info in zip(scans, metadata, strict=True):
+        values = prepare_inputs(request, scan, info, body.recipe, missing_regions=gaps)
+        inputs, points, parents = values
+        prepared.append(values)
+        members.append(
+            Member(
+                info,
+                instrument_settings(scan),
+                parents,
+                inputs.stacked,
+                list(points),
+                inputs.despike.missing_regions,
+            )
+        )
+    check_compatibility(members)
+    resolved_trim = None
+    if source.option == "scan_averages":
+        for i, selection in enumerate(source.members):
+            row, plain = reduce_inputs(
+                config,
+                scans[i],
+                metadata[i],
+                body.recipe,
+                selection,
+                prepared[i],
+            )
+            members[i] = replace(members[i], average=row, plain=plain)
+    elif source.average.method == "trim_mean":
+        resolved_trim = resolve_trim_fraction(source.average.trim_pct, config)
+    return group_row(
+        body.row_id,
+        source.model_dump(mode="json", exclude_none=True),
+        body.recipe.model_dump(exclude_none=True),
+        members,
+        config,
+        spectra._compute_average,
+        resolved_trim,
+        incomplete=incomplete,
+        reviewed=body.membership_reviewed,
     )
 
 
@@ -186,16 +335,24 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
 
 
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
-    scan, detail = read_scan_detail(request, str(body.source.id))
-    metadata = scan_metadata(scan, detail)
-    if body.recipe.despike_method == "ml" and resolve_spectrum_type(scan) != "dark_subtracted":
-        raise HTTPException(422, "Stored masks require dark-subtracted spectra")
     starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
     try:
-        if body.source.kind == "point":
-            result = resolve_point(request, starting, scan, metadata)
+        if body.source.kind == "group":
+            result = resolve_group(request, starting)
         else:
-            result = resolve_average(request, starting, scan, metadata)
+            scan, detail = read_scan_detail(request, str(body.source.id))
+            metadata = scan_metadata(scan, detail)
+            if body.source.kind == "point":
+                if (
+                    body.recipe.despike_method == "ml"
+                    and resolve_spectrum_type(scan) != "dark_subtracted"
+                ):
+                    raise HTTPException(422, "Stored masks require dark-subtracted spectra")
+                result = resolve_point(request, starting, scan, metadata)
+            else:
+                result = resolve_average(request, starting, scan, metadata)
+    except StepError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
     except HTTPException as exc:
         # The shared loader answers 422 with the text of the underlying library error.
         if exc.status_code == 422 and exc.__cause__ is not None:
@@ -269,6 +426,11 @@ def comparison_export_file(
         with read_snapshot(request):
             for item in body.rows:
                 result = resolve_row(request, item.request)
+                if (
+                    result.node.selection.get("membership_incomplete")
+                    and not item.request.membership_reviewed
+                ):
+                    raise HTTPException(422, "Check membership before exporting this group.")
                 if result.result_digest != item.result_digest:
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)

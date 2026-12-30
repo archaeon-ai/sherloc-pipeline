@@ -106,7 +106,13 @@ def process_row(row: ResolvedRow, recipe: dict, steps: InteractiveSteps) -> Reso
 
     if "background" in recipe:
         bg = recipe["background"]
-        shots = n.source["scan"]["shots_per_point"]
+        shots = (
+            n.selection["exposure"]["reference_count"]
+            if n.kind == "group"
+            else n.source["scan"]["shots_per_point"]
+        )
+        if n.kind == "group" and shots is None and bg["scale"] == "auto":
+            raise StepError(422, "Shots per point unavailable. Choose Manual Scale.")
         if n.kind == "point":
             warnings.append(SINGLE_POINT_WARNING)
         if shots is None and bg["scale"] == "auto":
@@ -128,7 +134,11 @@ def process_row(row: ResolvedRow, recipe: dict, steps: InteractiveSteps) -> Reso
                 operation="background",
                 inputs=[previous, background.node.id],
                 status="applied",
-                parameters={**result.settings, "scan_ppp_fallback": shots is None},
+                parameters={
+                    **result.settings,
+                    "scan_ppp": shots if n.kind == "group" else result.settings["scan_ppp"],
+                    "scan_ppp_fallback": shots is None and n.kind != "group",
+                },
                 results={
                     "output": "after_background",
                     "scaled": "background_scaled",
