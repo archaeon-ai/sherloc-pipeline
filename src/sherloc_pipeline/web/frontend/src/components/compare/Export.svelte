@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
-  import { ApiError, downloadComparison, proofComparison } from '../../lib/api';
+  import { ApiError, downloadComparison, isReferenceRefusal, proofComparison } from '../../lib/api';
   import { clearComparison, comparison, discardUnavailableReference, exportRequest, setExportOptions } from '../../lib/compareStore';
   import type { FigureOutput, PageOptions, Proof } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
@@ -45,7 +45,7 @@
   }
 
   function failure(cause: unknown) {
-    if (cause instanceof ApiError && cause.status === 404 && references.length) {
+    if (isReferenceRefusal(cause) && references.length) {
       discardUnavailableReference();
       dispatch('close');
       return;

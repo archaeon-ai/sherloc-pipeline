@@ -348,3 +348,13 @@ it.each([
   expect(screen.queryByText(/Synthetic instrument/)).toBeNull();
   expect(button('Open')).toBeDisabled();
 });
+
+it('keeps the comparison when the export misses a scan point beside an approved reference',async () => {
+  await add();
+  vi.spyOn(api,'proofComparison').mockRejectedValue(refused('Point index 0 not found'));
+  render(Compare);
+  await fireEvent.click(button('Export'));
+  expect(await screen.findByText('Point index 0 not found')).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(3);
+  expect(get(canUndo)).toBe(true);
+});
