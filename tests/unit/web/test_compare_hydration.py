@@ -120,6 +120,7 @@ async def test_screened_point_keeps_the_workbench_fit_when_the_batch_would_not_a
     check = fit["hydration_batch_check"]
     assert check == wb["hydration_batch_check"]
     assert check["outcome"] == "not_assessed" and check["rising_baseline"]["status"] == "flagged"
+    assert check["summary"] in fitted["warnings"]
     assert all(not b["kept"] for b in check["bands"])
 
 
@@ -256,7 +257,9 @@ async def test_changing_only_the_mask_invalidates_a_reviewed_result(api, screene
 
 
 @pytest.mark.asyncio
-async def test_disabled_screening_and_other_domains_have_no_mask_evidence(api, screened, fake_config):
+async def test_disabled_screening_and_other_domains_have_no_mask_evidence(
+    api, screened, fake_config, monkeypatch
+):
     fake_config.fitting["hydration_mask"]["enabled"] = False
     body = point_request()
     async with api() as client:
@@ -265,9 +268,31 @@ async def test_disabled_screening_and_other_domains_have_no_mask_evidence(api, s
         assert "hydration_mask" not in disabled["fit"]["provenance"]
         assert "not screened" in disabled["fit"]["hydration_batch_check"]["screening_note"]
         fake_config.fitting["hydration_mask"]["enabled"] = True
+        original = processing.InteractiveSteps.fit
+
+        def verify_domain(steps, body):
+            assert body.hydration_masked_positions is None
+            return original(steps, body)
+
+        monkeypatch.setattr(processing.InteractiveSteps, "fit", verify_domain)
         for domain in ("minerals", "organics"):
             row = await result(client, fit_request(body, domain, signal))
             assert "hydration_mask" not in row["fit"]["provenance"]
+
+
+@pytest.mark.asyncio
+async def test_screened_range_outside_axis_has_no_interval(api, screened):
+    async with api() as client:
+        body = point_request()
+        signal = await result(client, body)
+        request = fit_request(body, "hydration", signal)
+        upper = max(signal["x"])
+        request["recipe"]["fitting"]["wavenumber_range"] = [upper + 1, upper + 100]
+        response = await result(client, request)
+    fit = response["fit"]
+    assert fit["status"] == "empty" and fit["interval_indices"] is None
+    assert fit["hydration_batch_check"]["outcome"] == "not_measured"
+    assert not {"fit_line", "fit_y", "residual"}.intersection(response)
 
 
 @pytest.mark.asyncio
