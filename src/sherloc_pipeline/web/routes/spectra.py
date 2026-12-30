@@ -191,10 +191,8 @@ def _apply_modz_to_served_r1(
 def _select_stored_mask(masks):
     """Pick the stored mask record to apply for one spectrum.
 
-    ``get_masks_for_spectra`` returns every method's record per spectrum;
-    v1 persists a single method per (spectrum, method) so the list is length
-    one in practice. Selection is deterministic regardless: newest
-    ``created_at`` wins, ties broken by method name.
+    Without a method filter, ``get_masks_for_spectra`` returns only despike
+    records. The newest ``created_at`` wins, with ties broken by method name.
     """
     if not masks:
         return None

@@ -265,7 +265,8 @@ Every run records the following provenance, in pipeline metadata,
 The installed `onnxruntime` version is recorded (not the reference version) so
 any flag discrepancy under a later runtime is attributable. Masks persisted to
 the `cosmic_ray_masks` database table carry the same provenance trio
-(`method`, `model_sha256`, `tau`).
+(`method`, `model_sha256`, `tau`). The additional hydration methods in
+[Hydration point fits](#hydration-point-fits) never supply ML replacement channels.
 
 #### Reference configuration vs installed configuration
 
@@ -578,43 +579,198 @@ With `parsimony.reject_merged_candidates: true` (default), a candidate is skippe
 
 **Negative-spike exclusion (minerals):** ROI channels below `-minerals_negative_spike_sigma × noise_std` (default 10) get zero weight. They are left out of peak seeding, the least-squares residual, RSS, AICc (n counts only the retained channels, in model selection and in the exported summary) and R²; the returned model still covers every ROI channel. The fit reports `negative_spike_channels_masked:N`. If every ROI channel is excluded, the point is a no-peaks result. Organics and hydration fits are unchanged.
 
-**Cosmic-ray review flag:** when a spectrum's cosmic-ray mask positions are supplied, each fitted peak carries `cr_mask_review` (a mask channel lies within center ± FWHM/2). It is a review flag only: it never removes a peak and never changes the fit input.
+**Mineral cosmic-ray review flag.** When machine mask positions are supplied, each fitted mineral peak carries `cr_mask_review` (a mask channel lies within center ± FWHM/2). It is a review flag only: it never removes a peak and never changes the fit input.
 
-**Hydration fitting:** Within 2800–3900 cm⁻¹, each candidate model fits a straight line and one or
-two Gaussian components together. The line through the means of the first and last five channels
-is used to find starting peaks. Among eligible
-component counts, the fit uses the lowest AICc, counting three parameters per Gaussian and two
-for the line. The fit computes R² and sharpness after subtracting the selected line. The batch
-fit accepts centers from 3000 through 3900 cm⁻¹ and uses a 50–300 cm⁻¹ fit width range.
-Batch, map and Workbench hydration fits measure noise on each point's input spectrum. By default,
-batch uses laser-normalized R1 before baseline correction, despiked when available. The map uses
-despiked, asPLS-corrected R1. The Workbench uses the supplied spectrum after any selected baseline
-correction. Each fit subtracts a least-squares line from the channels between 2000 and 2100 cm⁻¹
-(inclusive) and takes the population standard deviation of the residuals. With fewer than three channels in this interval, it uses
-the standard deviation from 2800 through 3000 cm⁻¹ after subtracting the line through the end
-means. If that interval also has fewer than three channels, it uses the entire hydration fit
-range after the same subtraction. In batch, this noise sets the pre-fit and seed thresholds, the minimum
-amplitude and each component's SNR. In batch, a point is not fitted when the maximum of the line-subtracted
-window over this noise is below `hydration_prefit_min_snr` (2.0; without the key, `hydration_min_snr`).
-A fitted point is kept only when its R² is at least `hydration_r2_min` (0.25) and at least one component
-passes the center range and the sharpness filter. `hydration_min_snr` (3.0) sets the components' `pass_snr`
-flag. Persistence requires SNR ≥ `store_min_snr` (2 by default), FWHM ≥ 25 cm⁻¹ and record R² > 0.
-Before any of this, batch refits preprocessing's asPLS baseline B (the `preprocessing.baseline` settings) on the
-point's input and applies a two-part rule (`fitting.hydration_rising_baseline`, on by default). The rise is mean B
-over 2600-2800 cm⁻¹ minus mean B over 750-950 cm⁻¹. A point is not assessed when the relative rise, rise / median B
-over 750-2800 cm⁻¹ (`rise_rel`), is above 0.923 and the rise is above 2 × the channel noise above 750 cm⁻¹
-(`rise_noise`; noise 1.4826 × MAD of the channel differences / √2). Such a point is not fitted, and its row in
-`R1_hydration_summary.csv` has `oh_assessed` false, empty `oh_detected`, `oh_r2` and `oh_n_accepted`, and the note
-`skipped_rising_baseline`. Every row carries `oh_assessed`, `b_lowA`, `rise_rel`, `rise_noise`,
-`rising_baseline_flagged` and `rising_baseline_note` (the reason when a value is missing; a median of B that is not
-positive gives no `rise_rel` and no flag). `b_lowA`, the least-squares slope of B over 750-2800 cm⁻¹ per 1000 cm⁻¹ in
-noise units, is reported only. The rule catches a baseline that rises steeply below the hydration window relative to
-its own level, including the low flank of a peak that reaches below 2800 cm⁻¹; a hump confined above 2800 cm⁻¹, with
-no rise below it, is not caught.
-The map and the Workbench do not apply it.
-For hydration, `fwhm_at_cap` is true when the fitted FWHM is within 1 cm⁻¹ of the configured upper bound and false otherwise, with NULL for other domains and for rows written before this field.
+#### Hydration point fits
 
-**Mineral fit input:** laser-normalized, dark-subtracted spectrum, asPLS-baselined (`normalized_baselined`); spikes are handled by negative-spike exclusion and the cosmic-ray review flag (not standard "despiked" as used for organics, hydration and fluorescence fitting).
+A cosmic ray in the laser-on exposure can resemble a narrow O-H band.
+A strike in the laser-off exposure leaves a hole after subtraction. The
+hole can pull down the fitted line and produce a spurious band well away
+from the strike. The O-H fit gives suspect channels zero weight. It never
+fills a gap in the input spectrum.
+
+**Input and settings.** During ML preprocessing, the pipeline computes
+one additional mask from the scan's laser-off frames and laser-normalized
+R1 differences, before ML replacement. The fit itself uses
+`R1_normalized_despiked.csv` before baseline subtraction when available.
+ML replacement and exclusion from the O-H fit are separate operations.
+The latter leaves the ML masks, spectra and other fits alone.
+
+The following settings live under `fitting.hydration_mask`. Missing keys
+take their defaults. An unknown key raises an error.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Make and apply the mask and test the bands |
+| `window_cm1` | `[2650.0, 4050.0]` | Open interval for screening, in cm⁻¹ |
+| `outlier_min` | 5.0 | Strict cutoff in units of noise in the difference |
+| `median_channels` | 15 | Width of the running median |
+| `dark_outlier_min` | 6.0 | Strict cutoff in units of laser-off scatter |
+| `neighbor_channels` | 1 | Additional channels excluded on each side |
+| `repeat_min_points` | 5 | Minimum repetitions and minimum scan size for the laser-off test |
+| `repeat_chance` | 0.05 | Scan-wide upper bound for the Poisson chance calculation |
+| `repeat_share_min` | 0.4 | Minimum median neighbor ratio |
+| `stretch_min` | 3.0 | Strict cutoff for a connected shoulder |
+| `line_width_min_channels` | 4.0 | Minimum width at half height for a line-shaped run |
+| `line_step_max` | 0.30 | Maximum adjusted step as a fraction of height |
+| `band_height_min` | 4.0 | Minimum height divided by its conditional standard error |
+| `band_channels_min` | 3 | Minimum fitted channels within half the fitted FWHM of the center |
+
+**Scan mask.** The following operations use channels in detector order
+strictly inside the screening window. All other channels remain available.
+The implementation is in `core/hydration_mask.py`.
+
+1. For each point let *y* be its difference, *d* the first differences of
+   *y*, and *s* = 1.4826 × median(|*d* − median(*d*)|) / √2. Use 1 for a
+   nonpositive scale. Subtract a 15-channel running median of *y* (extend
+   the nearest sample at either end) and divide by *s* to obtain *z*.
+   A run joins flagged indices at most two apart, including the intervening
+   channel. Use this convention for both rays and stretches.
+2. For each channel subtract the scan median of its raw laser-off values.
+   Subtract each point's median residual across channels. For each channel
+   compute 1.4826 × median of the absolute residuals over points, floored
+   at the median of these scales and at 10⁻⁹. A residual divided by that
+   scale **above 6** marks a hole. If laser-off data are absent or the scan
+   has fewer than five points, mark *z* < −5 instead. This fallback can
+   miss a broad hole.
+3. Find repeated lines once from *z*. Count points at which a channel or
+   either immediate neighbor has *z* > 5. The two shifts for this count
+   wrap at the ends. With *m* channels and mean count λ, take the smallest
+   integer *k* ≥ 5 with P(Poisson(λ) ≥ *k*) < 0.05 / *m*, stopping at 400.
+   For each interior channel with count ≥ *k*, sort the three *z* values
+   for each counted point. Require a median ratio of second-highest to
+   highest ≥ 0.4. Include one channel either side of each qualifying
+   channel. This sharing requirement helps reject a repeating, isolated
+   anomalous pixel ([Jakubek et al. 2025, Supplemental Table S3](https://doi.org/10.1177/00037028241280081)).
+4. Test runs of *z* > 5. Keep a run if it intersects a repeated line. Also
+   keep a shoulder if the channel of maximum *z* and a repeated line share one
+   stretch of *y* > median(*y*) + 3 × *s*, and the largest adjusted step is
+   ≤ 0.30 times the height of *y* there above its median. For a span from
+   *i* through *j*, the adjusted step is the largest absolute first
+   difference on samples *i*−2 through *j*+2, clipped to the window,
+   less 2 × √2 × *s*. Use the entire run for this shoulder test.
+5. A run can also survive on shape alone. For a run *i* through *j*,
+   estimate the local level from the pooled median of the two flanks,
+   each up to eight samples, with a one-sample gap. Precisely, use
+   zero-based slices `y[max(0,i-9):max(1,i-1)]` and
+   `y[min(m-1,j+2):j+10]`. Require positive height at the run's maximum
+   *y*. From that maximum walk left and right while samples exceed half
+   height above the local level. Require a crossing on each side. For
+   each crossing add the distance from the last inside sample to half
+   height, divided by the step to the outside sample (denominator at
+   least 10⁻⁹, fraction at most 1), to the index separation of the two
+   inside samples. Keep widths ≥ 4 channels if the adjusted step over
+   this half-height span is ≤ 0.30 times the local height.
+6. Combine unprotected upward runs and holes, then extend by one channel
+   on both sides within the window. Save this first mask. Repeat the ray
+   search up to twice. Stop if fewer than 20 channels remain. Bridge
+   the masked samples by linear interpolation in channel index with
+   constant end extension **only to compute the next running median**.
+   Subtract it from the original *y* and reuse the original *s*, repeated
+   lines and stretches. Recompute negative outliers only in the fallback.
+   Combine the newly padded detections with the first mask. If the count
+   is unchanged, stop and keep the preceding mask.
+
+**Baseline, noise and model.** The batch and live map first test the
+pre-baseline spectrum for a rising baseline. This test sees the full row.
+The Workbench uses the row before its optional baseline step for that
+test and fits the user's supplied signal. For the rising-baseline rule the
+pipeline fits preprocessing's asPLS baseline *B* and computes the rise
+from the mean of *B* at 750–950 cm⁻¹ to the mean at 2600–2800 cm⁻¹
+(upper end of the latter excluded). With the default
+`fitting.hydration_rising_baseline`, a point is **not assessed** when both
+rise / median(*B* over [750, 2800)) > 0.923 and rise / channel noise > 2.
+This noise is the first-difference estimate above, on shifts ≥ 750 cm⁻¹.
+A nonpositive baseline median gives no relative rise and no flag. A hump
+confined above 2800 cm⁻¹ can escape the test. The summary records
+`rise_rel`, `rise_noise`, `rising_baseline_flagged` and `rising_baseline_note`.
+`b_lowA` is the slope of *B* on the same median interval per 1000 cm⁻¹
+in noise units, for reporting only. A flagged row has `oh_assessed` false,
+the note `skipped_rising_baseline` and blank detection, R² and count fields.
+
+After this test, remove masked samples from seeding, the pre-fit gate,
+optimization, model selection, R² and sharpness. Require at least 10
+remaining samples in 2800–3900 cm⁻¹, inclusive. For seeding subtract a
+straight line in sample order between the means of the first and last
+five remaining samples. For SNR use the population standard deviation
+after removing a least-squares line over **2000–2100 cm⁻¹**, inclusive.
+If there are fewer than three samples there, use the standard deviation
+of the seed signal from 2800 through 3000 cm⁻¹, falling back to the
+entire seed signal if that interval also contains fewer than three.
+With positive noise the maximum seed signal divided by this noise must
+reach `hydration_prefit_min_snr` (2 by default, falling back to
+`hydration_min_snr` when absent).
+
+Fit a straight line jointly with one or two free Gaussians, FWHM
+50–300 cm⁻¹. Use the lowest eligible AICc, counting two line parameters
+and three per Gaussian. R² and sharpness use the signal after subtracting
+the fitted line. Require R² ≥ 0.25, centers in 3000–3900 cm⁻¹ and the
+sharpness ratio below 3. `hydration_min_snr` (3) sets the component's
+`pass_snr` flag. The default storage floor is SNR 2, with FWHM ≥ 25 cm⁻¹
+and R² > 0. `fwhm_at_cap` reports widths within 1 cm⁻¹ of the upper bound.
+
+**Support and height.** For a screened fit, hold all returned centers
+and widths fixed, including those of components rejected by other gates.
+On fitted channels build a matrix *A* with a column
+`exp(−4 ln(2) (x − center)² / FWHM²)` per band, then a column of ones
+and a column `(x − midpoint of fit range) / 600`. For *n* rows and *p*
+columns, compute *C* = (*A*ᵀ*A*)⁻¹ and *q* = *C*(*A*ᵀ*y*). Use the
+larger of the following two scales.
+
+- The standard deviation of *y* − *Aq* with `ddof = min(p, n-1)`.
+- The first-difference estimate *s* on the **fit input** across the
+  screening window, including the excluded channels for this estimate.
+
+The standard error of height *qᵢ* is that scale times √*Cᵢᵢ*. Require
+the signed height divided by its error to be at least 4. A singular
+system gives zero ratios. Also require **at least three fitted channels**
+with `abs(x − center) ≤ FWHM / 2`. These tests select among the original
+fit's components. They never replace fitted amplitudes or change SNR.
+
+**Reporting and limits.** If fewer than ten samples remain in the fit
+window, or a candidate fails the channel count, the result is
+**O-H not measured** over the affected interval. A different band at the same
+point can still be measured. A low height alone means the fit offered
+insufficient evidence for the band. Neither state establishes an absence
+of water. In `R1_hydration_summary.csv`, `oh_channels_masked` counts
+excluded fit-range samples, `oh_not_measured` lists lost centers or
+`window`, and `oh_low_height` lists centers rejected for height alone.
+The summary only names candidates that reach the band tests. A real,
+rare, very narrow line can disappear before a candidate is found. A ray
+coincident with a repeated line can survive, and a noise feature can
+pass both tests. Identical laser-off frames provide no differential
+evidence for holes.
+
+For screened runs, `cr_masks.json` contains a `hydration_mask` section
+with the settings digest, method, cutoff, hole source and channel lists. The fit
+reads this run's metadata directly. In `cosmic_ray_masks`, each
+dark-subtracted R1 parent can have two additional methods, both using
+absolute detector indices. `hydration_mask_v1` holds excluded channels
+for every screened point. `hydration_not_measured_v1` holds the union of
+the lost half-width intervals, the entire fit window if necessary, or
+an empty list for an assessed point with no missing intervals. A rising
+baseline removes the latter row. Each method replaces its own rows in a
+separate transaction. A stopped run can leave rows from different runs
+until a complete rerun. The methods record `outlier_min` and
+`band_channels_min`, respectively, in `tau`. Both record the SHA-256 of
+the JSON settings with sorted keys in `model_sha256`.
+
+With `enabled: false` or no mask, every channel is available and the
+two additional band tests are off. A stored empty mask still enables
+both tests. The fit run marker records the settings digest or null.
+Storing an explicitly unscreened fit retires the previous O-H screening
+rows at the replaced points. The live map uses the same point decision
+on the normalized signal, applying stored ML replacement where available.
+The store uses float32 spectra and the batch writes three decimal places
+for normalized and despiked spectra. Even small changes in input precision
+can change a nonlinear solution.
+
+#### Raman inputs and model statistics
+
+The mineral fit uses the laser-normalized, dark-subtracted spectrum
+after asPLS baseline correction (`normalized_baselined`). It uses
+negative-spike exclusion and the cosmic-ray review flag. Neither
+ML replacement nor hydration exclusion is applied to that input.
 
 ```python
 def compute_aicc(n_samples: int, rss: float, num_params: int) -> float:
