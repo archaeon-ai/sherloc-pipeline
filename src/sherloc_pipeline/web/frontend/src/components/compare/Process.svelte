@@ -32,6 +32,7 @@
     && r.result.selection.exposure?.reference_count == null);
   $: needsBg = level === 'bkg_base';
   $: needsBase = level !== 'norm';
+  $: pointWarning = needsBg && targets.some(r => r.request.source.kind === 'point');
   $: valid = targets.length > 0 && (cleaning !== 'ml' || canMask)
     && (!needsBg || (!!background && !(autoScale && missingExposure))) && (!needsBase || range !== 'zoom' || !!$comparison.xRange);
   $: appliedBg = row.result.steps.find(step => step.operation === 'background');
@@ -117,7 +118,7 @@
       {#if !autoScale}
         <label>Manual Scale<input type="number" required min="0.1" max="5" step="0.05" bind:value={scale} /></label>
       {/if}
-      {#if targets.some(r => r.request.source.kind === 'point')}
+      {#if pointWarning}
         <p class="warning">Background subtraction on single points may introduce artifacts. Consider using averaged spectra.</p>
       {/if}
     {/if}
@@ -179,7 +180,7 @@
       {/if}
     </dl>
     {#each row.result.warnings as warning}
-      {#if !needsBg || !warning.startsWith("Background subtraction on single points")}<p class="warning">{warning}</p>{/if}
+      {#if !pointWarning || !warning.startsWith("Background subtraction on single points")}<p class="warning">{warning}</p>{/if}
     {/each}
   </div>
 </section>

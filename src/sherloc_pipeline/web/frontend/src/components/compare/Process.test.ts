@@ -5,7 +5,7 @@ import * as api from '../../lib/api';
 import { pointSelection, selectionKey } from '../../lib/compareSelection';
 import {
   addSelections, applyRecipe, cancelProcessing, clearComparison, comparison,
-  exportRequest, moveRow, processing, removeRow, setKeepOwn, zoom,
+  exportRequest, moveRow, processing, removeRow, setKeepOwn, undoComparison, zoom,
 } from '../../lib/compareStore';
 import type { ComparisonScan, Recipe, RowRequest, RowResult } from '../../lib/compareTypes';
 import Compare from './Compare.svelte';
@@ -124,6 +124,48 @@ it('allows another starting row after a correction and distinguishes parameters'
   expect(selectionKey(first)).not.toBe(selectionKey({
     ...first, recipe: { ...base, baseline: { ...baseline, max_iter: 20 } },
   }));
+});
+
+it('refuses another quantity that arrives after Undo has restored the first one', async () => {
+  const signal = new AbortController().signal;
+  await addSelections([selection(0)],signal,resolve);
+  removeRow('r1');
+  const waiting: (() => void)[] = [];
+  const later = (request: RowRequest) => new Promise<RowResult>(done => waiting.push(() => done(result(request))));
+  const undo = undoComparison(signal,later);
+  const add = addSelections([selection(1,'R123')],signal,later);
+  waiting[0]();
+  await undo;
+  waiting[1]();
+  await expect(add).rejects.toThrow(/quantity/);
+  expect(get(comparison).rows.map(r => r.request.recipe.region)).toEqual(['R1']);
+});
+
+it('refuses a mask edit that would also change the resolved trim', async () => {
+  const averaged = (cut_per_tail: number, resolved_trim_pct: number) => async (r: RowRequest) => ({
+    ...result(r), selection: { average: { method: 'trim_mean', resolved_trim_pct, cut_per_tail } },
+  } as unknown as RowResult);
+  await addSelections([selection(0)],new AbortController().signal,averaged(1,0.02));
+  const previous = get(comparison);
+  const masked = { ...raw, despike_method: 'ml' } as Recipe;
+  await applyRecipe('r1',false,masked,averaged(3,0.25));
+  expect(get(comparison)).toBe(previous);
+  expect(get(processing)?.error).toMatch(/Result changed/);
+  await applyRecipe('r1',false,masked,averaged(1,0.02));
+  expect(get(comparison).rows[0].request.recipe).toEqual(masked);
+});
+
+it('keeps the warning of a protected point while other rows are edited', async () => {
+  const warning = 'Background subtraction on single points may introduce artifacts. Consider using averaged spectra.';
+  const average = { ...selection(1), source: { kind: 'scan', id: 'synthetic-1', average: { method: 'mean' } } };
+  await addSelections([selection(0), average as ReturnType<typeof selection>],new AbortController().signal,resolve);
+  await applyRecipe('r1',false,both,async r => ({ ...result(r), warnings: [warning] }));
+  setKeepOwn('r1',true);
+  render(Compare);
+  await fireEvent.click(screen.getByRole('button', { name: 'Process' }));
+  expect(screen.getAllByText(warning)).toHaveLength(1);
+  await fireEvent.change(screen.getByLabelText('Apply to'),{ target: { value: screen.getByRole<HTMLOptionElement>('option',{ name: 'All samples' }).value } });
+  expect(screen.getAllByText(warning)).toHaveLength(1);
 });
 
 it('shows the point warning and sends the frozen range and explicit manual scale', async () => {
