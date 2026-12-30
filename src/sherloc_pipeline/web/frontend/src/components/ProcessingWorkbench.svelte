@@ -337,6 +337,7 @@
     if (destroyed || mountedSession !== sessionGeneration) return;
     const gen = ++spectrumRequestGen;
     spectrumPending = true;
+    compareHref = '#/compare';
     editingTrim = false;
     // The selection context this request is FOR (PR #13 review F1): captured
     // at entry, synchronously with the branch below that reads selectionMode,

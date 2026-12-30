@@ -148,3 +148,18 @@ it('launches only the committed Workbench request and clears the record on remov
   await tick();
   expect(get(comparisonLaunch)).toBeNull();
 });
+
+it('offers no Compare selection after another Workbench selection fails to load', async () => {
+  currentHash.set('#/scan/' + id + '/workbench?point=0');
+  const read = vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(original);
+  render(Navigation);
+  const work = render(ProcessingWorkbench, { scanId: id, queryParams: { point: '0' } });
+  const nav = within(screen.getByRole('navigation'));
+  const link = await nav.findByRole('link', { name: 'Compare ↗' });
+  expect(parseComparisonLink(link.getAttribute('href')!)).toEqual([{ id, point: 0 }]);
+  read.mockRejectedValueOnce(new api.ApiError(500, 'failed'));
+  await fireEvent.input(work.getByPlaceholderText('e.g. 91'), { target: { value: '2' } });
+  await fireEvent.click(work.getByRole('button', { name: 'Go' }));
+  await waitFor(() => expect(nav.getByRole('link', { name: 'Compare ↗' })).toHaveAttribute('href', '#/compare'));
+  expect(read).toHaveBeenLastCalledWith(id, 2, expect.anything());
+});
