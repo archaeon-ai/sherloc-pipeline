@@ -87,22 +87,40 @@ it('does not invent band tests without screening', () => {
   expect(screen.queryByText(/standard error/)).toBeNull();
 });
 
-for (const rising of [true, false]) {
-  it.each(['generation', 'row', 'domain'] as const)(`drops a ${rising ? 'refusal' : 'decision'} after a %s change`, async which => {
-    vi.spyOn(api, 'postFit').mockResolvedValue(response(rising));
-    const { rerender } = render(RamanFitStep, { props });
-    await fireEvent.click(screen.getByText('Fit Spectrum'));
-    const note = rising ? /hydration not assessed/ : /Screened\./;
-    expect(await screen.findByText(note)).toBeVisible();
-    if (which === 'domain') {
-      await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'organics' } });
-      await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'hydration' } });
-    } else {
-      await rerender({ ...props, ...(which === 'generation' ? { inputGeneration: 2 } : { intensity: [...props.intensity] }) });
-    }
-    expect(screen.queryByText(note)).toBeNull();
-  });
-}
+it.each(['generation', 'row', 'domain'] as const)('drops a refusal after a %s change', async which => {
+  vi.spyOn(api, 'postFit').mockResolvedValue(response(true));
+  const { rerender } = render(RamanFitStep, { props });
+  await fireEvent.click(screen.getByText('Fit Spectrum'));
+  const note = /hydration not assessed/;
+  expect(await screen.findByText(note)).toBeVisible();
+  if (which === 'domain') {
+    await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'organics' } });
+    await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'hydration' } });
+  } else {
+    await rerender({ ...props, ...(which === 'generation' ? { inputGeneration: 2 } : { intensity: [...props.intensity] }) });
+  }
+  expect(screen.queryByText(note)).toBeNull();
+});
+
+it('shows only the decision it is given, on the hydration domain, and none beside a refusal', async () => {
+  // The Workbench owns the decision (ProcessingWorkbench.test.ts); a reply alone displays nothing.
+  vi.spyOn(api, 'postFit').mockResolvedValueOnce(response(false)).mockResolvedValue(response(true));
+  const { component, rerender } = render(RamanFitStep, { props });
+  const applied = vi.fn();
+  component.$on('apply', applied);
+  await fireEvent.click(screen.getByText('Fit Spectrum'));
+  await waitFor(() => expect(applied).toHaveBeenCalledOnce());
+  expect(screen.queryByText('Screened.')).toBeNull();
+  await rerender({ ...props, hydrationCheck: applied.mock.calls[0][0].detail.batchCheck });
+  expect(screen.getByText('Screened.')).toBeVisible();
+  await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'organics' } });
+  expect(screen.queryByText('Screened.')).toBeNull();
+  await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'hydration' } });
+  expect(screen.getByText('Screened.')).toBeVisible();
+  await fireEvent.click(screen.getByText('Fit Spectrum'));
+  expect(await screen.findByText(/hydration not assessed/)).toBeVisible();
+  expect(screen.queryByText('Would store')).toBeNull();
+});
 
 it.each(['generation', 'row', 'domain'] as const)('discards a late decision after a %s change', async which => {
   let deliver!: (reply: FitResponse) => void;

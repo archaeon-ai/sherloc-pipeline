@@ -682,7 +682,8 @@ export interface ProcessingArtifacts {
   backgroundScaled?: number[];
   fitCurve?: number[];
   peaks?: Peak[];
-  hydrationBands?: BandBatchCheck[];
+  // The batch rules applied to this fit. Undo and Reset restore it with the fit.
+  hydrationCheck?: HydrationBatchCheck | null;
   residual?: number[];
   // Null when a hydration fit keeps no band.
   rSquared?: number | null;

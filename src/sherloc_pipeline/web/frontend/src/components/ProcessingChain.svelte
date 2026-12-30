@@ -34,6 +34,8 @@
   export let intensity: number[] = [];
   export let hydrationMask: number[] | null = null;
   export let hydrationUnmeasured: number[] | null = null;
+  // The batch decision on the displayed fit, from the displayed snapshot.
+  export let hydrationCheck: HydrationBatchCheck | null = null;
   export let inputToken: number = 0;
   export let scanPpp: number = 1;
   export let isAverageMode: boolean = true;
@@ -340,7 +342,7 @@
       {
         ...display.artifacts,
         peaks: d.peaks,
-        hydrationBands: d.batchCheck?.bands,
+        hydrationCheck: d.batchCheck,
         residual: d.residual,
         rSquared: d.rSquared,
         modelSelectionMethod: d.modelSelectionMethod,
@@ -403,6 +405,7 @@
     unbaselinedIntensity={fitStepUnbaselined}
     {hydrationMask}
     {hydrationUnmeasured}
+    {hydrationCheck}
     {initialDomain}
     {onRegionSwitch}
     {inputGeneration}

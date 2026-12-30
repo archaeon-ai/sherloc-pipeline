@@ -1546,3 +1546,73 @@ it('binds the correct batch decision to the peak table for the committed point',
   const table = (await screen.findByText('Fit quality / Batch')).closest('table');
   expect(table).toHaveTextContent('Would reject');
 });
+
+describe('O-H decision of the displayed fit', () => {
+  function hydrationReply(summary: string): FitResponse {
+    const gate = { name: 'example', value: 1, threshold: 1, comparison: '>=' as const, passes: true, note: '' };
+    return {
+      ...fakeFit(),
+      hydration_batch_check: {
+        outcome: 'not_measured', summary, screening_note: 'O-H screened for cosmic rays.',
+        rising_baseline: { status: 'off' }, prefit_snr: gate, r2: gate, r2_storage_floor: gate,
+        input_note: '', store_note: '', setting_differences: [], bands: [],
+      } as unknown as NonNullable<FitResponse['hydration_batch_check']>,
+    };
+  }
+
+  /** Two hydration fits of one point; the second decision is on display. */
+  async function mountTwoFits() {
+    vi.spyOn(api, 'getPointSpectrum').mockImplementation(async () => fakeSpectrum(INTENSITY_A, {
+      wavenumber: [3200, 3210, 3220], hydration_masked_positions: [1],
+    }));
+    vi.spyOn(api, 'postFit')
+      .mockResolvedValueOnce(hydrationReply('First decision'))
+      .mockResolvedValueOnce(hydrationReply('Second decision'));
+    const { container } = render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '0', domain: 'hydration' } });
+    await flush();
+    await fireEvent.click(await screen.findByText('4. Peak Fit'));
+    for (const text of ['First decision', 'Second decision']) {
+      await fireEvent.click(screen.getByText('Fit Spectrum'));
+      await screen.findByText(text);
+      await flush();
+    }
+    expect(screen.queryByText('First decision')).toBeNull();
+    return container;
+  }
+
+  async function press(container: HTMLElement, name: string) {
+    const button = [...container.querySelectorAll<HTMLButtonElement>('.undo-controls button')]
+      .find(b => b.textContent?.trim() === name)!;
+    await fireEvent.click(button);
+    await flush();
+  }
+
+  it('returns with the earlier fit on Undo and leaves with the last one', async () => {
+    const container = await mountTwoFits();
+    await press(container, 'Undo');
+    expect(screen.getByText('First decision')).toBeVisible();
+    expect(screen.queryByText('Second decision')).toBeNull();
+    await press(container, 'Undo');
+    expect(screen.queryByRole('region', { name: 'O-H batch decision' })).toBeNull();
+  });
+
+  it('is cleared by Reset', async () => {
+    await press(await mountTwoFits(), 'Reset');
+    expect(screen.queryByRole('region', { name: 'O-H batch decision' })).toBeNull();
+  });
+
+  it('follows a jump in the history', async () => {
+    const container = await mountTwoFits();
+    await fireEvent.click(container.querySelector<HTMLElement>('.history-step')!);
+    await flush();
+    expect(screen.queryByText(/decision$/)).toBeNull();
+  });
+
+  it('is cleared by a newly loaded spectrum', async () => {
+    const container = await mountTwoFits();
+    const full = [...container.querySelectorAll<HTMLButtonElement>('.region-btn')].find(b => b.textContent?.trim() === 'full')!;
+    await fireEvent.click(full);
+    await flush();
+    expect(screen.queryByText(/decision$/)).toBeNull();
+  });
+});

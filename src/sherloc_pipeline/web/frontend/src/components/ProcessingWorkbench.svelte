@@ -724,6 +724,7 @@
                 intensity={spectrum.intensity}
                 hydrationMask={committedSelectionMode === 'point' ? spectrum.hydration_masked_positions ?? null : null}
                 hydrationUnmeasured={committedSelectionMode === 'point' ? spectrum.hydration_not_measured_positions ?? null : null}
+                hydrationCheck={currentState?.artifacts?.hydrationCheck ?? null}
                 scanPpp={scan.shots_per_point ?? 900}
                 isAverageMode={selectionMode === 'average'}
                 isSinglePoint={selectionMode === 'point'}
@@ -855,7 +856,7 @@
               </span>
             </div>
             <div class="card-body">
-              <PeakTable peaks={fitPeaks} hydrationBands={currentState?.artifacts?.hydrationBands} />
+              <PeakTable peaks={fitPeaks} hydrationBands={currentState?.artifacts?.hydrationCheck?.bands} />
             </div>
           </div>
         {/if}
