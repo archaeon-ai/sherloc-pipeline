@@ -137,3 +137,24 @@ def test_disabled_mask_has_no_screening_provenance(tmp_path):
     assert "not_measured" not in result.metadata and "oh_channels_masked" not in summary
     marker = json.loads(next((tmp_path / "hydration_fit").glob("*_fit_run.json")).read_text())
     assert marker["input"]["hydration_mask"] is None
+
+
+def test_skipped_point_has_no_measurement_row(tmp_path):
+    cfg = _config()
+    masks, frame = _masks(scan_tests(), cfg)
+    frame[3] = 30 + .15 * np.maximum(X - 900, 0) + np.cos(X)
+    result, _, summary = _fit(tmp_path, frame, cfg, masks)
+    assert summary.at[3, "rising_baseline_flagged"]
+    assert result.metadata["points_not_assessed"] == 1
+    assert result.metadata["not_measured"]["masks"]["3"]["R1"] is None
+    assert not summary.at[0, "oh_detected"] and summary.at[0, "oh_n_accepted"] == 0
+    assert summary.at[1, "oh_detected"] and summary.at[1, "oh_n_accepted"] == 1
+
+
+def test_padding_outside_the_fit_range_does_not_count_as_a_fitted_gap():
+    cfg = _config()
+    y = scan_tests().arrays()["difference"][1].astype(float)
+    masked = (X > 2650) & (X < 2750)
+    point = {"point_idx": 9, "y": y, "hydration_masked": masked}
+    answer = decide_hydration(point, **hydration_settings(X, cfg))
+    assert masked.any() and answer.summary_row["oh_channels_masked"] == 0
