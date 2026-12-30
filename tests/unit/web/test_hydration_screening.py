@@ -349,3 +349,19 @@ async def test_absent_request_field_does_not_enable_screening(shipped_fit_client
     check = response.json()["hydration_batch_check"]
     assert "not screened for cosmic rays" in check["screening_note"]
     assert check["bands"][0]["kept"] and check["bands"][0]["fitted_channels"] is None
+
+
+def test_selected_window_with_too_few_channels_is_unmeasured():
+    x = np.arange(1900., 4050., 10.)
+    y = 50 + np.sin(x) + 80 * np.exp(-4*np.log(2)*((x-3400)/60)**2)
+    steps = interactive_steps(load_config())
+    gap = np.flatnonzero((x >= 3400) & (x <= 3410)).tolist()
+    for hi, remaining in [(3450, 9), (3460, 10)]:
+        fit = steps.fit(_request(y, gap, x, wavenumber_range=[3350, hi]))
+        check = fit.response.hydration_batch_check
+        assert check.prefit_snr.passes  # enough samples over the full batch window
+        assert check.setting_differences and len(fit.fit.indices) == remaining
+        assert (check.outcome == "not_measured") == (remaining < 10)
+        if remaining < 10:
+            assert "O-H not measured over 3350–3450 cm⁻¹" in check.summary
+            assert "9" in check.summary and not fit.response.peaks

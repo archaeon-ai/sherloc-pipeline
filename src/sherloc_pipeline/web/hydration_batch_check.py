@@ -161,6 +161,7 @@ def hydration_batch_check(
         mask_cfg = HydrationMaskConfig.from_config(config)
         inside = (x >= fit_range[0]) & (x <= fit_range[1])
         omitted = int((inside & ~use).sum())
+        n_live = int((inside & use).sum())
         screening_note = f"O-H screened for cosmic rays. {omitted} {'channel' if omitted == 1 else 'channels'} excluded."
         oh_mask &= use
         if fit_result.peaks:
@@ -243,6 +244,11 @@ def hydration_batch_check(
         outcome, summary = "not_measured", (
             f"O-H not measured over {_fmt(roi[0])}–{_fmt(roi[1])} cm⁻¹. "
             f"The batch needs {_MIN_HYDRATION_CHANNELS} channels and has {n_oh}."
+        )
+    elif use is not None and n_live < _MIN_HYDRATION_CHANNELS:
+        outcome, summary = "not_measured", (
+            f"O-H not measured over {_fmt(fit_range[0])}–{_fmt(fit_range[1])} cm⁻¹. "
+            f"The selected fit needs {_MIN_HYDRATION_CHANNELS} channels and has {n_live}."
         )
     elif not prefit_pass:
         reason = prefit_note if prefit_value is None else (
