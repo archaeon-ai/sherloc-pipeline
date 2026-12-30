@@ -98,3 +98,24 @@ def test_half_height_interpolation_has_a_minimum_denominator():
     assert _line_shaped(y, 0.01, 13, 18, HydrationMaskConfig())
     # Three whole intervals and two fractions of 0.025, below four.
     assert not _line_shaped(y * 1e-10, 1e-12, 13, 18, HydrationMaskConfig())
+
+
+def test_rounding_at_the_height_threshold():
+    x = np.arange(2600.0, 4101.0, 8.0)
+    peak = SimpleNamespace(m_cm1=3400.0, fwhm=100.0)
+    use = np.ones(x.size, bool)
+    m = (x >= 2800) & (x <= 3900)
+    g = np.exp(-4 * np.log(2) * (x - peak.m_cm1) ** 2 / peak.fwhm ** 2)
+    y = np.random.default_rng(1).normal(size=x.size) + 1.1502062617117739 * g
+    # Use the specified basis even though changing the slope's units is
+    # algebraically equivalent. One ulp at the cutoff can reverse the decision.
+    a = np.stack([g[m], np.ones(m.sum()), (x[m] - 3350) / 600], axis=1)
+    c = np.linalg.inv(a.T @ a)
+    q = c @ (a.T @ y[m])
+    d = np.diff(y[(x > 2650) & (x < 4050)])
+    noise = 1.4826 * np.median(abs(d - np.median(d))) / np.sqrt(2)
+    scale = max((y[m] - a @ q).std(ddof=3), noise)
+    ratio = q[0] / (scale * np.sqrt(c[0, 0]))
+    test = check_bands(x, y, use, [peak], (2800, 3900), HydrationMaskConfig())[0]
+    assert test.height_over_error == ratio
+    assert test.kept == (ratio >= 4)

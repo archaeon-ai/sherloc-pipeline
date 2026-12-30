@@ -250,8 +250,10 @@ def check_bands(
     noise = float(channel_noise(y[cfg.window(x)]))
     fitted = use & (x >= roi[0]) & (x <= roi[1])
     xf, yf = x[fitted], y[fitted]
-    shapes = [np.exp(-4 * np.log(2) * ((xf - p.m_cm1) / p.fwhm) ** 2) for p in peaks]
-    a = np.column_stack([*shapes, np.ones(xf.size), (xf - np.mean(roi)) / np.ptp(roi)])
+    # A fixed unit of 600 cm^-1 for the slope keeps rounding reproducible
+    # at the height threshold, as does squaring before dividing.
+    shapes = [np.exp(-4 * np.log(2) * (xf - p.m_cm1) ** 2 / p.fwhm ** 2) for p in peaks]
+    a = np.column_stack([*shapes, np.ones(xf.size), (xf - np.mean(roi)) / 600])
     try:
         c = np.linalg.inv(a.T @ a)
         q = c @ (a.T @ yf)
