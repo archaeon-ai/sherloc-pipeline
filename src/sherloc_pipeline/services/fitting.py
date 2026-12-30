@@ -806,6 +806,11 @@ def _fit_point_hydration(
         y_for_fit[oh_mask & use] = y_full[oh_mask & use] - decision.line[oh_mask[use]]
         model_all = np.zeros_like(y_full)
         model_all[use] = decision.model
+        # A fresh worker must set font sizes before creating the first
+        # figure. Applying the style only when saving changes that plot.
+        from sherloc_pipeline.visualization.plotting import configure_matplotlib
+
+        configure_matplotlib()
         plot_fit_overlay(
             x, y_for_fit, plot_mask_oh, oh_result, model_all,
             str(png_path),
