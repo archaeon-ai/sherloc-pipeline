@@ -217,3 +217,30 @@ it('starts fluorescence without live despike, locks the quantity and refuses cro
   await fireEvent.change(screen.getByLabelText('Level'), { target: { value:'base' } });
   expect(screen.getByRole('option',{name:'Current zoom'})).toBeDisabled();
 });
+
+it.each(['cancels', 'fails'])('keeps the fit closed while the controls show a correction that %s', async outcome => {
+  await seed();
+  const held: { signal?: AbortSignal; fail: (cause: unknown) => void }[] = [];
+  vi.spyOn(api, 'resolveComparisonRow').mockImplementation((_, signal) => new Promise((_done, fail) => {
+    held.push({ signal, fail });
+    signal?.addEventListener('abort', () => fail(signal.reason));
+  }));
+  render(Compare);
+  await fireEvent.click(screen.getByRole('button', { name: 'Process' }));
+  expect(screen.getByRole('button', { name: 'Fit Spectrum' })).toBeEnabled();
+  await fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'base' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(held).toHaveLength(1));
+  if (outcome === 'fails') held[0].fail(new api.ApiError(422, 'invalid', 'Invalid baseline axis'));
+  if (outcome === 'fails') await screen.findByText(/Invalid baseline axis/);
+  await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(get(processing)).toBeNull());
+  await new Promise(done => setTimeout(done));
+  expect(get(comparison).rows[0].request.recipe.level).toBe('norm');
+  expect(screen.getByLabelText('Level')).toHaveValue('base');
+  expect(screen.getByRole('button', { name: 'Fit Spectrum' })).toBeDisabled();
+  vi.mocked(api.resolveComparisonRow).mockImplementation(resolve);
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Fit Spectrum' })).toBeEnabled());
+  expect(get(comparison).rows[0].request.recipe.level).toBe('base');
+});

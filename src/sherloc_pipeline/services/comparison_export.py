@@ -85,6 +85,8 @@ def render(
                 "wavenumber_range"
             ),
             y=row.y,
+            fit_y=row.fit_columns.get("fit_y"),
+            fit_domain=row.node.fit.request["fitting"]["domain"] if row.node.fit else None,
             y_unit=row.node.y_unit,
             break_before=row.node.axis.break_before,
         )
@@ -125,10 +127,11 @@ def decimal(value):
     return "" if value is None else format(value, ".17g")
 
 
-def curve_sha256(x, y):
+def curve_sha256(x, y, model):
     hasher = hashlib.sha256(np.asarray(x, dtype="<f8").tobytes())
     hasher.update(np.asarray(y, dtype="<f8").tobytes())
-    hasher.update(bytes(len(x)))
+    hasher.update(bytes(value is not None for value in model))
+    hasher.update(np.asarray([v for v in model if v is not None], dtype="<f8").tobytes())
     return hasher.hexdigest()
 
 
@@ -193,9 +196,16 @@ def spectra_csv(rows, display):
             return decimal(row.columns[key][index] if key in row.columns else value)
 
         style = styles.get(n.id)
+        missing = [None] * n.count
+        model = row.fit_columns.get("fit_y", missing)
+        line = row.fit_columns.get("fit_line", missing)
+        residual = row.fit_columns.get("residual", missing)
         if style:
             plotted = [y * style.scale + style.offset for y in row.y]
-            n = n.model_copy(update={"curve_sha256": curve_sha256(row.x, plotted)})
+            plotted_model = [
+                v * style.scale + style.offset if v is not None else None for v in model
+            ]
+            n = n.model_copy(update={"curve_sha256": curve_sha256(row.x, plotted, plotted_model)})
         nodes.append(n)
         for j, y in enumerate(row.y):
             writer.writerow(
@@ -217,13 +227,13 @@ def spectra_csv(rows, display):
                     column("after_background", j),
                     column("baseline", j),
                     decimal(y),
-                    "",
-                    "",
-                    "",
+                    decimal(line[j]),
+                    decimal(model[j]),
+                    decimal(residual[j]),
                     decimal(style.scale) if style else "",
                     decimal(style.offset) if style else "",
                     decimal(plotted[j]) if style else "",
-                    "",
+                    decimal(plotted_model[j]) if style else "",
                     FORMAT,
                 ]
             )

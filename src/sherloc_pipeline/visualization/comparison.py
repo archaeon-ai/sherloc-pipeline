@@ -89,7 +89,11 @@ def stack(curves, x_limits):
     spans = []
     for c in curves:
         x = np.asarray(c["x"])
-        values = np.asarray(c["y"])[(x >= limits[0]) & (x <= limits[1])]
+        visible = (x >= limits[0]) & (x <= limits[1])
+        values = np.asarray(c["y"])[visible]
+        if c.get("fit_y") is not None:
+            model = np.asarray(c["fit_y"], dtype=float)
+            values = np.concatenate([values, model[visible & np.isfinite(model)]])
         spans.append((float(values.min()), float(values.max())))
     gap = 0.2 * (max(b - a for a, b in spans) or max(abs(a) for a, b in spans) or 1)
     offsets = [0.0] * len(curves)
@@ -115,6 +119,7 @@ def layout(curves, active_id, x_limits):
     text_path = TextToPath()
     prop = font_manager.FontProperties(fname=str(file), size=TEXT_PT)
     numbered = len(curves) >= 3
+    n_fits = sum(c.get("fit_y") is not None for c in curves)
     key_depth = 1
     for i, (curve, offset) in enumerate(zip(curves, offsets, strict=True)):
         label = curve["label"]
@@ -144,21 +149,26 @@ def layout(curves, active_id, x_limits):
         if bounds and (xlim[0] < bounds[0] or xlim[1] > bounds[1]):
             text += f"\nbase {bounds[0]:g}–{bounds[1]:g} cm⁻¹"
             key_depth = 2
-        length = (
-            max(
-                text_path.get_text_width_height_descent(part, prop, False)[0]
-                for part in text.splitlines()
-            )
-            + 2.35 * TEXT_PT
-        ) * MM_PER_PT
-        spacing = 1.25 * TEXT_PT * MM_PER_PT if used else 0
-        if length > width - 5:
-            raise ValueError("Legend name exceeds the page width")
-        if used + length + spacing > width - 5:
-            lines.append([])
-            used = spacing = 0
-        lines[-1].append({"artist": curve["id"] + "-signal", "text": text})
-        used += length + spacing
+        entries = [("-signal", text)]
+        if curve.get("fit_y") is not None:
+            prefix = f"{i + 1}  " if n_fits > 1 else ""
+            entries.append(("-fit", prefix + curve["fit_domain"].capitalize() + " fit"))
+        for suffix, entry in entries:
+            length = (
+                max(
+                    text_path.get_text_width_height_descent(part, prop, False)[0]
+                    for part in entry.splitlines()
+                )
+                + 2.35 * TEXT_PT
+            ) * MM_PER_PT
+            spacing = 1.25 * TEXT_PT * MM_PER_PT if used else 0
+            if length > width - 5:
+                raise ValueError("Legend name exceeds the page width")
+            if used + length + spacing > width - 5:
+                lines.append([])
+                used = spacing = 0
+            lines[-1].append({"artist": curve["id"] + suffix, "text": entry})
+            used += length + spacing
     normal_pitch = 4.5 * TEXT_PT / 7
     pitch = normal_pitch * key_depth
     height = 76 + 10 * max(0, len(curves) - 5) + normal_pitch * max(0, key_depth * len(lines) - 2)
@@ -252,6 +262,20 @@ def draw(display, curves):
             clip_on=True,
         )
         artists[name] = artist
+        if c.get("fit_y") is not None:
+            fit = display["fit_style"]
+            name = style["id"] + "-fit"
+            model = np.asarray(c["fit_y"], dtype=float) * style["scale"] + style["offset"]
+            (artist,) = ax.plot(
+                np.insert(x, breaks, np.nan),
+                np.insert(model, breaks, np.nan),
+                color=fit["color"],
+                linewidth=fit["width_pt"],
+                linestyle=STROKES[fit["line"]],
+                gid=name,
+                clip_on=True,
+            )
+            artists[name] = artist
         if legend["row_numbers"]:
             low, high = display["axes"]["x"]["limits"]
             center = np.median(y[(x >= low) & (x <= high)])
