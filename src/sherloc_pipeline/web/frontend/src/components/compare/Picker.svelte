@@ -10,7 +10,7 @@
   import type { Average, ComparisonRow, ComparisonScan, GroupOption, Region, RowResult } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
   import type { ScanListItem } from '../../lib/types';
-  import { combinedSelection, editMembers, maskChoice, stagedGroups, type Cleaning } from '../../lib/compareGroups';
+  import { combinedSelection, editMembers, maskChoice, type Cleaning } from '../../lib/compareGroups';
   import GroupOptions from './GroupOptions.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import LinkedSelections from './LinkedSelections.svelte';
@@ -62,6 +62,7 @@
   let browsing: AbortController | undefined;
   let addingRows: AbortController | undefined;
   let previewing: AbortController | undefined;
+  let checking: AbortController | undefined;
   let filterTimer: ReturnType<typeof setTimeout>;
   let previewTimer: ReturnType<typeof setTimeout>;
   let previewItem: Selection | null = null;
@@ -79,7 +80,7 @@
   $: combined = combining ? combinedSelection(selectedScans, region, groupOption, groupAverage, cleaning) : null;
   $: combinedKey = combined ? selectionKey(combined) : '';
   $: evidence = combinedKey ? inspected[combinedKey] : undefined;
-  $: items = stagedGroups(groups, region, combined);
+  $: items = selections(groups, region, combined);
   $: invalid = blocked || !!pointError || (combining && (!combined || !evidence))
     || groups.some(g => g.mode !== 'each' && !(combining && g.mode === 'scan') && !validAverage(g.average));
   $: inspectGroup(combinedKey, combined);
@@ -87,6 +88,7 @@
   function inspectGroup(key: string, item: Selection | null) {
     if (key === lastGroup) return;
     lastGroup = key;
+    checking?.abort();
     if (item) {
       resetError();
       delete inspected[key];
@@ -272,9 +274,26 @@
     }
   }
 
+  // Add waits for this check. A preview of something else must not end it.
+  async function checkGroup(item: Selection) {
+    checking?.abort();
+    checking = new AbortController();
+    const { signal } = checking;
+    const revision = ++previewRevision;
+    try {
+      const result = await resolveComparisonRow({
+        row_id: 'preview', revision, source: item.source, recipe: item.recipe,
+      }, signal);
+      if (current(signal)) remember(item, result);
+    } catch (e) {
+      if (current(signal)) failure(e, () => checkGroup(item));
+    }
+  }
+
   function inspect(item: Selection | null, immediate = false) {
     clearTimeout(previewTimer);
     previewing?.abort();
+    if (item && item.source.kind !== 'group' && combined && !evidence) void checkGroup(combined);
     previewItem = item;
     preview = null;
     previewError = '';
@@ -387,9 +406,12 @@
           staged.push({ scan, indices: [], mode: 'scan', average: within, bulk: true });
         }
       }
+      const chosen = [...groups, ...staged];
+      const together = combining
+        ? combinedSelection(chosen.filter(g => g.mode === 'scan'), region, groupOption, groupAverage, cleaning) : null;
       const keys = new Set([
         ...$comparison.rows.map(row => selectionKey(row.request)),
-        ...selections([...groups, ...staged], region).map(selectionKey),
+        ...selections(chosen, region, together).map(selectionKey),
       ]);
       if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {

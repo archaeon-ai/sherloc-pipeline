@@ -133,10 +133,8 @@ def curve_sha256(x, y):
 
 
 def ordered_nodes(rows):
-    """Emit each input once before its children, sharing a displayed point when identical."""
-    visible = {
-        row.result_digest: row for row in rows if row.node.kind == "point" and not row.parents
-    }
+    """Emit each input once before its children, sharing a displayed row when identical."""
+    visible = {row.result_digest: row for row in rows}
     emitted = {}
 
     def visit(row):

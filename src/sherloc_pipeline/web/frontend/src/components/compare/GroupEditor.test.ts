@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
 import { comparison, clearComparison, exportRequest, undoComparison } from '../../lib/compareStore';
-import { combinedSelection, editMembers, maskChoice, memberText, stagedGroups } from '../../lib/compareGroups';
-import type { Pending } from '../../lib/compareSelection';
+import { combinedSelection, editMembers, maskChoice, memberText } from '../../lib/compareGroups';
+import { selections, type Pending } from '../../lib/compareSelection';
 import type { ComparisonScan, GroupSource, RowRequest, RowResult } from '../../lib/compareTypes';
 import type { ScanListItem } from '../../lib/types';
 import Compare from './Compare.svelte';
@@ -75,8 +75,8 @@ it('uses one average for the entire pool and retains separate point selections',
     average:{method:'trim_mean',trim_pct:0},
   });
   const draft: Pending[]=[{...members[0],mode:'each',indices:[0,2]},...members];
-  expect(stagedGroups(draft,'R1',group).map(s=>s.source.kind)).toEqual(['point','point','group']);
-  expect(stagedGroups(draft,'R1',null)).toHaveLength(5);
+  expect(selections(draft,'R1',group).map(s=>s.source.kind)).toEqual(['point','point','group']);
+  expect(selections(draft,'R1',null)).toHaveLength(5);
   expect(combinedSelection(members.slice(0,1),'R1','all_points',{method:'mean'},'none')).toBeNull();
   expect(maskChoice(members)).toBe('none');
   const mixed=[...members,{...members[0],scan:{...members[0].scan,ml_mask_count:1}}];
@@ -117,6 +117,44 @@ it('waits for a group check, records membership review and edits the same row at
   ]});
   await undoComparison(new AbortController().signal,api.resolveComparisonRow);
   expect(get(comparison).rows[0].request.source).toEqual(row.request.source);
+});
+
+it('finishes the check of a group while a kept point is previewed', async () => {
+  vi.mocked(api.getComparisonScan).mockImplementation(async id => ({
+    scan: members.find(g => g.scan.id === id)!.scan, n_points: 12,
+    points: [{ point_index: 0 }] as ComparisonScan['points'],
+  }));
+  const held: { request: RowRequest; signal?: AbortSignal; done: () => void }[] = [];
+  vi.mocked(api.resolveComparisonRow).mockImplementation((request, signal) => new Promise(resolve => {
+    held.push({ request, signal, done: () => resolve(answer(request)) });
+  }));
+  render(Compare);
+  await fireEvent.click(await screen.findByText('synthetic_detail_1',{selector:'.scan span'}));
+  await fireEvent.click(await screen.findByRole('button',{name:'Point 0'}));
+  await fireEvent.click(screen.getByLabelText('Select 3 scans'));
+  await fireEvent.click(await screen.findByLabelText('Average scans'));
+  await waitFor(() => expect(held.some(h => h.request.source.kind === 'group')).toBe(true));
+  await fireEvent.click(screen.getByRole('button',{name:'Preview point 0 on sol 9000'}));
+  await waitFor(() => expect(held.at(-1)!.request.source.kind).toBe('point'));
+  held.filter(h => !h.signal?.aborted).forEach(h => h.done());
+  await waitFor(() => expect(held.filter(h => h.request.source.kind === 'group' && !h.signal?.aborted)).toHaveLength(1));
+  held.filter(h => !h.signal?.aborted).forEach(h => h.done());
+  await waitFor(() => expect(screen.getByRole('button',{name:'Add 2'})).toBeEnabled());
+});
+
+it('keeps the comparison when an edited group is refused for an unavailable ancestor', async () => {
+  await groupDraft();
+  await screen.findByText('Check membership.');
+  await fireEvent.click(screen.getByRole('button',{name:'Add 1'}));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+  const before=get(comparison);
+  vi.mocked(api.resolveComparisonRow).mockRejectedValue(
+    new api.ApiError(422,'invalid','A related scan is unavailable in this tier.'));
+  await fireEvent.click(screen.getByRole('button',{name:'Edit scans'}));
+  const edit=within(screen.getByRole('dialog',{name:'Edit scans'}));
+  await edit.findByText(/A related scan is unavailable/);
+  expect(edit.getByRole('button',{name:'Apply'})).toBeDisabled();
+  expect(get(comparison)).toBe(before);
 });
 
 it('leaves malformed point input behind when scans are combined', async () => {

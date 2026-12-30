@@ -1,4 +1,4 @@
-import { defaultAverage, groupSelections, selectionKey, validAverage, type Pending, type Selection } from './compareSelection';
+import { defaultAverage, validAverage, type Pending, type Selection } from './compareSelection';
 import type { Average, ComparisonRow, GroupOption, GroupSource, Region, RowResult } from './compareTypes';
 
 export const optionLabels = { all_points: 'All points', scan_averages: 'Mean of scan averages' };
@@ -30,15 +30,6 @@ export function combinedSelection(
     scan: memberScans[0], memberScans, source,
     recipe: { region, despike_method: cleaning, level: 'norm' },
   };
-}
-
-export function stagedGroups(groups: Pending[], region: Region, combined: Selection | null) {
-  const items = new Map<string,Selection>();
-  for (const group of groups) {
-    const entry = combined && group.mode === 'scan' ? [combined] : groupSelections(group,region);
-    for (const selection of entry) items.set(selectionKey(selection), selection);
-  }
-  return [...items.values()];
 }
 
 export function editMembers(row: ComparisonRow): Pending[] {

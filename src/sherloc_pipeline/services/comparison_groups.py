@@ -252,6 +252,10 @@ def reduce_members(members, selector, config, compute_average: Callable):
         y, effective, cut, _ = compute_average(
             values, method, average.get("trim_pct"), config, weights=weights
         )
+        if mixed and method == "trim_mean" and not 0 < 2 * cut < len(values):
+            # Nothing can be trimmed. The mean that takes its place is weighted like any other.
+            weights = exposure
+            y = compute_average(values, "mean", None, config, weights=weights)[0]
         return (y * reference if mixed else y), effective, cut, weights
 
     result, effective, cut, weights = reduce(values, chosen)
@@ -304,8 +308,10 @@ def group_row(
         warnings.append(CHECK_MEMBERSHIP)
     if requested > total:
         warnings.append(f"{total} of {requested} requested points used")
-    all_methods = [selector["average"]] if pooled else [m["average"] for m in selector["members"]]
-    robust = any(a["method"] != "mean" for a in all_methods)
+    average = selector["average"] if pooled else {"method": "mean"}
+    reduction = reduction_info(average, len(parents), effective, cut, resolved_trim)
+    reductions = [reduction] if pooled else [m["average"] for m in evidence]
+    robust = any(r["method"] != "mean" and not r["plain_mean_fallback"] for r in reductions)
     if exposure["mixed"]:
         detail = ", ".join(
             f"{m['scan_name']} (sol {m['sol']}): {m['shots_per_point']}" for m in evidence
@@ -322,8 +328,6 @@ def group_row(
     elif exposure["reference_count"] is None:
         warnings.append(UNKNOWN_SHOTS)
 
-    average = selector["average"] if pooled else {"method": "mean"}
-    reduction = reduction_info(average, len(parents), effective, cut, resolved_trim)
     label = "Mean" if reduction["plain_mean_fallback"] else METHODS[average["method"]]
     if reduction["plain_mean_fallback"]:
         warnings.append("No values removed. Mean used.")

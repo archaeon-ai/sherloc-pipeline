@@ -4,6 +4,7 @@ import csv
 import io
 import zipfile
 import zlib
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -17,6 +18,7 @@ from sherloc_pipeline.services.comparison_groups import (
     CHECK_MEMBERSHIP,
     MIXED_SHOTS,
     UNKNOWN_SHOTS,
+    reduce_members,
 )
 from sherloc_pipeline.web.routes import spectra
 from tests.unit.web.synthetic_scans import add_synthetic_scans, synthetic_id
@@ -246,6 +248,58 @@ async def test_pooled_auto_that_resolves_to_zero_trim_carries_the_zero_warning(a
     assert any(warning.startswith("Zero percent") for warning in row["warnings"])
 
 
+def test_a_trim_that_falls_back_to_the_mean_keeps_the_exposure_weights(fake_config):
+    members = [
+        SimpleNamespace(shots=shots, stacked=np.array([[value]]), points=("point",))
+        for shots, value in ((300, 300.0), (900, 2700.0))
+    ]
+
+    def reduce(method):
+        selector = {"option": "all_points", "average": {"method": method}}
+        return reduce_members(members, selector, fake_config, spectra._compute_average)
+
+    y, _, exposure, *_ = reduce("mean")
+    trimmed, plain, policy, *_ = reduce("trim_mean")
+    assert y.tolist() == trimmed.tolist() == plain.tolist() == [2250.0]
+    assert policy == exposure and policy["weight_basis"] == "shots"
+
+
+async def exported_nodes(client, requests):
+    body, _ = await resolved_export(client, requests)
+    _, archive = await reviewed_download(client, body)
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        meta = Comparison.model_validate_json(bundle.read("metadata.json"))
+    assert len({node.id for node in meta.nodes}) == len(meta.nodes)
+    return {node.id: node for node in meta.nodes}
+
+
+@pytest.mark.asyncio
+async def test_export_keeps_scan_averages_with_different_trim_requests_apart(api):
+    requests = [
+        group_request(option="scan_averages", method="trim_mean", trim=trim, row_id=row_id)
+        for row_id, trim in (("zero", 0), ("two", 0.02))
+    ]
+    async with api() as client:
+        for ordered in (requests, requests[::-1]):
+            nodes = await exported_nodes(client, ordered)
+            for row_id, trim in (("zero", 0), ("two", 0.02)):
+                parents = [nodes[key] for key in nodes[row_id].parents]
+                assert [p.selection["average"]["requested_trim_pct"] for p in parents] == [trim] * 3
+                assert {p.selection["average"]["cut_per_tail"] for p in parents} == {1}
+
+
+@pytest.mark.asyncio
+async def test_export_shares_a_displayed_scan_average_with_a_group(api):
+    requests = [average_request(row_id="scan"), group_request(option="scan_averages")]
+    async with api() as client:
+        requests[0]["source"]["average"] = {"method": "mean"}
+        for ordered in (requests, requests[::-1]):
+            nodes = await exported_nodes(client, ordered)
+            assert sum(node.kind == "scan" for node in nodes.values()) == 3
+            assert nodes["groupA"].parents[0] == "scan"
+            assert nodes["groupA"].steps[0].inputs == nodes["groupA"].parents
+
+
 @pytest.mark.asyncio
 async def test_normalization_method_matches_despite_different_maxima_and_missing_spellings(
     api, database
@@ -385,7 +439,7 @@ async def test_unavailable_ancestor_in_the_current_tier_does_not_disclose_its_id
         scan.source_scan_ids = [withheld]
     async with api(mode="public") as client:
         response = await client.post(ROW, json=group_request())
-        assert response.status_code == 403
+        assert response.status_code == 422
         assert withheld not in response.text and "Synthetic rock B" not in response.text
 
 

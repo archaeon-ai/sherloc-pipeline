@@ -115,7 +115,7 @@ def admit(request: Request, count: int):
 
 def identify_by_evidence(row: ResolvedRow) -> ResolvedRow:
     # The same samples processed differently must remain separate export nodes.
-    node = row.node.model_copy(update={"id": "P" + row.result_digest})
+    node = row.node.model_copy(update={"id": row.node.id + row.result_digest})
     return replace(row, node=node)
 
 
@@ -168,7 +168,7 @@ def reduce_inputs(config, scan, metadata, recipe, source, prepared, row_id=None)
         config,
     ).model_dump()
     row = average_row(
-        row_id or "S" + spectrum["provenance"]["source_digest"],
+        row_id or "S",
         source.model_dump(mode="json", exclude_none=True),
         recipe.model_dump(exclude_none=True),
         metadata,
@@ -181,7 +181,7 @@ def reduce_inputs(config, scan, metadata, recipe, source, prepared, row_id=None)
     if average.method != "mean":
         mean = spectra._compute_average(inputs.stacked, "mean", None, config)[0]
         row = compare_plain_mean(row, mean)
-    return row, mean
+    return row if row_id else identify_by_evidence(row), mean
 
 
 def resolve_average(request: Request, body: RowRequest, scan, metadata):
@@ -227,7 +227,8 @@ def check_lineage(request: Request, scans):
                     .first()
                 )
                 if permitted is None:
-                    raise HTTPException(403, "A related scan is unavailable in this tier.")
+                    # Not an access refusal of the page: the scans chosen are permitted.
+                    raise HTTPException(422, "A related scan is unavailable in this tier.")
                 cache[parent] = permitted
             ids.update(lineage(cache[parent], path | {scan.id}))
         complete[scan.id] = ids

@@ -106,10 +106,12 @@ export function groupSelections(group: Pending, region: Region = 'R1'): Selectio
   }];
 }
 
-export function selections(groups: Pending[], region: Region = 'R1') {
+// A combined selection takes the place of all whole scans.
+export function selections(groups: Pending[], region: Region = 'R1', combined: Selection | null = null) {
   const byKey = new Map<string, Selection>();
   for (const group of groups) {
-    for (const item of groupSelections(group, region)) byKey.set(selectionKey(item), item);
+    const items = combined && group.mode === 'scan' ? [combined] : groupSelections(group, region);
+    for (const item of items) byKey.set(selectionKey(item), item);
   }
   return [...byKey.values()];
 }
