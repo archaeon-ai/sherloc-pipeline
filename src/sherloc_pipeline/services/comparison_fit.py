@@ -25,7 +25,10 @@ FIT_SETTINGS = frozenset(
 )
 
 
-def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> ResolvedRow:
+def fit_row(
+    row: ResolvedRow, fitting: dict, steps: InteractiveSteps,
+    hydration_positions: list[int] | None = None,
+) -> ResolvedRow:
     """Keep the posted signal intact, including for hydration and terminal refusals."""
     domain = fitting["domain"]
     previous = None
@@ -37,6 +40,7 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         wavenumber=row.wavelength if domain == "fluorescence" else row.wavenumber,
         intensity=row.y,
         unbaselined_intensity=row.columns[previous] if previous else None,
+        hydration_masked_positions=hydration_positions if domain == "hydration" else None,
         params={"fitting": fitting},
     )
     step = steps.fit(request)
@@ -53,6 +57,7 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
     if evidence.line is not None:
         columns["fit_line"] = evidence.line
 
+    diagnostic = response.hydration_batch_check
     reasons = []
     if evidence.status == "refused":
         reasons.append("Rising baseline: hydration not assessed.")
@@ -60,9 +65,10 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         reasons.append("Fit skipped.")
     elif evidence.status == "failed":
         reasons.append("Fit unavailable.")
+    elif evidence.screened and diagnostic and diagnostic.outcome in ("not_measured", "not_assessed"):
+        reasons.append(diagnostic.summary)
     elif not response.n_peaks:
         reasons.append("No peaks were reported in this fit range.")
-    diagnostic = response.hydration_batch_check
     check = diagnostic.model_dump(mode="json") if diagnostic else None
     if check and evidence.status == "refused":
         check["bands"] = []
@@ -96,7 +102,7 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         residual_column="residual" if applied else None,
         model_column="fit_y" if applied else None,
         basis="posted_intensity",
-        interval_indices=[evidence.indices[0], evidence.indices[-1]] if evidence.indices else None,
+        interval_indices=list(evidence.interval) if evidence.interval else None,
     )
     n = row.node
     history = Step(

@@ -340,7 +340,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         body.recipe.despike_method,
         request.app.state.config,
     )
-    return point_row(
+    row = point_row(
         body.row_id,
         body.source.model_dump(mode="json"),
         body.recipe.model_dump(exclude_none=True),
@@ -348,10 +348,12 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         point_metadata(points[0]),
         spectrum.model_dump(),
     )
+    return row, spectrum.hydration_masked_positions
 
 
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
+    hydration_positions = None
     try:
         if body.source.kind == "reference":
             metadata, vectors = comparison_reference(
@@ -383,7 +385,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
                     and resolve_spectrum_type(scan) != "dark_subtracted"
                 ):
                     raise HTTPException(422, "Stored masks require dark-subtracted spectra")
-                result = resolve_point(request, starting, scan, metadata)
+                result, hydration_positions = resolve_point(request, starting, scan, metadata)
             else:
                 result = resolve_average(request, starting, scan, metadata)
     except StepError as exc:
@@ -410,7 +412,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         prepared = process_row(result, recipe, steps)
         if body.expected_input_digest and prepared.result_digest != body.expected_input_digest:
             raise HTTPException(409, "Fit input changed. Review the processing steps.")
-        return fit_row(prepared, fitting, steps) if fitting else prepared
+        return fit_row(prepared, fitting, steps, hydration_positions) if fitting else prepared
     except StepError as exc:
         if exc.status_code in (400, 422):
             raise HTTPException(422, exc.detail) from exc

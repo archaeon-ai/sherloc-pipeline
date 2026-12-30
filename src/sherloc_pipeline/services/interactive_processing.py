@@ -60,6 +60,8 @@ class FitEvidence:
     status: Literal["applied", "empty", "refused", "skipped", "failed"]
     warnings: tuple[str, ...]
     indices: tuple[int, ...]
+    interval: tuple[int, int] | None
+    screened: bool
     model: list[float | None] | None
     line: list[float | None] | None
     diagnostics: dict
@@ -85,10 +87,16 @@ def fit_evidence(response, fit_result, x, model, line, use=None):
     # The fitters read the first two values and accept a longer list.
     lo, hi = params.wavenumber_range[:2]
     inside = (x >= lo) & (x <= hi)
-    indices = tuple(int(i) for i in np.flatnonzero(inside if use is None else inside & use))
+    # The comparison file draws the whole interval, including channels that
+    # carried no weight. Keep the indices used for fitting distinct.
+    support = tuple(int(i) for i in np.flatnonzero(inside))
+    interval = (support[0], support[-1]) if support else None
+    indices = support if use is None else tuple(i for i in support if use[i])
     warnings = tuple(getattr(fit_result, "warnings", ()) or ())
     check = response.hydration_batch_check
-    if domain == "hydration" and check and check.rising_baseline.status == "flagged":
+    # A screened comparison shows the Workbench fit alongside the batch's
+    # refusal to assess the point. Preserve the original unscreened disposition.
+    if use is None and domain == "hydration" and check and check.rising_baseline.status == "flagged":
         status = "refused"
     elif "fit_failed" in warnings:
         status = "failed"
@@ -109,12 +117,12 @@ def fit_evidence(response, fit_result, x, model, line, use=None):
     fitted_line = None
     if line is not None and status in ("applied", "empty") and indices:
         fitted_line = [None] * len(x)
-        for i in indices:
+        for i in support:
             fitted_line[i] = float(line[i])
     fitted = None
     if status == "applied":
         fitted = [None] * len(x)
-        for i in indices:
+        for i in support:
             value = response.corrected[i] - response.residual[i]
             fitted[i] = value + float(line[i]) if line is not None else value
     diagnostics = {
@@ -127,7 +135,7 @@ def fit_evidence(response, fit_result, x, model, line, use=None):
             "n_masked_channels",
         )
     }
-    return FitEvidence(status, warnings, indices, fitted, fitted_line, diagnostics)
+    return FitEvidence(status, warnings, indices, interval, use is not None, fitted, fitted_line, diagnostics)
 
 
 class _BaselineRangeError(ValueError):
