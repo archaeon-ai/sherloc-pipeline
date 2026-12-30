@@ -199,6 +199,13 @@
             }
           ]
         },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
         "axes": {
           "$ref": "#/$defs/Axes"
         },
@@ -613,6 +620,30 @@
         "peak_x": {
           "title": "Peak X",
           "type": "number"
+        },
+        "left_x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Left X"
+        },
+        "right_x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Right X"
         },
         "height": {
           "exclusiveMinimum": 0,

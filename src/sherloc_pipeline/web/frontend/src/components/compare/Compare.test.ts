@@ -124,6 +124,18 @@ it('takes sparse points including zero from the dialog to the proof and download
   await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:synthetic'));
 });
 
+it('draws both spectra on one level in Overlay and restores the stack', async () => {
+  render(Compare);
+  await fireEvent.click(await selectPoints(0, 4));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(2));
+  const drawn = () => chart.react.mock.calls.at(-1)![1].map((t: { y: number[] }) => t.y);
+  await waitFor(() => expect(drawn()).toEqual([[24.2,39.2,23.2],[5,20,4]]));
+  await fireEvent.click(screen.getByRole('button', { name: 'Overlay' }));
+  await waitFor(() => expect(drawn().map((y: number[]) => Math.max(...y))).toEqual([20,20]));
+  await fireEvent.click(screen.getByRole('button', { name: 'Stack' }));
+  await waitFor(() => expect(drawn()).toEqual([[24.2,39.2,23.2],[5,20,4]]));
+});
+
 it('keeps the draft on a failed row without committing the other spectrum', async () => {
   render(Compare);
   const add = await selectPoints(0, 9);

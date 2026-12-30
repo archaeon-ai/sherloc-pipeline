@@ -125,6 +125,8 @@ class Measurement(Record):
     right_index: Nonnegative
     peak_index: Nonnegative
     peak_x: float
+    left_x: float | None = None
+    right_x: float | None = None
     height: Pos
 
 
@@ -221,11 +223,41 @@ class Display(Record):
     gap_fraction: float
     gap: float
     peak_match: PeakMatch | None
+    warnings: list[str] = Field(default_factory=list)
     axes: Axes
     grid: Grid
     legend: Legend
     fit_style: Stroke
     page: Page
+
+    @model_validator(mode="after")
+    def transforms(self):
+        match = self.peak_match
+        if match and (
+            match.participants != self.order
+            or match.anchor_id not in self.order
+            or len(self.order) < 2
+            or match.interval[0] >= match.interval[1]
+        ):
+            raise ValueError("Invalid peak interval or participants")
+        for row in self.rows:
+            offset = row.auto_offset + row.manual_offset if self.mode == "stack" else 0
+            if row.offset != offset:
+                raise ValueError("Offset does not match the display mode")
+            if row.scale_source == "native" and row.scale != 1:
+                raise ValueError("Native scale must be one")
+            if (row.scale_source == "peak") != bool(match) or bool(row.measurement) != bool(match):
+                raise ValueError("Peak measurements must cover every displayed row")
+            if match and row.measurement:
+                m = row.measurement
+                if not (
+                    m.left_index < m.peak_index < m.right_index
+                    and match.interval[0] < m.peak_x < match.interval[1]
+                ):
+                    raise ValueError("Invalid peak position")
+                if row.id == match.anchor_id and row.scale != 1:
+                    raise ValueError("The peak anchor scale must be one")
+        return self
 
 
 class Output(Record):

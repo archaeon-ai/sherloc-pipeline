@@ -54,7 +54,11 @@ def fallback_fonts(file, text):
 
 def axis(limits, label, unit, show):
     raw = (limits[1] - limits[0]) / 6
+    if not math.isfinite(raw) or raw <= 0:
+        raise ValueError("Choose finite, distinct axis limits")
     power = 10 ** math.floor(math.log10(raw))
+    if not power or not math.isfinite(limits[0] / power):
+        raise ValueError("Choose finite, distinct axis limits")
     step = next(n * power for n in (1, 2, 5, 10) if n * power >= raw)
     ticks = [k * step for k in range(math.ceil(limits[0] / step), math.floor(limits[1] / step) + 1)]
     precision = max(0, -math.floor(math.log10(step)))
@@ -72,7 +76,108 @@ def axis(limits, label, unit, show):
     )
 
 
-def stack(curves, x_limits):
+def measure(curve, interval):
+    """Measure the unique interior maximum above the two native endpoints."""
+    x, y = curve["x"], curve["y"]
+    lo, hi = interval
+    failure = ValueError(f"{curve['label']}: Choose one peak inside the interval.")
+    indices = [i for i, value in enumerate(x) if lo <= value <= hi]
+    if len(indices) < 3 or not lo < hi:
+        raise failure
+    left, right = indices[0], indices[-1]
+    # The interval must be covered by one continuous segment. A gap just
+    # inside a bound also matters even if no selected samples precede it.
+    starts = [0, *curve["break_before"], len(x)]
+    if not any(
+        a <= left <= right < b and x[a] <= lo and hi <= x[b - 1] for a, b in zip(starts, starts[1:])
+    ):
+        raise failure
+    if len(indices) != right - left + 1 or any(x[i] >= x[i + 1] for i in range(left, right)):
+        raise failure
+    values = y[left : right + 1]
+    if not all(math.isfinite(v) for v in values):
+        raise failure
+    highest = max(values)
+    if highest in (values[0], values[-1]) or values.count(highest) > 1:
+        raise failure
+    heights = [
+        y[i] - (y[left] + (y[right] - y[left]) * (x[i] - x[left]) / (x[right] - x[left]))
+        for i in range(left + 1, right)
+    ]
+    height = max(heights)
+    peak = left + 1 + heights.index(height)
+    if (
+        not math.isfinite(height)
+        or height <= 0
+        or heights.count(height) != 1
+        or not y[peak - 1] < y[peak] > y[peak + 1]
+    ):
+        raise failure
+    return {
+        "left_index": left,
+        "right_index": right,
+        "left_x": x[left],
+        "right_x": x[right],
+        "peak_index": peak,
+        "peak_x": x[peak],
+        "height": height,
+    }
+
+
+def display_factors(curves, settings):
+    match = settings["peak_match"]
+    manual = settings["manual_scales"]
+    measurements = {}
+    if match:
+        measurements = {c["id"]: measure(c, match["interval"]) for c in curves}
+        anchor = measurements[match["anchor_id"]]["height"]
+    factors = []
+    for c in curves:
+        key = c["id"]
+        measured = measurements.get(key)
+        scale = anchor / measured["height"] if measured else manual.get(key, 1.0)
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError("Display scale must be positive and finite")
+        factors.append(
+            dict(
+                scale=scale,
+                scale_source="peak" if measured else "manual" if key in manual else "native",
+                measurement=measured,
+                manual_offset=settings["manual_offsets"].get(key, 0.0),
+            )
+        )
+    return factors
+
+
+def union(segments):
+    """The stretches that at least one segment covers, in order and apart from each other."""
+    merged = []
+    for a, b in sorted(segments):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def common_coverage(curves, limits):
+    """Whether some stretch of the range lies within a continuous segment of every curve."""
+    shared = [tuple(limits)]
+    for c in curves:
+        x = c["x"]
+        starts = [0, *c["break_before"], len(x)]
+        segments = union((min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:]))
+        shared = [(max(a, c0), min(b, c1)) for a, b in shared for c0, c1 in segments]
+        shared = [(a, b) for a, b in shared if a < b]
+    return len(curves) < 2 or bool(shared)
+
+
+def stack(curves, settings):
+    """Resolve all factors from the unscaled signals, then place the visible samples."""
+    x_limits = settings["x_limits"]
+    overlay = settings["mode"] == "overlay"
+    factors = display_factors(curves, settings)
+    warnings = []
     window = (276, 357) if curves[0]["x_unit"] == "nm" else (640, 4200)
     limits = x_limits or [
         max(window[0], *(min(c["x"]) for c in curves)),
@@ -86,32 +191,58 @@ def stack(curves, x_limits):
         limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
     if limits[0] >= limits[1]:
         raise ValueError("An axis needs at least two distinct coordinates")
+    if not common_coverage(curves, limits):
+        warnings.append("No common coverage")
     spans = []
-    for c in curves:
+    totals = []
+    for c, factor in zip(curves, factors, strict=True):
         x = np.asarray(c["x"])
         visible = (x >= limits[0]) & (x <= limits[1])
-        values = np.asarray(c["y"])[visible]
+        signal = np.asarray(c["y"], dtype=float)
         if c.get("fit_y") is not None:
             model = np.asarray(c["fit_y"], dtype=float)
-            values = np.concatenate([values, model[visible & np.isfinite(model)]])
+            valid = np.isfinite(model)
+            if not (valid & visible).any():
+                warnings.append(f"{c['label']}: Fit outside the current range")
+            elif (valid & ~visible).any():
+                warnings.append(f"{c['label']}: Fit cropped")
+            signal = np.concatenate([signal, model[valid]])
+            visible = np.concatenate([visible, visible[valid]])
+        with np.errstate(over="ignore"):
+            scaled = signal * factor["scale"]
+        if not np.isfinite(scaled).all():
+            raise ValueError("Display scale produces a nonfinite intensity")
+        values = scaled[visible]
         spans.append((float(values.min()), float(values.max())))
+        totals.append((float(scaled.min()), float(scaled.max())))
     gap = 0.2 * (max(b - a for a, b in spans) or max(abs(a) for a, b in spans) or 1)
-    offsets = [0.0] * len(curves)
+    automatic = [0.0] * len(curves)
     for i in range(len(curves) - 2, -1, -1):
-        offsets[i] = offsets[i + 1] + spans[i + 1][1] - spans[i][0] + gap
-    lo, hi = spans[-1][0], spans[0][1] + offsets[0]
+        automatic[i] = automatic[i + 1] + spans[i + 1][1] - spans[i][0] + gap
+    bounds = []
+    for i, factor in enumerate(factors):
+        adjusted = automatic[i] + factor["manual_offset"]
+        if not all(math.isfinite(v + adjusted) for v in totals[i]):
+            raise ValueError("Offset produces a nonfinite intensity")
+        applied = 0.0 if overlay else adjusted
+        factor.update(auto_offset=automatic[i], offset=applied)
+        bounds.append((spans[i][0] + applied, spans[i][1] + applied))
+    lo, hi = min(a for a, _ in bounds), max(b for _, b in bounds)
+    if not overlay and any(a <= d for (a, _), (_, d) in zip(bounds, bounds[1:])):
+        warnings.append("Stacked spectra overlap or cross in the current range.")
     pad = 0.05 * (hi - lo or 1)
-    return limits, [lo - pad, hi + pad], gap, offsets
+    return limits, [lo - pad, hi + pad], gap, factors, warnings
 
 
-def layout(curves, active_id, x_limits):
+def layout(curves, settings):
+    overlay = settings["mode"] == "overlay"
     font, file = font_file()
     fallback = fallback_fonts(file, "cm⁻¹" + "".join(c["label"] for c in curves))
     width = SCIENCE_WIDTHS_MM["one_column"]
-    xlim, ylim, gap, offsets = stack(curves, x_limits)
+    xlim, ylim, gap, factors, warnings = stack(curves, settings)
     xunit = curves[0]["x_unit"]
     xaxis = axis(xlim, "Wavelength (nm)" if xunit == "nm" else "Raman shift (cm⁻¹)", xunit, True)
-    if x_limits:
+    if settings["x_limits"]:
         xaxis["mode"] = "explicit"
     rows = []
     lines = [[]]
@@ -121,10 +252,12 @@ def layout(curves, active_id, x_limits):
     numbered = len(curves) >= 3
     n_fits = sum(c.get("fit_y") is not None for c in curves)
     key_depth = 1
-    for i, (curve, offset) in enumerate(zip(curves, offsets, strict=True)):
+    for i, (curve, factor) in enumerate(zip(curves, factors, strict=True)):
         label = curve["label"]
         bounds = curve["baseline_bounds"]
         slot = curve["palette_slot"]
+        block, position = divmod(slot, len(COLORS))
+        pattern = (block + position if overlay else block) % len(PATTERNS)
         rows.append(
             dict(
                 id=curve["id"],
@@ -132,16 +265,11 @@ def layout(curves, active_id, x_limits):
                 label=label,
                 color=COLORS[slot % len(COLORS)],
                 color_mode="auto",
-                line=PATTERNS[(slot // len(COLORS)) % len(PATTERNS)],
+                line=PATTERNS[pattern],
                 line_mode="auto",
                 palette_slot=slot,
                 width_pt=TRACE_PT,
-                scale=1.0,
-                scale_source="native",
-                auto_offset=offset,
-                manual_offset=0.0,
-                offset=offset,
-                measurement=None,
+                **factor,
                 keep_own_settings=curve["keep_own_settings"],
             )
         )
@@ -171,22 +299,55 @@ def layout(curves, active_id, x_limits):
             used += length + spacing
     normal_pitch = 4.5 * TEXT_PT / 7
     pitch = normal_pitch * key_depth
-    height = 76 + 10 * max(0, len(curves) - 5) + normal_pitch * max(0, key_depth * len(lines) - 2)
+    height = (
+        76
+        + (0 if overlay else 10 * max(0, len(curves) - 5))
+        + normal_pitch * max(0, key_depth * len(lines) - 2)
+    )
     if height > 360:
         raise ValueError("Stack exceeds 360 mm. Select fewer rows.")
     units = {c["y_unit"] for c in curves}
-    unit = "counts" if units == {"counts"} else "source units"
+    comparable = len(units) == 1 and not units.intersection({"other", "unknown"})
+    unit = curves[0]["y_unit"] if comparable else "source units"
+    scaled = any(f["scale_source"] != "native" for f in factors)
+    if scaled:
+        title = "Relative intensity" if overlay else "Relative intensity (offset)"
+        unit = "relative"
+    else:
+        title = f"Intensity ({unit})" if overlay else f"Intensity ({unit}, offset)"
+    yaxis = axis(ylim, title, unit, overlay and comparable)
+    numbered_rows = numbered and not overlay
+    plot_height = height - 16 - pitch * len(lines)
+    if numbered_rows:
+        centers = []
+        for c, f in zip(curves, factors, strict=True):
+            ys = [v for x, v in zip(c["x"], c["y"], strict=True) if xlim[0] <= x <= xlim[1]]
+            centers.append(float(np.median(ys)) * f["scale"] + f["offset"])
+        centers.sort()
+        numbered_rows = all(
+            (b - a) * plot_height / (ylim[1] - ylim[0]) > TEXT_PT * MM_PER_PT
+            for a, b in zip(centers, centers[1:])
+        )
+    left_margin = 8
+    if yaxis["show_numbers"]:
+        left_margin += 2 + MM_PER_PT * max(
+            (text_path.get_text_width_height_descent(s, prop, False)[0] for s in yaxis["numbers"]),
+            default=0,
+        )
+        if left_margin > width - 25:
+            raise ValueError("Axis numbers exceed the page width")
     return dict(
         order=[c["id"] for c in curves],
-        active_id=active_id,
+        active_id=settings["active_id"],
         rows=rows,
         gap=gap,
         gap_fraction=0.2,
-        mode="stack",
-        peak_match=None,
+        mode=settings["mode"],
+        peak_match=settings["peak_match"],
+        warnings=warnings,
         axes={
             "x": xaxis,
-            "y": axis(ylim, f"Intensity ({unit}, offset)", unit, False),
+            "y": yaxis,
         },
         grid=dict(mode="off", line="solid", color="#CBD5E1", width_pt=AXIS_PT),
         legend=dict(
@@ -194,7 +355,7 @@ def layout(curves, active_id, x_limits):
             position="below",
             content="names",
             lines=lines,
-            row_numbers=numbered,
+            row_numbers=numbered_rows,
             bottom_mm=2,
             line_pitch_mm=pitch,
         ),
@@ -203,7 +364,7 @@ def layout(curves, active_id, x_limits):
             width_mm=width,
             height_mm=height,
             height_mode="auto",
-            margins_lbrt_mm=[8, 13 + pitch * len(lines), 7 if numbered else 4, 3],
+            margins_lbrt_mm=[left_margin, 13 + pitch * len(lines), 7 if numbered_rows else 4, 3],
             axes_width_pt=AXIS_PT,
             tick_length_pt=2.6,
             text_pt=TEXT_PT,
@@ -310,8 +471,8 @@ def draw(display, curves):
     return fig
 
 
-def render(curves, active_id, x_limits=None):
-    display = layout(curves, active_id, x_limits)
+def render(curves, settings):
+    display = layout(curves, settings)
     with mpl.rc_context(
         {
             "font.family": [display["page"]["font"], *display["page"]["fallback_fonts"]],

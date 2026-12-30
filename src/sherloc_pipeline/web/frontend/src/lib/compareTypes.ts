@@ -167,7 +167,16 @@ export interface RowResult {
   synthetic: boolean;
 }
 
+export type DisplayMode = 'stack' | 'overlay';
+
+export interface Match {
+  anchor_id: string;
+  interval: Bounds;
+}
+
 export interface ComparisonRow {
+  adjustment?: number;
+  displayScale?: number;
   paletteSlot: number;
   keepOwn?: boolean;
   beforeFit?: { request: RowRequest; result: RowResult };
@@ -182,6 +191,10 @@ export interface ExportRequest {
   rows: { request: RowRequest; result_digest: string }[];
   display: {
     active_id: string;
+    mode: DisplayMode;
+    manual_offsets: Record<string,number>;
+    manual_scales: Record<string,number>;
+    peak_match?: Match & { rule: 'endpoint-chord/1'; participants: string[] };
     palette_slots: Record<string, number>;
     keep_own_settings: string[];
     x_limits?: Bounds;
