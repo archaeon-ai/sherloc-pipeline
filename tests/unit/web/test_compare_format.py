@@ -291,3 +291,26 @@ async def test_actual_request_records_choices_auto_results_and_unaltered_inputs(
         assert [float(s["x"]) for s in points] == original["x"]
         assert [float(s["y"]) for s in points] == original["y"]
         assert original["result_digest"] == doc.configuration["result_digests"][key]
+
+
+@pytest.mark.parametrize(
+    "options,annotated",
+    [
+        ({}, False),
+        ({"styles": {"a": {"name": "Photosynthetic pigment"}}}, True),
+        ({"styles": {"a": {"name": "Synthetic pigment"}}}, True),
+        ({"legend_position": "off"}, True),
+        ({"legend_content": "numbers"}, True),
+    ],
+)
+def test_only_automatic_names_in_a_visible_key_disclose_invented_data(options, annotated):
+    d, svg = figure(sources(1), **options)
+    assert d.annotation == ("Synthetic sample" if annotated else None)
+    assert ("Synthetic sample" in list(svg.itertext())) == annotated
+
+
+def test_an_automatic_name_must_carry_synthetic_as_a_word():
+    curves = sources(1)
+    curves[0]["label"] = "Photosynthetic pigment"
+    d, _ = figure(curves)
+    assert d.annotation == "Synthetic sample"

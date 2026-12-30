@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import sys
 from collections import Counter
 from decimal import Decimal
@@ -538,8 +539,14 @@ def layout(curves, settings):
         curves, rows, xlim, {**options, "mode": settings["mode"]}, warnings
     )
     labels = "".join(text for group in groups for _, text in group).replace("\n", "")
-    synthetic = any(c.get("synthetic") for c in curves)
-    annotation = "Synthetic sample" if synthetic and "synthetic" not in labels.lower() else None
+    # Only an automatic name shown in the key can stand in for the annotation.
+    disclosed = options["legend_position"] != "off" and content != "numbers"
+    annotation = None
+    for c, row in zip(curves, rows, strict=True):
+        typed = options["styles"].get(c["id"], {}).get("name")
+        named = disclosed and not typed and re.search(r"\bsynthetic\b", row["label"], re.IGNORECASE)
+        if c.get("synthetic") and not named:
+            annotation = "Synthetic sample"
     font, file = font_file(defaults["font_families"])
     fallback = fallback_fonts(file, labels + axes["x"]["label"] + axes["y"]["label"])
     width = measure_text(font, fallback, text_pt)
