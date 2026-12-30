@@ -333,6 +333,18 @@ it('stages whole scans across pages without consuming selected points and clears
   }));
 });
 
+it('adds no part of malformed point input after selecting all matching scans', async () => {
+  matching(3);
+  const field = await first();
+  for (const value of ['0', '0-', '0-2']) await fireEvent.input(field, { target: { value } });
+  expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/);
+  await fireEvent.click(screen.getByLabelText('Select 3 scans'));
+  await waitFor(() => expect(buttons('Add 3')).toBeEnabled());
+  await fireEvent.click(buttons('Add 3'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(3));
+  expect(get(comparison).rows.map(row => row.request.source.kind)).toEqual(['scan', 'scan', 'scan']);
+});
+
 it('refuses a bulk selection that Add could not accept', async () => {
   await first();
   await fireEvent.click(buttons('Point 0'));
