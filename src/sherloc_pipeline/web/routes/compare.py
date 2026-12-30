@@ -17,7 +17,7 @@ from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikePar
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
 from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
-from sherloc_pipeline.services.comparison_fit import fit_row
+from sherloc_pipeline.services.comparison_fit import PointScreening, fit_row
 from sherloc_pipeline.services.comparison_groups import (
     Member,
     check_compatibility,
@@ -38,7 +38,7 @@ from sherloc_pipeline.web.routes.spectra import (
     average_contributors,
     average_spectrum,
     collect_average_inputs,
-    load_point_spectrum,
+    load_point_with_mask,
     resolve_trim_fraction,
 )
 from sherloc_pipeline.web.schemas import API_SCHEMA_VERSION
@@ -331,7 +331,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         raise HTTPException(422, "Duplicate point indices in this scan")
     if not points:
         raise HTTPException(404, f"Point index {idx} not found")
-    spectrum = load_point_spectrum(
+    spectrum, mask = load_point_with_mask(
         request.state.db,
         scan,
         idx,
@@ -348,12 +348,13 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         point_metadata(points[0]),
         spectrum.model_dump(),
     )
-    return row, spectrum.hydration_masked_positions
+    screening = PointScreening(mask, spectrum.hydration_masked_positions) if mask is not None else None
+    return row, screening
 
 
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
-    hydration_positions = None
+    screening = None
     try:
         if body.source.kind == "reference":
             metadata, vectors = comparison_reference(
@@ -385,7 +386,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
                     and resolve_spectrum_type(scan) != "dark_subtracted"
                 ):
                     raise HTTPException(422, "Stored masks require dark-subtracted spectra")
-                result, hydration_positions = resolve_point(request, starting, scan, metadata)
+                result, screening = resolve_point(request, starting, scan, metadata)
             else:
                 result = resolve_average(request, starting, scan, metadata)
     except StepError as exc:
@@ -412,7 +413,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         prepared = process_row(result, recipe, steps)
         if body.expected_input_digest and prepared.result_digest != body.expected_input_digest:
             raise HTTPException(409, "Fit input changed. Review the processing steps.")
-        return fit_row(prepared, fitting, steps, hydration_positions) if fitting else prepared
+        return fit_row(prepared, fitting, steps, screening) if fitting else prepared
     except StepError as exc:
         if exc.status_code in (400, 422):
             raise HTTPException(422, exc.detail) from exc

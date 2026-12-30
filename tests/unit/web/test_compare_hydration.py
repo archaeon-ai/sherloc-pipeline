@@ -165,3 +165,106 @@ async def test_screening_leaves_the_version_one_interval_and_native_signal_intac
             assert row["fit_line"][i] == wb["baseline"][i]
             assert row["residual"][i] == wb["residual"][i]
             assert row["fit_y"][i] == wb["corrected"][i] - wb["residual"][i] + wb["baseline"][i]
+
+
+@pytest.mark.asyncio
+async def test_mask_record_names_only_the_actual_source_and_detector_channels(api, screened):
+    import hashlib
+    import json
+    import zlib
+
+    from sherloc_pipeline.services.reference_import import digest
+
+    # The axis query sorts this additional row first. Identify the source
+    # independently by which intensity vector reached the comparison.
+    with get_session_factory(screened).begin() as session:
+        first = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        other = SpectrumORM(
+            id="00000000-0000-4000-8000-000000000002", scan_point_id=first.scan_point_id,
+            region="R1", spectrum_type=first.spectrum_type, processing_level="derived",
+            intensities=zlib.compress(np.full(2148, 40, dtype="<f4").tobytes()),
+        )
+        session.add(other)
+        session.flush()
+        add_mask(session, 0, [414], source=other.id)
+        session.flush()
+        sources = {}
+        for sp in (first, other):
+            stored = session.query(CosmicRayMaskORM).filter_by(
+                spectrum_id=sp.id, method=MASK_METHOD,
+            ).one().to_pydantic()
+            sources[sp.processing_level] = (
+                hashlib.sha256(zlib.decompress(sp.intensities)).hexdigest(), stored,
+            )
+    async with api() as client:
+        body = point_request()
+        signal = await result(client, body)
+        row = await result(client, fit_request(body, "hydration", signal))
+    level = "derived" if np.ptp(signal["y"]) == 0 else "dark_subtracted"
+    fingerprint, mask = sources[level]
+    record = row["fit"]["provenance"]["hydration_mask"]
+    assert record == {
+        "method": MASK_METHOD, "settings_sha256": "a" * 64, "channel_indices": mask.channel_indices,
+        "row_sha256": digest(mask.model_dump(mode="json", exclude_none=True)),
+        "source_spectrum": {
+            "point_index": 0, "region": "R1", "spectrum_type": "dark_subtracted",
+            "processing_level": level, "intensity_sha256": fingerprint,
+        },
+    }
+    assert all(str(k) not in json.dumps(record) for k in (mask.id, mask.spectrum_id, SCAN))
+    assert row["provenance"] == signal["provenance"]
+    assert f"{mask.n_flagged} channel" in row["fit"]["hydration_batch_check"]["screening_note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["identity", "settings", "channels", "empty", "deleted"])
+async def test_changing_only_the_mask_invalidates_a_reviewed_result(api, screened, change):
+    from tests.unit.web.test_compare import EXPORT, resolved_export
+
+    async with api() as client:
+        body = point_request()
+        signal = await result(client, body)
+        request = fit_request(body, "hydration", signal)
+        export, rows = await resolved_export(client, [request])
+        with get_session_factory(screened).begin() as session:
+            mask = session.query(CosmicRayMaskORM).filter_by(
+                spectrum_id=synthetic_id(9000, 0, "R1"), method=MASK_METHOD,
+            ).one()
+            if change == "identity":
+                mask.id = synthetic_id(9000, "replacement")
+            elif change == "settings":
+                mask.model_sha256 = "b" * 64
+            elif change == "deleted":
+                session.delete(mask)
+            else:
+                mask.channel_indices = [] if change == "empty" else [411, 412]
+                mask.n_flagged = len(mask.channel_indices)
+        updated = await result(client, request)
+        assert signal == await result(client, body)
+        for key in ("native_digest", "source_digest", "signal_digest", "x", "y"):
+            assert updated[key] == rows[0][key] == signal[key]
+        assert updated["result_digest"] != rows[0]["result_digest"]
+        if change in ("identity", "settings"):
+            assert updated["fit_y"] == rows[0]["fit_y"]
+        if change == "empty":
+            assert updated["fit"]["provenance"]["hydration_mask"]["channel_indices"] == []
+        if change == "deleted":
+            assert "hydration_mask" not in updated["fit"]["provenance"]
+        stale = await client.post(EXPORT, json=export)
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == "Result changed. Refresh the selection."
+
+
+@pytest.mark.asyncio
+async def test_disabled_screening_and_other_domains_have_no_mask_evidence(api, screened, fake_config):
+    fake_config.fitting["hydration_mask"]["enabled"] = False
+    body = point_request()
+    async with api() as client:
+        signal = await result(client, body)
+        disabled = await result(client, fit_request(body, "hydration", signal))
+        assert "hydration_mask" not in disabled["fit"]["provenance"]
+        assert "not screened" in disabled["fit"]["hydration_batch_check"]["screening_note"]
+        fake_config.fitting["hydration_mask"]["enabled"] = True
+        for domain in ("minerals", "organics"):
+            row = await result(client, fit_request(body, domain, signal))
+            assert "hydration_mask" not in row["fit"]["provenance"]

@@ -1,13 +1,15 @@
 """Attach an interactive model to the exact unscaled comparison signal that was fitted."""
 
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from uuid import UUID
 
 from sherloc_pipeline.models.comparison import Fit, Step
 from sherloc_pipeline.models.interactive import FitRequest
+from sherloc_pipeline.models.spectra import CosmicRayMask
 from sherloc_pipeline.services.comparison import ResolvedRow, array_sha256
 from sherloc_pipeline.services.interactive_processing import InteractiveSteps
-from sherloc_pipeline.services.reference_import import canonical_bytes
+from sherloc_pipeline.services.reference_import import canonical_bytes, digest
 
 # Restrict the projection to numerical settings and classification rules. No
 # configured storage paths, worker configuration or other deployment details.
@@ -25,9 +27,31 @@ FIT_SETTINGS = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class PointScreening:
+    """The stored detector channels and their positions on the selected point's axis."""
+
+    mask: CosmicRayMask
+    positions: list[int]
+
+    def provenance(self, row: ResolvedRow) -> dict:
+        # The axis query may describe more than one R1 row. Match the parent
+        # that supplied the fitted samples, independently of that query's order.
+        spectra = row.node.source["provenance"]["source_spectra"]
+        parent = next(s for s in spectra if UUID(s["spectrum_id"]) == self.mask.spectrum_id)
+        fields = ("point_index", "region", "spectrum_type", "processing_level", "intensity_sha256")
+        return {
+            "method": self.mask.method,
+            "settings_sha256": self.mask.model_sha256,
+            "channel_indices": self.mask.channel_indices,
+            "row_sha256": digest(self.mask.model_dump(mode="json", exclude_none=True)),
+            "source_spectrum": {key: parent[key] for key in fields},
+        }
+
+
 def fit_row(
     row: ResolvedRow, fitting: dict, steps: InteractiveSteps,
-    hydration_positions: list[int] | None = None,
+    screening: PointScreening | None = None,
 ) -> ResolvedRow:
     """Keep the posted signal intact, including for hydration and terminal refusals."""
     domain = fitting["domain"]
@@ -40,7 +64,7 @@ def fit_row(
         wavenumber=row.wavelength if domain == "fluorescence" else row.wavenumber,
         intensity=row.y,
         unbaselined_intensity=row.columns[previous] if previous else None,
-        hydration_masked_positions=hydration_positions if domain == "hydration" else None,
+        hydration_masked_positions=screening.positions if domain == "hydration" and screening else None,
         params={"fitting": fitting},
     )
     step = steps.fit(request)
@@ -86,6 +110,8 @@ def fit_row(
         "diagnostics": evidence.diagnostics,
         "rising_baseline_status": rule,
     }
+    if evidence.screened:
+        provenance["hydration_mask"] = screening.provenance(row)
     # A positive refusal is terminal. The legacy response may still contain
     # fitted bands, but none belongs to the user's comparison.
     peaks = [p.model_dump(mode="json") for p in response.peaks] if applied else []
