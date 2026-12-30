@@ -842,10 +842,6 @@ missing ones, which are null in every band. At the current head it is empty.
 
 ## Web HTTP API — Compare spectra
 
-Compare fits do not send a hydration mask. The hydration check's
-`screening_note` says that O-H bands are unscreened. Reopening a
-comparison rereads the spectra without restoring its fits.
-
 Compare is read-only and disabled by default. An authorized configuration reports
 `capabilities.comparison` only when enabled. Scan access and selection use the same
 permissions as the single-scan views. A comparison has no server identifier or saved
@@ -871,6 +867,37 @@ A fit uses the committed row's `result_digest` as `expected_input_digest`.
 Use `expected_native_digest` to check the underlying acquisition across
 preparation changes. The selection and operations are explicit in the request.
 The server accepts no spectrum arrays, file locations or account fields.
+
+### Hydration fits in Compare
+
+For a point with `recipe.fitting.domain = "hydration"`, the server reads
+the stored O-H mask of the selected dark-subtracted R1 spectrum in the
+same database snapshot as the samples. The browser supplies no mask.
+The Workbench fit uses the corresponding positions on the prepared row.
+The row's `y` values stay intact. A served position outside the screening
+window returns HTTP 422 when screening is enabled.
+
+An empty mask enables both band tests. Without a mask, or with screening
+disabled, the original unscreened fit applies. Upstream-normalized spectra,
+averages, subsets (even of one point) and groups do not use a point mask.
+See `fit.hydration_batch_check.screening_note` for the screening status and
+`bands` for the decisions in peak order. A screened point can return fitted
+peaks even if the batch would reject them or decline to assess the point.
+Check `outcome` and `summary` for missing coverage even when `peaks` is empty.
+
+Only a screened fit adds `fit.provenance.hydration_mask`.
+
+| Field | Meaning |
+|---|---|
+| `method`, `settings_sha256` | Stored method and digest of the settings that produced the mask |
+| `channel_indices` | Absolute detector indices from the stored mask. Intersect these with the row's `channel_indices` and the requested fit interval to find excluded samples |
+| `row_sha256` | Digest of the complete mask record, including its identity, serialized as compact sorted-key JSON without null fields |
+| `source_spectrum` | Point index, region, spectrum type, processing level and SHA-256 of the native little-endian float32 intensities |
+
+This record exposes no database keys. It affects `result_digest` only.
+A mask replacement after review causes proof and download to return
+HTTP 409, “Result changed. Refresh the selection.” Reopening a comparison
+rereads the spectra without restoring its fits.
 
 ### Proof and download
 
@@ -926,6 +953,11 @@ coordinates can repeat. `channel` is the detector index where available.
 | `input_y`, `despiked_y`, `background_scaled`, `after_background`, `baseline` | Input signal and the intermediate columns actually produced by the recipe. |
 | `y`, `fit_line`, `fit_y`, `residual` | Unscaled result, optional hydration line, supported model on the signal basis and residual. Values outside the fitted support are blank in the fit columns. |
 | `trace_order`, `scale`, `offset`, `plot_y`, `plot_fit_y` | One-based visible order and the final display transform for each plotted node. Multiply by the recorded factor before adding the offset. In Overlay the applied offset is zero. |
+
+For an applied O-H fit the line, model and residual span the entire
+requested interval, including excluded channels. Those values describe
+the displayed curve. Excluded samples have no weight in the fit or R².
+The document format remains `sherloc-comparison/1`.
 
 To reconstruct locally, place the
 [standalone drawing script](../src/sherloc_pipeline/visualization/comparison.py)

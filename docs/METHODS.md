@@ -772,6 +772,23 @@ The store uses float32 spectra and the batch writes three decimal places
 for normalized and despiked spectra. Even small changes in input precision
 can change a nonlinear solution.
 
+**Single points in Compare.** The server selects the O-H mask of the
+same R1 spectrum that supplies the samples. Changing the cleaning method,
+subtracting a background or fitting a baseline does not move the detector
+channels. Compare passes the excluded positions to the Workbench fitter
+after those operations. An empty mask still triggers the coverage and
+height tests. The stored settings digest identifies the mask's origin.
+The current fit uses the current band thresholds.
+
+“Would store” and “Would reject” describe the batch rules applied to this
+interactive fit. A screened point keeps the fitted bands visible even on
+a rising baseline, where the batch would leave the point unassessed.
+“O-H not measured” indicates insufficient coverage. The plotted model and
+residual include the gaps for comparison with the unaltered signal. In
+the [comparison record](API.md#hydration-fits-in-compare), the detector
+indices identify samples excluded from estimation. Averages, subsets and
+combined scans remain unscreened.
+
 #### Raman inputs and model statistics
 
 The mineral fit uses the laser-normalized, dark-subtracted spectrum
