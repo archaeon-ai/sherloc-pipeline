@@ -6,6 +6,7 @@ import io
 import json
 import math
 import sys
+import zipfile
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +16,7 @@ import numpy as np
 from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from PIL import Image
 from matplotlib.backends.backend_agg import RendererAgg
 
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#000000")
@@ -542,6 +544,14 @@ def layout(curves, settings):
     annotation = "Synthetic sample" if synthetic and "synthetic" not in labels.lower() else None
     font, file = font_file(defaults["font_families"])
     fallback = fallback_fonts(file, labels + axes["x"]["label"] + axes["y"]["label"])
+    font_metrics = {}
+    for family in [font, *fallback]:
+        face = font_manager.get_font(font_manager.findfont(family, fallback_to_default=False))
+        font_metrics[family] = {
+            "units_per_em": face.units_per_EM,
+            "ascender": face.ascender,
+            "descender": face.descender,
+        }
     width = measure_text(font, fallback, text_pt)
     legend = legend_lines(groups, options["legend_position"], page_width, text_pt, width)
     numbered = len(curves) >= 3 and legend["visible"] and not overlay
@@ -604,6 +614,7 @@ def layout(curves, settings):
             tick_length_pt=2.6,
             text_pt=text_pt,
             font=font,
+            font_metrics=font_metrics,
             fallback_fonts=fallback,
             font_sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
             ink=INK,
@@ -630,12 +641,13 @@ def verify_layout(fig):
             raise ValueError("The plot and key overlap. Increase page size or shorten a label.")
 
 
-def draw(display, curves):
+def draw(display, curves, *, dpi=None, pixels=None):
     """Draw every native vertex. Insert line breaks without replacing a sample."""
     page = display["page"]
     w, h = page["width_mm"], page["height_mm"]
     left, bottom, right, top = page["margins_lbrt_mm"]
-    fig = Figure(figsize=(w / 25.4, h / 25.4), dpi=144, facecolor=page["paper"])
+    inches = np.nextafter(np.asarray(pixels) / dpi, np.inf) if dpi else (w / 25.4, h / 25.4)
+    fig = Figure(figsize=inches, dpi=dpi or 144, facecolor=page["paper"])
     FigureCanvasAgg(fig)
     ax = fig.add_axes([left / w, bottom / h, (w - left - right) / w, (h - bottom - top) / h])
     ax.spines[["top", "right"]].set_visible(False)
@@ -751,30 +763,169 @@ def draw(display, curves):
     return fig
 
 
-def render(curves, settings):
+MAX_PIXELS = 64_000_000
+MAX_OUTPUT_BYTES = 256 * 1024 * 1024
+
+
+class SizeLimit(ValueError):
+    """The requested physical drawing exceeds an output bound."""
+
+
+def output_sizes(page, outputs):
+    """Round physical dimensions once. Vector media have no raster density."""
+    specs = []
+    for choice in outputs:
+        kind, dpi = choice["format"], choice.get("dpi")
+        w, h = page["width_mm"], page["height_mm"]
+        pixels = None
+        if kind in ("png", "tiff"):
+            if type(dpi) is not int or not 72 <= dpi <= 1200:
+                raise ValueError("Raster density must be an integer from 72 to 1200 dpi")
+            pixels = [math.floor(length * dpi / 25.4 + 0.5) for length in (w, h)]
+            if math.prod(pixels) > MAX_PIXELS:
+                raise SizeLimit(
+                    f"{kind.upper()} exceeds 64 megapixels. Reduce the page size or density."
+                )
+        elif kind not in ("svg", "pdf", "eps") or dpi is not None:
+            raise ValueError("Invalid vector format or density")
+        specs.append(
+            dict(
+                filename="figure." + kind,
+                format=kind,
+                width_mm=w,
+                height_mm=h,
+                dpi=dpi,
+                pixels=pixels,
+            )
+        )
+    if not specs or len({item["format"] for item in specs}) != len(specs):
+        raise ValueError("Choose at least one format and select each only once")
+    return specs
+
+
+def style_options(display):
+    page = display["page"]
+    return {
+        "font.family": [page["font"], *page["fallback_fonts"]],
+        "text.usetex": False,
+        "text.parse_math": False,
+        "svg.fonttype": "none",
+        "svg.hashsalt": "sherloc-comparison/1",
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "pdf.use14corefonts": False,
+        "ps.useafm": False,
+        "path.simplify": False,
+        "lines.scale_dashes": False,
+        "savefig.bbox": None,
+        "savefig.transparent": False,
+        "text.hinting": "none",
+    }
+
+
+def rgb_page(fig):
+    width, height = fig.canvas.get_width_height()
+    # The axes and figure are both opaque white. Retain RGB rather than
+    # emitting an unused fourth channel in either raster format.
+    return Image.frombuffer(
+        "RGBA", (width, height), fig.canvas.buffer_rgba(), "raw", "RGBA", 0, 1
+    ).convert("RGB")
+
+
+def raster_bytes(image, kind, dpi):
+    buffer = io.BytesIO()
+    options = {"compression": "tiff_lzw"} if kind == "tiff" else {}
+    image.save(buffer, format=kind.upper(), dpi=(dpi, dpi), **options)
+    data = buffer.getvalue()
+    with Image.open(io.BytesIO(data)) as check:
+        density = check.info.get("dpi", ())
+        if (
+            check.mode != "RGB"
+            or check.size != image.size
+            or len(density) != 2
+            or any(abs(v - dpi) > 0.013 for v in density)
+            or kind == "tiff"
+            and (check.tag_v2[259] != 5 or check.tag_v2[296] != 2)
+        ):
+            raise ValueError(f"{kind.upper()} size or density differs from the requested figure")
+    return data
+
+
+def vector_bytes(fig, kind):
+    buffer = io.BytesIO()
+    metadata = {"svg": {"Date": None}, "pdf": {"CreationDate": None, "ModDate": None}, "eps": {}}[
+        kind
+    ]
+    fig.savefig(buffer, format=kind, metadata=metadata)
+    return buffer.getvalue()
+
+
+def figure_files(display, curves, specs, *, include_preview=False):
+    """One drawing for all vector formats, and the same axes at each raster density."""
+    with mpl.rc_context(style_options(display)):
+        fig = draw(display, curves)
+        try:
+            if include_preview:
+                with rgb_page(fig) as image:
+                    yield "preview.png", raster_bytes(image, "png", int(fig.dpi))
+            for spec in specs:
+                kind, dpi = spec["format"], spec["dpi"]
+                try:
+                    if dpi is None:
+                        data = vector_bytes(fig, kind)
+                    else:
+                        raster = draw(display, curves, dpi=dpi, pixels=spec["pixels"])
+                        try:
+                            with rgb_page(raster) as image:
+                                if list(image.size) != spec["pixels"]:
+                                    raise ValueError(
+                                        "Raster dimensions differ from the requested size"
+                                    )
+                                data = raster_bytes(image, kind, dpi)
+                        finally:
+                            raster.clear()
+                            del raster
+                except (OSError, RuntimeError, ValueError, OverflowError) as exc:
+                    raise ValueError(f"{kind.upper()} could not be drawn at this size") from exc
+                yield spec["filename"], data
+        finally:
+            fig.clear()
+
+
+def render(curves, settings, outputs=None, download=False):
     display = layout(curves, settings)
-    with mpl.rc_context(
-        {
-            "font.family": [display["page"]["font"], *display["page"]["fallback_fonts"]],
-            "text.usetex": False,
-            "text.parse_math": False,
-            "svg.fonttype": "none",
-            "svg.hashsalt": "sherloc-comparison/1",
-            "path.simplify": False,
-            "lines.scale_dashes": False,
-            "savefig.bbox": None,
-            "text.hinting": "none",
-        }
+    specs = output_sizes(display["page"], [{"format": "svg"}] if outputs is None else outputs)
+    total = 0
+    result = {"display": display, "outputs": specs, "files": {}, "svg": None}
+    for filename, data in figure_files(
+        display, {c["id"]: c for c in curves}, specs, include_preview=True
     ):
-        fig = draw(display, {c["id"]: c for c in curves})
-        buffer = io.BytesIO()
-        fig.savefig(buffer, format="svg", metadata={"Date": None})
-    return {"display": display, "svg": base64.b64encode(buffer.getvalue()).decode("ascii")}
+        if filename == "preview.png":
+            result["png"] = base64.b64encode(data).decode("ascii")
+            continue
+        total += len(data)
+        if total > MAX_OUTPUT_BYTES:
+            raise SizeLimit("Comparison files exceed 256 MiB")
+        if filename == "figure.svg":
+            result["svg"] = base64.b64encode(data).decode("ascii")
+        if download:
+            result["files"][filename] = data
+    result["figure_bytes"] = total
+    return result
 
 
-if __name__ == "__main__":
+def worker():
+    """Return generated bytes over the child pipe. No output path is accepted."""
     try:
         result = render(**json.load(sys.stdin))
     except ValueError as exc:
-        result = {"error": str(exc)}
-    json.dump(result, sys.stdout, allow_nan=False)
+        json.dump({"error": str(exc), "limit": isinstance(exc, SizeLimit)}, sys.stdout)
+        return
+    with zipfile.ZipFile(sys.stdout.buffer, "w") as archive:
+        for filename, data in result.pop("files").items():
+            archive.writestr(filename, data)
+        archive.writestr("result.json", json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    worker()

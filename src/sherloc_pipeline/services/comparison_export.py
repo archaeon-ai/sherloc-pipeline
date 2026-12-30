@@ -5,10 +5,14 @@ import csv
 import hashlib
 import io
 import json
+import os
 import platform
+import re
+import threading
 import subprocess
 import sys
 import zipfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib.metadata import version
@@ -24,6 +28,7 @@ from sherloc_pipeline.models.comparison import (
     Account,
     Comparison,
     Display,
+    Output,
     Software,
 )
 from sherloc_pipeline.services.comparison import ResolvedRow
@@ -45,22 +50,120 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def source_commit():
+    """Identify a source checkout only when this package belongs to it."""
+    root = Path(__file__).resolve().parents[3]
+    if not (root / ".git").exists() or not (root / "src" / "sherloc_pipeline").is_dir():
+        return None
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=root,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+
+
 def software() -> Software:
     return Software(
         pipeline=__version__,
-        commit=None,
+        commit=source_commit(),
         python=platform.python_version(),
         renderer="Matplotlib",
-        versions={name: version(name) for name in ("numpy", "matplotlib", "pydantic", "scipy")},
+        versions={
+            name: version(name)
+            for name in ("numpy", "matplotlib", "pydantic", "scipy", "Pillow", "fonttools")
+        },
     )
+
+
+MAX_SAMPLES = 5_000_000
+RENDER_SECONDS = 60
+
+
+class OutputLimit(ValueError):
+    """The graph or bundle exceeds the comparison budget."""
+
+
+class Canceled(Exception):
+    """The client is no longer waiting for the comparison."""
+
+
+def check_cancel(cancel):
+    if cancel is not None and cancel.is_set():
+        raise Canceled
 
 
 @dataclass(frozen=True)
 class Proof:
     display: Display
-    svg: str
+    svg: str | None
+    png: str
     digest: str
     software: Software
+    revision: int
+    outputs: list[Output]
+    files: dict[str, bytes]
+    figure_bytes: int
+    preview_sha256: str
+
+
+class RenderJob:
+    """A client disconnect may arrive before, during or after the worker starts."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._canceled = threading.Event()
+        self._worker = None
+
+    def is_set(self):
+        return self._canceled.is_set()
+
+    def attach(self, child):
+        with self._lock:
+            self._worker = child
+            if child and self.is_set():
+                child.kill()
+
+    def set(self):
+        with self._lock:
+            self._canceled.set()
+            if self._worker is not None:
+                self._worker.kill()
+
+
+def run_renderer(payload, cancel):
+    """Write the full request once and reap the worker even on a disconnect."""
+    check_cancel(cancel)
+    with subprocess.Popen(
+        [sys.executable, "-I", str(RENDERER), "--render"],
+        env={**os.environ, "SOURCE_DATE_EPOCH": "0"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as child:
+        if cancel:
+            cancel.attach(child)
+        try:
+            data, _ = child.communicate(payload, timeout=RENDER_SECONDS)
+            check_cancel(cancel)
+            if child.returncode:
+                raise RenderUnavailable("Figure renderer unavailable")
+            return data
+        except subprocess.TimeoutExpired as exc:
+            raise RenderUnavailable("Rendering exceeded 60 seconds") from exc
+        finally:
+            if cancel:
+                cancel.attach(None)
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
 
 def render(
@@ -68,8 +171,11 @@ def render(
     revision: int,
     actor: Account,
     settings: dict,
+    outputs: list[dict],
+    download: bool,
+    cancel=None,
 ) -> Proof:
-    """Isolate Matplotlib configuration and enforce a hard deadline per figure."""
+    """Resolve geometry and bind the proof to a verified actor and ordered results."""
     palette_slots = settings["palette_slots"]
     keep_own = settings["keep_own_settings"]
     curves = [
@@ -83,7 +189,7 @@ def render(
             palette_slot=palette_slots[row.node.id] if palette_slots else i,
             x=row.x,
             x_unit=row.node.axis.unit,
-            keep_own_settings=row.node.id in (keep_own or []),
+            keep_own_settings=row.node.id in keep_own,
             baseline_bounds=(row.node.selection["recipe"].get("baseline") or {}).get(
                 "wavenumber_range"
             ),
@@ -95,22 +201,38 @@ def render(
         )
         for i, row in enumerate(rows)
     ]
+    payload = json.dumps(
+        {"curves": curves, "settings": settings, "outputs": outputs, "download": download},
+        allow_nan=False,
+    ).encode()
     try:
-        process = subprocess.run(
-            [sys.executable, "-I", str(RENDERER)],
-            input=json.dumps({"curves": curves, "settings": settings}, allow_nan=False).encode(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=60,
-            check=True,
-        )
-        result = json.loads(process.stdout)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
-        raise RenderUnavailable from exc
-    if "error" in result:
-        raise ValueError(result["error"])
-    display = Display.model_validate(result["display"])
+        raw = run_renderer(payload, cancel)
+        if raw.startswith(b"{"):
+            error = json.loads(raw)
+            if error.get("limit"):
+                raise OutputLimit(error["error"])
+            raise ValueError(error["error"])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            result = json.loads(archive.read("result.json"))
+            display = Display.model_validate(result["display"])
+            verified = [Output.model_validate(v) for v in result["outputs"]]
+            if [(o.format, o.dpi) for o in verified] != [
+                (o["format"], o.get("dpi")) for o in outputs
+            ]:
+                raise RenderUnavailable("The requested figure formats could not be verified")
+            files = {o.filename: archive.read(o.filename) for o in verified} if download else {}
+            if download and sum(map(len, files.values())) != result["figure_bytes"]:
+                raise RenderUnavailable("Incomplete figure files")
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        json.JSONDecodeError,
+        KeyError,
+        zipfile.BadZipFile,
+    ) as exc:
+        raise RenderUnavailable("Figure renderer unavailable") from exc
     build = software()
+    preview_sha256 = hashlib.sha256(base64.b64decode(result["png"], validate=True)).hexdigest()
     fingerprint = digest(
         {
             "actor": actor.model_dump(),
@@ -118,10 +240,22 @@ def render(
             "results": [row.result_digest for row in rows],
             "display": display.model_dump(),
             "renderer": build.model_dump(),
-            "svg_sha256": hashlib.sha256(result["svg"].encode("ascii")).hexdigest(),
+            "outputs": [o.model_dump() for o in verified],
+            "preview_sha256": preview_sha256,
         }
     )
-    return Proof(display, result["svg"], fingerprint, build)
+    return Proof(
+        display,
+        result["svg"],
+        result["png"],
+        fingerprint,
+        build,
+        revision,
+        verified,
+        files,
+        result["figure_bytes"],
+        preview_sha256,
+    )
 
 
 def decimal(value):
@@ -168,6 +302,8 @@ def ordered_nodes(rows):
 
     def visit(row):
         if row.node.id in emitted:
+            if emitted[row.node.id][0].result_digest != row.result_digest:
+                raise ValueError("Conflicting inputs share a comparison identifier")
             return row.node.id
         parents = {
             parent.node.id: visit(visible.get(parent.result_digest, parent))
@@ -184,10 +320,44 @@ def ordered_nodes(rows):
     return list(emitted.values())
 
 
-def spectra_csv(rows, display):
+def check_graph(rows):
+    """Count shared parents only once and reject oversized graphs before drawing."""
+    samples = minimum = 0
+    for _, node in ordered_nodes(rows):
+        samples += node.count
+        minimum += node.count * (
+            len(node.id) + len(node.kind) + len(node.level) + len(FORMAT) + len(CSV_FIELDS) + 2
+        )
+    if samples > MAX_SAMPLES:
+        raise OutputLimit(f"{samples:,} samples exceed the 5 million contributor limit")
+    if minimum > MAX_BYTES:
+        raise OutputLimit("Comparison files exceed 256 MiB")
+
+
+class CsvSink:
+    """Hash and limit complete CSV records while streaming into a private archive."""
+
+    def __init__(self, stream, budget, cancel):
+        self.stream = stream
+        self.cancel = cancel
+        self.size = 0
+        self.budget = budget
+        self.hasher = hashlib.sha256()
+
+    def write(self, text):
+        check_cancel(self.cancel)
+        data = text.encode("utf-8")
+        self.size += len(data)
+        if self.size > self.budget:
+            raise OutputLimit("Comparison files exceed 256 MiB")
+        self.hasher.update(data)
+        if self.stream is not None:
+            self.stream.write(data)
+
+
+def spectra_csv(rows, display, sink):
     """Native samples and independently computed displayed values, keyed by node and index."""
-    data = io.StringIO(newline="")
-    writer = csv.writer(data, lineterminator="\r\n")
+    writer = csv.writer(sink, lineterminator="\r\n")
     writer.writerow(CSV_FIELDS)
     nodes = []
     styles = {style.id: style for style in display.rows}
@@ -238,14 +408,10 @@ def spectra_csv(rows, display):
                     FORMAT,
                 ]
             )
-        if data.tell() > MAX_BYTES:
-            raise ValueError("Comparison files exceed 256 MiB")
-    return data.getvalue().encode("utf-8"), nodes
+    return nodes
 
 
-def download(rows, proof, actor, started, completed):
-    csv_bytes, nodes = spectra_csv(rows, proof.display)
-    page = proof.display.page
+def record(rows, proof, actor, started, completed, nodes, checksum):
     metadata = Comparison(
         schema_version=FORMAT,
         export_id="c" + uuid4().hex,
@@ -256,13 +422,16 @@ def download(rows, proof, actor, started, completed):
         software=proof.software,
         configuration={
             "proof_digest": proof.digest,
+            "proof_revision": proof.revision,
+            "preview_sha256": proof.preview_sha256,
+            "nodes_sha256": digest([n.model_dump(mode="json") for n in nodes]),
             "result_digests": {row.node.id: row.result_digest for row in rows},
             "source_digests": {row.node.id: row.source_digest for row in rows},
             "native_digests": {row.node.id: row.native_digest for row in rows},
         },
         csv=dict(
             filename="spectra.csv",
-            sha256=hashlib.sha256(csv_bytes).hexdigest(),
+            sha256=checksum,
             columns=CSV_FIELDS,
             rows=sum(n.count for n in nodes),
             float_precision="binary64, 17 significant digits",
@@ -274,16 +443,7 @@ def download(rows, proof, actor, started, completed):
         ),
         nodes=nodes,
         display=proof.display,
-        outputs=[
-            dict(
-                filename="figure.svg",
-                format="svg",
-                width_mm=page.width_mm,
-                height_mm=page.height_mm,
-                dpi=None,
-                pixels=None,
-            )
-        ],
+        outputs=proof.outputs,
         notes=dict(
             synthetic=any(
                 n.source.get("synthetic", False) or n.source.get("scan", {}).get("synthetic", False)
@@ -300,15 +460,27 @@ def download(rows, proof, actor, started, completed):
             hash_definition=HASH_DEFINITION,
         ),
     )
-    files = {
-        "spectra.csv": csv_bytes,
-        "metadata.json": metadata.model_dump_json(indent=2).encode("utf-8") + b"\n",
-        "figure.svg": base64.b64decode(proof.svg, validate=True),
-    }
-    if sum(map(len, files.values())) > MAX_BYTES:
-        raise ValueError("Comparison files exceed 256 MiB")
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-        for name, data in files.items():
-            bundle.writestr(name, data)
-    return archive.getvalue()
+    return metadata.model_dump_json(indent=2).encode("utf-8") + b"\n"
+
+
+def bundle(rows, proof, actor, started, completed, cancel=None):
+    """Dry-run the exact byte count at proof. Offer only a complete ZIP on download."""
+    data = io.BytesIO() if proof.files else None
+    with (
+        zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) if data else nullcontext()
+    ) as archive:
+        with archive.open("spectra.csv", "w") if archive else nullcontext() as stream:
+            sink = CsvSink(stream, MAX_BYTES - proof.figure_bytes, cancel)
+            nodes = spectra_csv(rows, proof.display, sink)
+        check_cancel(cancel)
+        metadata = record(rows, proof, actor, started, completed, nodes, sink.hasher.hexdigest())
+        if sink.size + len(metadata) + proof.figure_bytes > MAX_BYTES:
+            raise OutputLimit("Comparison files exceed 256 MiB")
+        if archive:
+            archive.writestr("metadata.json", metadata)
+            for name, content in proof.files.items():
+                check_cancel(cancel)
+                archive.writestr(name, content)
+    if data:
+        data.seek(0)
+    return data

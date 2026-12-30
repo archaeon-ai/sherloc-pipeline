@@ -207,7 +207,14 @@ class DisplaySettings(Record):
 
 
 class FigureOutput(Record):
-    format: Literal["svg"]
+    format: Literal["png", "svg", "pdf", "eps", "tiff"]
+    dpi: int | None = Field(default=None, ge=72, le=1200)
+
+    @model_validator(mode="after")
+    def check_density(self):
+        if (self.format in ("png", "tiff")) != (self.dpi is not None):
+            raise ValueError("Specify a density for each raster and omit it for vectors")
+        return self
 
 
 class ExportRequest(Record):
@@ -215,11 +222,13 @@ class ExportRequest(Record):
     revision: Index
     rows: list[VerifiedRow] = Field(min_length=1, max_length=32)
     display: DisplaySettings
-    outputs: list[FigureOutput] = Field(min_length=1, max_length=1)
+    outputs: list[FigureOutput] = Field(min_length=1, max_length=5)
     expected_proof_digest: SHA | None = None
 
     @model_validator(mode="after")
     def validate_export(self):
+        if len({f.format for f in self.outputs}) != len(self.outputs):
+            raise ValueError("Choose each figure format once")
         ids = [r.request.row_id for r in self.rows]
         if len(set(ids)) != len(ids) or self.display.active_id not in ids:
             raise ValueError("Each row must have a unique ID and the active ID must be present")

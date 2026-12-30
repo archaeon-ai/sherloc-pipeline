@@ -1,12 +1,15 @@
 """Read-only spectrum comparisons within the current access tier."""
 
+import asyncio
 import math
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.comparison import ARTWORK, Account
@@ -422,8 +425,14 @@ def verified_account(request: Request, claims: TokenClaims):
     )
 
 
+def archive_chunks(archive):
+    with archive:
+        while chunk := archive.read(128 * 1024):
+            yield chunk
+
+
 @router.post("/export")
-def comparison_export_file(
+async def comparison_export_file(
     request: Request,
     body: ExportRequest,
     claims: TokenClaims = Depends(require_authenticated_request),
@@ -431,6 +440,27 @@ def comparison_export_file(
     """Replay with fresh authorization. The reviewed figure and account must still match."""
     actor = verified_account(request, claims)
     admit(request, len(body.rows))
+    cancel = comparison_export.RenderJob()
+
+    async def watch_client():
+        # The body is decoded. A disconnect stops processing between rows,
+        # during the child render or while writing the bounded CSV.
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                cancel.set()
+                return
+
+    watcher = asyncio.create_task(watch_client())
+    try:
+        return await run_in_threadpool(prepare_export, request, body, actor, cancel)
+    finally:
+        cancel.set()
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
+
+
+def prepare_export(request, body, actor, cancel):
     slots = request.app.state.comparison_slots
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Figure renderer busy", headers={"Retry-After": "2"})
@@ -439,6 +469,7 @@ def comparison_export_file(
         rows = []
         with read_snapshot(request):
             for item in body.rows:
+                comparison_export.check_cancel(cancel)
                 result = resolve_row(request, item.request)
                 if (
                     result.node.selection.get("membership_incomplete")
@@ -450,9 +481,22 @@ def comparison_export_file(
                 if result.result_digest != item.result_digest:
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)
+                comparison_export.check_graph(rows)
         completed = comparison_export.utc_now()
-        proof = comparison_export.render(rows, body.revision, actor, body.display.model_dump())
-        if body.mode == "proof":
+        download = body.mode == "download"
+        proof = comparison_export.render(
+            rows,
+            body.revision,
+            actor,
+            body.display.model_dump(),
+            [f.model_dump() for f in body.outputs],
+            download,
+            cancel,
+        )
+        if download and proof.digest != body.expected_proof_digest:
+            raise HTTPException(409, "Figure or account changed. Review the proof again.")
+        archive = comparison_export.bundle(rows, proof, actor, started, completed, cancel)
+        if not download:
             return {
                 "schema_version": API_SCHEMA_VERSION,
                 "revision": body.revision,
@@ -460,18 +504,24 @@ def comparison_export_file(
                 "account": actor,
                 "display": proof.display,
                 "preview_svg": proof.svg,
+                "preview_png": proof.png,
+                "outputs": proof.outputs,
                 "warnings": [w for row in rows for w in row.node.warnings] + proof.display.warnings,
             }
-        if proof.digest != body.expected_proof_digest:
-            raise HTTPException(409, "Figure or account changed. Review the proof again.")
-        archive = comparison_export.download(rows, proof, actor, started, completed)
-        return Response(
-            archive,
+        return StreamingResponse(
+            archive_chunks(archive),
             media_type="application/zip",
-            headers={"Content-Disposition": 'attachment; filename="comparison.zip"'},
+            headers={
+                "Content-Disposition": 'attachment; filename="comparison.zip"',
+                "Content-Length": str(archive.getbuffer().nbytes),
+            },
         )
+    except comparison_export.OutputLimit as exc:
+        raise HTTPException(413, str(exc)) from exc
+    except comparison_export.Canceled as exc:
+        raise HTTPException(408, "Comparison canceled") from exc
     except comparison_export.RenderUnavailable as exc:
-        raise HTTPException(503, "Figure renderer unavailable") from exc
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:

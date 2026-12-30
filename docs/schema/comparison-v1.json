@@ -1348,6 +1348,13 @@
           "title": "Font Sha256",
           "type": "string"
         },
+        "font_metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Font Metrics",
+          "type": "object"
+        },
         "fallback_fonts": {
           "additionalProperties": {
             "pattern": "^[0-9a-f]{64}$",
