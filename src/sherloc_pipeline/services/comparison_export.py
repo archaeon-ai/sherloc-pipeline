@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import threading
+import time
 import subprocess
 import sys
 import zipfile
@@ -87,6 +88,10 @@ MAX_SAMPLES = 5_000_000
 RENDER_SECONDS = 60
 
 
+class Refused(ValueError):
+    """A message written for the user. No other error text is answered."""
+
+
 class OutputLimit(ValueError):
     """The graph or bundle exceeds the comparison budget."""
 
@@ -95,9 +100,16 @@ class Canceled(Exception):
     """The client is no longer waiting for the comparison."""
 
 
+TOO_SLOW = "Rendering exceeded 60 seconds"
+
+
 def check_cancel(cancel):
-    if cancel is not None and cancel.is_set():
-        raise Canceled
+    """Stop a job that nobody waits for, or that is past its deadline."""
+    if cancel is not None:
+        if cancel.is_set():
+            raise Canceled
+        if cancel.seconds_left() <= 0:
+            raise RenderUnavailable(TOO_SLOW)
 
 
 @dataclass(frozen=True)
@@ -121,6 +133,16 @@ class RenderJob:
         self._lock = threading.Lock()
         self._canceled = threading.Event()
         self._worker = None
+        self._deadline = None
+
+    def start(self):
+        """One deadline covers reading, processing, drawing and packing."""
+        self._deadline = time.monotonic() + RENDER_SECONDS
+
+    def seconds_left(self):
+        if self._deadline is None:
+            return RENDER_SECONDS
+        return self._deadline - time.monotonic()
 
     def is_set(self):
         return self._canceled.is_set()
@@ -151,13 +173,14 @@ def run_renderer(payload, cancel):
         if cancel:
             cancel.attach(child)
         try:
-            data, _ = child.communicate(payload, timeout=RENDER_SECONDS)
+            left = cancel.seconds_left() if cancel else RENDER_SECONDS
+            data, _ = child.communicate(payload, timeout=max(0, left))
             check_cancel(cancel)
             if child.returncode:
                 raise RenderUnavailable("Figure renderer unavailable")
             return data
         except subprocess.TimeoutExpired as exc:
-            raise RenderUnavailable("Rendering exceeded 60 seconds") from exc
+            raise RenderUnavailable(TOO_SLOW) from exc
         finally:
             if cancel:
                 cancel.attach(None)
@@ -211,7 +234,7 @@ def render(
             error = json.loads(raw)
             if error.get("limit"):
                 raise OutputLimit(error["error"])
-            raise ValueError(error["error"])
+            raise Refused(error["error"])
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             result = json.loads(archive.read("result.json"))
             display = Display.model_validate(result["display"])
@@ -270,6 +293,17 @@ def curve_sha256(x, y, model):
     return hasher.hexdigest()
 
 
+STEP_COLUMNS = ("despiked_y", "background_scaled", "after_background", "baseline")
+
+
+def columns_sha256(columns):
+    hasher = hashlib.sha256()
+    for values in columns:
+        hasher.update(bytes(value is not None for value in values))
+        hasher.update(np.asarray([v for v in values if v is not None], dtype="<f8").tobytes())
+    return hasher.hexdigest()
+
+
 def renamed_inputs(node, names):
     """The node with its contributors under their emitted IDs, in every place that names them."""
 
@@ -303,7 +337,7 @@ def ordered_nodes(rows):
     def visit(row):
         if row.node.id in emitted:
             if emitted[row.node.id][0].result_digest != row.result_digest:
-                raise ValueError("Conflicting inputs share a comparison identifier")
+                raise Refused("Conflicting inputs share a comparison identifier")
             return row.node.id
         parents = {
             parent.node.id: visit(visible.get(parent.result_digest, parent))
@@ -362,15 +396,18 @@ def spectra_csv(rows, display, sink):
     nodes = []
     styles = {style.id: style for style in display.rows}
     for row, n in ordered_nodes(rows):
-
-        def column(key, index, value=None):
-            return decimal(row.columns[key][index] if key in row.columns else value)
-
         style = styles.get(n.id)
         missing = [None] * n.count
+        source = row.columns.get("input_y", row.y)
         model = row.fit_columns.get("fit_y", missing)
         line = row.fit_columns.get("fit_line", missing)
         residual = row.fit_columns.get("residual", missing)
+        channels = row.channel_indices or missing
+        wavelength = row.wavelength or missing
+        wavenumber = row.wavenumber or missing
+        steps = [row.columns.get(name, missing) for name in STEP_COLUMNS]
+        bound = columns_sha256([channels, wavelength, wavenumber, *steps, line, model, residual])
+        n = n.model_copy(update={"columns_sha256": bound})
         if style:
             plotted = [y * style.scale + style.offset for y in row.y]
             plotted_model = [
@@ -385,18 +422,15 @@ def spectra_csv(rows, display, sink):
                     n.kind,
                     style.order if style else "",
                     j,
-                    row.channel_indices[j] if row.channel_indices else "",
+                    channels[j],
                     decimal(row.x[j]),
                     n.axis.unit,
-                    decimal(row.wavelength[j]) if row.wavelength else "",
-                    decimal(row.wavenumber[j]) if row.wavenumber else "",
+                    decimal(wavelength[j]),
+                    decimal(wavenumber[j]),
                     n.y_unit,
                     n.level,
-                    column("input_y", j, y),
-                    column("despiked_y", j),
-                    column("background_scaled", j),
-                    column("after_background", j),
-                    column("baseline", j),
+                    decimal(source[j]),
+                    *(decimal(values[j]) for values in steps),
                     decimal(y),
                     decimal(line[j]),
                     decimal(model[j]),

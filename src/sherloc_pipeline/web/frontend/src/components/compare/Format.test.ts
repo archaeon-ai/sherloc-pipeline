@@ -2,10 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
-import { contrastAgainstWhite, formatTicks, palette, styleOf } from '../../lib/compareFormat';
+import { contrastAgainstWhite, formatTicks, palette, rowLabels, styleOf } from '../../lib/compareFormat';
 import { pointSelection } from '../../lib/compareSelection';
 import {
-  addSelections, clearComparison, comparison, exportRequest, hasBounds, horizontalRange,
+  addSelections, clearComparison, comparison, exportRequest, hasBounds, horizontalRange, removeRow,
   moveRow, undoComparison, zoom,
 } from '../../lib/compareStore';
 import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
@@ -135,6 +135,69 @@ it('warns about repeated or low-contrast colors, invalid names, ranges, steps an
   expect(button('Apply')).toBeDisabled();
   await input('Y Max','0.9');
   expect(button('Apply')).toBeDisabled();
+});
+
+it('never changes another row name when a name is typed, before or after a reorder', async () => {
+  const scan = {id:'synthetic',target:'Synthetic A'} as ComparisonScan['scan'];
+  await addSelections([0,1].map(i => pointSelection(scan,i,'R1')),new AbortController().signal,
+    async r => ({ ...await resolve(r), label:'Synthetic rock A' }));
+  render(Compare);
+  const state = get(comparison);
+  const active = state.rows.find(r => r.request.row_id === state.activeId)!;
+  const other = state.rows.find(r => r !== active)!;
+  const kept = 'Synthetic rock A · ' + (other.paletteSlot+1);
+  const names = () => rowLabels(get(comparison).rows);
+  await fireEvent.click(button('Format'));
+  await input('Name',kept);
+  expect(button('Apply')).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Choose a unique name for each spectrum.');
+  await input('Name','Synthetic vein');
+  await fireEvent.click(button('Apply'));
+  expect(names()).toContain(kept);
+  expect(names()).toContain('Synthetic vein');
+  moveRow(active.request.row_id,state.rows.indexOf(active) ? -1 : 1);
+  expect(rowLabels(get(comparison).rows)).toContain(kept);
+  expect(names()).toContain('Synthetic vein');
+});
+
+it.each(['Synthetic rock A','Synthetic ' + 'rock '.repeat(29) + 'ABCDE'])(
+  'keeps names unique and the figure usable when rows are removed or added after typing one: %s', async label => {
+  const scan = {id:'synthetic',target:'Synthetic A'} as ComparisonScan['scan'];
+  const add = (points: number[], label: string) => addSelections(points.map(i => pointSelection(scan,i,'R1')),
+    new AbortController().signal, async r => ({ ...await resolve(r), label }));
+  await add([0,1],label);
+  await add([2],'Synthetic rock B');
+  const ids = get(comparison).rows.map(r => r.request.row_id);
+  const named = () => Object.fromEntries(rowLabels(get(comparison).rows).map((label,i) =>
+    [get(comparison).rows[i].request.row_id,label]));
+  comparison.update(state => ({...state,activeId:ids[2]}));
+  render(Compare);
+  await fireEvent.click(button('Format'));
+  await input('Name',label);
+  await fireEvent.click(button('Apply'));
+  const before = named();
+  expect(new Set(Object.values(before)).size).toBe(3);
+  removeRow(ids[1]);
+  expect(named()).toEqual({[ids[0]]:before[ids[0]],[ids[2]]:label});
+  await waitFor(() => expect(button('Export')).toBeEnabled());
+
+  comparison.update(state => ({...state,activeId:ids[2]}));
+  await waitFor(() => expect(button('Format')).toBeEnabled());
+  await fireEvent.click(button('Format'));
+  await input('Name','Synthetic rock C');
+  await fireEvent.click(button('Apply'));
+  // Giving up the typed name leaves the other row's name as it was.
+  expect(named()).toEqual({[ids[0]]:before[ids[0]],[ids[2]]:'Synthetic rock C'});
+  expect(exportRequest(get(comparison)).display.options?.styles?.[ids[0]]?.name).toBe(before[ids[0]]);
+  await fireEvent.click(button('Format'));
+  await input('Name',before[ids[0]]);
+  expect(button('Apply')).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Choose a unique name for each spectrum.');
+  await fireEvent.click(button('Cancel'));
+  await add([3],'Synthetic rock C');
+  expect(new Set(Object.values(named())).size).toBe(3);
+  expect(named()[ids[2]]).toBe('Synthetic rock C');
+  await waitFor(() => expect(button('Export')).toBeEnabled());
 });
 
 it('keeps the automatic ten-row order and palette attached through keyboard movement', async () => {

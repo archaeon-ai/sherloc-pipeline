@@ -42,6 +42,10 @@ INK = "#1E293B"
 MM_PER_PT = 25.4 / 72
 
 
+class FigureError(ValueError):
+    """A refusal written for the user. Other errors never leave the renderer."""
+
+
 def font_file(families):
     for face in families:
         try:
@@ -49,7 +53,7 @@ def font_file(families):
         except ValueError:
             continue
         return face, Path(file)
-    raise ValueError("No supported figure typeface is available")
+    raise FigureError("No supported figure typeface is available")
 
 
 def fallback_fonts(file, text):
@@ -58,7 +62,7 @@ def fallback_fonts(file, text):
         return {}
     fallback = Path(font_manager.findfont("DejaVu Sans", fallback_to_default=False))
     if missing - font_manager.get_font(fallback).get_charmap().keys():
-        raise ValueError("The figure typefaces cannot display every character in the labels")
+        raise FigureError("The figure typefaces cannot display every character in the labels")
     return {"DejaVu Sans": hashlib.sha256(fallback.read_bytes()).hexdigest()}
 
 
@@ -66,7 +70,7 @@ def bounds(defaults, options):
     low = defaults[0] if options["minimum"] is None else options["minimum"]
     high = defaults[1] if options["maximum"] is None else options["maximum"]
     if not math.isfinite(high - low) or not low < high:
-        raise ValueError("Choose finite, distinct axis limits")
+        raise FigureError("Choose finite, distinct axis limits")
     return [low, high]
 
 
@@ -77,7 +81,7 @@ def ticks(limits, step):
     first = math.ceil(low / interval)
     last = math.floor(high / interval)
     if last - first > 500:
-        raise ValueError("Too many ticks. Increase the interval.")
+        raise FigureError("Too many ticks. Increase the interval.")
     values = [i * interval for i in range(first, last + 1)]
     places = max(0, -interval.normalize().as_tuple().exponent)
     labels = [
@@ -86,20 +90,20 @@ def ticks(limits, step):
     ]
     result = [float(v) for v in values]
     if len(result) != len(set(result)):
-        raise ValueError("The axis interval is too small to distinguish adjacent values")
+        raise FigureError("The axis interval is too small to distinguish adjacent values")
     return result, labels
 
 
 def default_step(span, previous=None):
     raw = span / 6 if previous is None else previous
     if not math.isfinite(raw) or raw <= 0:
-        raise ValueError("Choose finite, distinct axis limits")
+        raise FigureError("Choose finite, distinct axis limits")
     power = 10.0 ** math.floor(math.log10(raw))
     for factor in (1, 2, 5, 10, 20):
         step = factor * power
         if math.isfinite(step) and (step >= raw if previous is None else step > raw):
             return step
-    raise ValueError("Choose a different axis interval")
+    raise FigureError("Choose a different axis interval")
 
 
 def axis(limits, label, unit, show, options, reverse=False, zoom=False):
@@ -131,7 +135,7 @@ def measure(curve, interval):
     """Measure the unique interior maximum above the two native endpoints."""
     x, y = curve["x"], curve["y"]
     lo, hi = interval
-    failure = ValueError(f"{curve['label']}: Choose one peak inside the interval.")
+    failure = FigureError(f"{curve['label']}: Choose one peak inside the interval.")
     indices = [i for i, value in enumerate(x) if lo <= value <= hi]
     if len(indices) < 3 or not lo < hi:
         raise failure
@@ -188,7 +192,7 @@ def display_factors(curves, settings):
         measured = measurements.get(key)
         scale = anchor / measured["height"] if measured else manual.get(key, 1.0)
         if not math.isfinite(scale) or scale <= 0:
-            raise ValueError("Display scale must be positive and finite")
+            raise FigureError("Display scale must be positive and finite")
         factors.append(
             dict(
                 scale=scale,
@@ -200,13 +204,24 @@ def display_factors(curves, settings):
     return factors
 
 
+def union(segments):
+    """The stretches that at least one segment covers, in order and apart from each other."""
+    merged = []
+    for a, b in sorted(segments):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
 def common_coverage(curves, limits):
     """Whether some stretch of the range lies within a continuous segment of every curve."""
     shared = [tuple(limits)]
     for c in curves:
         x = c["x"]
         starts = [0, *c["break_before"], len(x)]
-        segments = [(min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:])]
+        segments = union((min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:]))
         shared = [(max(a, c0), min(b, c1)) for a, b in shared for c0, c1 in segments]
         shared = [(a, b) for a, b in shared if a < b]
     return len(curves) < 2 or bool(shared)
@@ -219,20 +234,33 @@ def stack(curves, settings):
     factors = display_factors(curves, settings)
     warnings = []
     window = (276, 357) if curves[0]["x_unit"] == "nm" else (640, 4200)
-    limits = x_limits or [
+
+    def unusable(pair):
+        return pair[0] >= pair[1] or any(
+            not any(pair[0] <= x <= pair[1] for x in c["x"]) for c in curves
+        )
+
+    automatic_x = [
         max(window[0], *(min(c["x"]) for c in curves)),
         min(window[1], *(max(c["x"]) for c in curves)),
     ]
-    if limits[0] >= limits[1] or any(
-        not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves
-    ):
-        if x_limits:
-            raise ValueError("A spectrum has no samples in the current range. Reset axes.")
-        limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if unusable(automatic_x):
+        automatic_x = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if x_limits and unusable(x_limits):
+        raise FigureError("A spectrum has no samples in the current range. Reset axes.")
+    limits = x_limits or automatic_x
     options = settings["options"]
     limits = bounds(limits, options["x_axis"])
     if any(not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves):
-        raise ValueError("A spectrum has no samples in the current range. Reset axes.")
+        raise FigureError("A spectrum has no samples in the current range. Reset axes.")
+    ends = (options["x_axis"]["minimum"], options["x_axis"]["maximum"])
+    by_hand = bool(x_limits) or any(v is not None for v in ends)
+    if by_hand and any(
+        automatic_x[0] <= x <= automatic_x[1] and not limits[0] <= x <= limits[1]
+        for c in curves
+        for x in c["x"]
+    ):
+        warnings.append("Horizontal range cropped")
     if not common_coverage(curves, limits):
         warnings.append("No common coverage")
     spans = []
@@ -253,7 +281,7 @@ def stack(curves, settings):
         with np.errstate(over="ignore"):
             scaled = signal * factor["scale"]
         if not np.isfinite(scaled).all():
-            raise ValueError("Display scale produces a nonfinite intensity")
+            raise FigureError("Display scale produces a nonfinite intensity")
         values = scaled[visible]
         spans.append((float(values.min()), float(values.max())))
         totals.append((float(scaled.min()), float(scaled.max())))
@@ -265,7 +293,7 @@ def stack(curves, settings):
     for i, factor in enumerate(factors):
         adjusted = automatic[i] + factor["manual_offset"]
         if not all(math.isfinite(v + adjusted) for v in totals[i]):
-            raise ValueError("Offset produces a nonfinite intensity")
+            raise FigureError("Offset produces a nonfinite intensity")
         applied = 0.0 if overlay else adjusted
         factor.update(auto_offset=automatic[i], offset=applied)
         placed.append((spans[i][0] + applied, spans[i][1] + applied))
@@ -276,7 +304,7 @@ def stack(curves, settings):
     vertical = bounds([lo - pad, hi + pad], options["y_axis"])
     for c, (a, b), factor in zip(curves, placed, factors, strict=True):
         if b < vertical[0] or a > vertical[1]:
-            raise ValueError(f"{c['label']}: No samples in the current intensity range")
+            raise FigureError(f"{c['label']}: No samples in the current intensity range")
         if a < vertical[0] or b > vertical[1]:
             warnings.append(f"{c['label']}: Intensity cropped")
             if c.get("fit_y") is not None:
@@ -296,8 +324,15 @@ def line_styles(curves, factors, settings, warnings):
     """Keep each automatic slot stable after reordering and inside an overlay."""
     overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    names = [(overrides.get(c["id"], {}).get("name") or c["label"]).strip() for c in curves]
-    counts = Counter(names)
+    # An automatic name takes the slot number when its label is repeated or a typed name
+    # already uses it. The page refuses to type the name another row has.
+    automatic = [c["label"].strip() for c in curves]
+    counts = Counter(automatic)
+    typed = {(overrides.get(c["id"], {}).get("name") or "").strip() for c in curves}
+    names = [
+        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 or label in typed else label
+        for c, label in zip(curves, automatic, strict=True)
+    ]
     seen = set()
     rows = []
     for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
@@ -305,10 +340,7 @@ def line_styles(curves, factors, settings, warnings):
         slot = curve["palette_slot"]
         block, position = divmod(slot, len(COLORS))
         pattern = (block + position if overlay else block) % len(PATTERNS)
-        if counts[name] > 1:
-            if choice.get("name"):
-                raise ValueError("Choose a unique name for each spectrum")
-            name += f" · {slot + 1}"
+        name = (choice.get("name") or name).strip()
         color = (choice.get("color") or COLORS[position]).upper()
         line = choice.get("line") or PATTERNS[pattern]
         if 1.05 / (relative_luminance(color) + 0.05) < 3:
@@ -332,7 +364,7 @@ def line_styles(curves, factors, settings, warnings):
             )
         )
     if len({s["label"] for s in rows}) != len(rows):
-        raise ValueError("Choose a unique name for each spectrum")
+        raise FigureError("Choose a unique name for each spectrum")
     if overlay and len(curves) > 20:
         warnings.append("More than 20 spectra. Consider Stack.")
     return rows
@@ -392,7 +424,7 @@ def wrap_label(text, width, available):
         current = ""
         for word in paragraph.split():
             if width(word) > available:
-                raise ValueError(
+                raise FigureError(
                     "Legend name exceeds the page width. Use a shorter name or a wider page."
                 )
             joined = (current + " " + word).strip()
@@ -444,23 +476,39 @@ def legend_lines(groups, position, page_width, size, width):
     )
 
 
-def fit_ticks(spec, choice, length, size, width, horizontal):
-    if not spec["show_numbers"] or len(spec["ticks"]) < 2:
+def fit_ticks(spec, choice, length, size, width, horizontal, grid, stroke_pt):
+    numbered = spec["show_numbers"]
+    if not (numbered or spec["show_ticks"] or grid) or len(spec["ticks"]) < 2:
         return False
-    extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
-    needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    if numbered:
+        extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
+        needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    else:
+        # Centers of bare marks or grid lines stay two stroke widths apart.
+        needed = 2 * stroke_pt * MM_PER_PT
     spacing = length * spec["step"] / (spec["limits"][1] - spec["limits"][0])
     if spacing >= needed:
         return False
     if choice["interval"] is not None:
-        raise ValueError("Tick labels overlap. Increase the interval or page size.")
+        kind = "labels" if numbered else "marks"
+        raise FigureError(f"Tick {kind} overlap. Increase the interval or page size.")
     spec["step"] = default_step(spec["limits"][1] - spec["limits"][0], spec["step"])
     spec["ticks"], spec["numbers"] = ticks(spec["limits"], spec["step"])
     return True
 
 
 def fit_page(
-    options, page_width, text_pt, width, axes, legend, numbered, annotation, count, overlay
+    options,
+    page_width,
+    text_pt,
+    width,
+    axes,
+    legend,
+    numbered,
+    annotation,
+    count,
+    overlay,
+    stroke_pt,
 ):
     em = MM_PER_PT * text_pt
     pitch = legend["line_pitch_mm"]
@@ -473,7 +521,7 @@ def fit_page(
     )
     height = options["page"]["height_mm"] or default_height
     if height > 360:
-        raise ValueError("Figure exceeds 360 mm. Select fewer spectra or shorten the key.")
+        raise FigureError("Figure exceeds 360 mm. Select fewer spectra or shorten the key.")
     if right_key:
         legend["bottom_mm"] = (height - key_height) / 2
     elif above:
@@ -502,19 +550,21 @@ def fit_page(
         top = 2 + em * 0.6 + (key_height if above else 0) + (pitch if annotation else 0)
         available_w, available_h = page_width - left - right, height - bottom - top
         if min(available_w, available_h) < 12 or legend["bottom_mm"] < 1:
-            raise ValueError(
+            raise FigureError(
                 "Insufficient space for the plot. Increase page size or shorten the key."
             )
-        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True):
+        grid = options["grid"]
+        x_grid, y_grid = grid in ("x", "both"), grid in ("y", "both")
+        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True, x_grid, stroke_pt):
             continue
-        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False):
+        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False, y_grid, stroke_pt):
             continue
         if width(x["label"]) > available_w:
-            raise ValueError("X label exceeds the plot width")
+            raise FigureError("X label exceeds the plot width")
         if width(y["label"]) > available_h + 2:
-            raise ValueError("Y label exceeds the plot height")
+            raise FigureError("Y label exceeds the plot height")
         return height, [left, bottom, right, top]
-    raise ValueError("Tick labels overlap. Increase the page size.")
+    raise FigureError("Tick labels overlap. Increase the page size.")
 
 
 def layout(curves, settings):
@@ -528,7 +578,7 @@ def layout(curves, settings):
     xunit = curves[0]["x_unit"]
     nm = xunit == "nm"
     if nm and options["reverse_x"]:
-        raise ValueError("Reverse X is available only for Raman shift")
+        raise FigureError("Reverse X is available only for Raman shift")
     xo, yo = options["x_axis"], options["y_axis"]
     horizontal = xo["title"] or ("Wavelength" if nm else "Raman shift")
     x_label = horizontal + (" (nm)" if nm else " (cm⁻¹)")
@@ -550,8 +600,14 @@ def layout(curves, settings):
         curves, rows, xlim, {**options, "mode": settings["mode"]}, warnings
     )
     labels = "".join(text for group in groups for _, text in group).replace("\n", "")
-    synthetic = any(c.get("synthetic") for c in curves)
-    annotation = "Synthetic sample" if synthetic and "synthetic" not in labels.lower() else None
+    # Only an automatic name shown in the key can stand in for the annotation.
+    disclosed = options["legend_position"] != "off" and content != "numbers"
+    annotation = None
+    for c, row in zip(curves, rows, strict=True):
+        typed = options["styles"].get(c["id"], {}).get("name")
+        named = disclosed and not typed and re.search(r"\bsynthetic\b", row["label"], re.IGNORECASE)
+        if c.get("synthetic") and not named:
+            annotation = "Synthetic sample"
     font, file = font_file(defaults["font_families"])
     fallback = fallback_fonts(file, labels + axes["x"]["label"] + axes["y"]["label"])
     font_metrics = {}
@@ -576,6 +632,7 @@ def layout(curves, settings):
         annotation,
         len(curves),
         overlay,
+        defaults["axes_width_pt"],
     )
     if numbered:
         plot_height = height - margins[1] - margins[3]
@@ -646,9 +703,9 @@ def verify_layout(fig):
             or box.x1 > fig.bbox.x1 + 0.1
             or box.y1 > fig.bbox.y1 + 0.1
         ):
-            raise ValueError("A label is clipped. Increase page size or shorten a label.")
+            raise FigureError("A label is clipped. Increase page size or shorten a label.")
         if any(box.overlaps(other) for other in boxes[:i]):
-            raise ValueError("The plot and key overlap. Increase page size or shorten a label.")
+            raise FigureError("The plot and key overlap. Increase page size or shorten a label.")
 
 
 def draw(display, curves, *, dpi=None, pixels=None):
@@ -782,7 +839,7 @@ MAX_PIXELS = 64_000_000
 MAX_OUTPUT_BYTES = 256 * 1024 * 1024
 
 
-class SizeLimit(ValueError):
+class SizeLimit(FigureError):
     """The requested physical drawing exceeds an output bound."""
 
 
@@ -795,14 +852,14 @@ def output_sizes(page, outputs):
         pixels = None
         if kind in ("png", "tiff"):
             if type(dpi) is not int or not 72 <= dpi <= 1200:
-                raise ValueError("Raster density must be an integer from 72 to 1200 dpi")
+                raise FigureError("Raster density must be an integer from 72 to 1200 dpi")
             pixels = [math.floor(length * dpi / 25.4 + 0.5) for length in (w, h)]
             if math.prod(pixels) > MAX_PIXELS:
                 raise SizeLimit(
                     f"{kind.upper()} exceeds 64 megapixels. Reduce the page size or density."
                 )
         elif kind not in ("svg", "pdf", "eps") or dpi is not None:
-            raise ValueError("Invalid vector format or density")
+            raise FigureError("Invalid vector format or density")
         specs.append(
             dict(
                 filename="figure." + kind,
@@ -814,7 +871,7 @@ def output_sizes(page, outputs):
             )
         )
     if not specs or len({item["format"] for item in specs}) != len(specs):
-        raise ValueError("Choose at least one format and select each only once")
+        raise FigureError("Choose at least one format and select each only once")
     return specs
 
 
@@ -862,7 +919,7 @@ def raster_bytes(image, kind, dpi):
             or kind == "tiff"
             and (check.tag_v2[259] != 5 or check.tag_v2[296] != 2)
         ):
-            raise ValueError(f"{kind.upper()} size or density differs from the requested figure")
+            raise FigureError(f"{kind.upper()} size or density differs from the requested figure")
     return data
 
 
@@ -893,7 +950,7 @@ def figure_files(display, curves, specs, *, include_preview=False):
                         try:
                             with rgb_page(raster) as image:
                                 if list(image.size) != spec["pixels"]:
-                                    raise ValueError(
+                                    raise FigureError(
                                         "Raster dimensions differ from the requested size"
                                     )
                                 data = raster_bytes(image, kind, dpi)
@@ -901,7 +958,7 @@ def figure_files(display, curves, specs, *, include_preview=False):
                             raster.clear()
                             del raster
                 except (OSError, RuntimeError, ValueError, OverflowError) as exc:
-                    raise ValueError(f"{kind.upper()} could not be drawn at this size") from exc
+                    raise FigureError(f"{kind.upper()} could not be drawn at this size") from exc
                 yield spec["filename"], data
         finally:
             fig.clear()
@@ -933,7 +990,7 @@ def worker():
     """Return generated bytes over the child pipe. No output path is accepted."""
     try:
         result = render(**json.load(sys.stdin))
-    except ValueError as exc:
+    except FigureError as exc:
         json.dump({"error": str(exc), "limit": isinstance(exc, SizeLimit)}, sys.stdout)
         return
     with zipfile.ZipFile(sys.stdout.buffer, "w") as archive:
@@ -949,6 +1006,11 @@ CSV_FIELDS = (
     "node_id,kind,trace_order,index,channel,x,x_unit,wavelength_nm,raman_shift_cm_1,"
     "y_unit,level,input_y,despiked_y,background_scaled,after_background,baseline,y,"
     "fit_line,fit_y,residual,scale,offset,plot_y,plot_fit_y,schema_version"
+).split(",")
+# No other digest covers these; the document records one over all of them for each node.
+BOUND_COLUMNS = (
+    "channel,wavelength_nm,raman_shift_cm_1,despiked_y,background_scaled,after_background,"
+    "baseline,fit_line,fit_y,residual"
 ).split(",")
 
 
@@ -1070,25 +1132,22 @@ def check_document(doc):
     config = doc["configuration"]
     for kind in ("source_digests", "result_digests"):
         require(set(config[kind]) == set(order), "Missing source or result fingerprint")
-    # Early SVG-only documents do not contain a raster proof.
-    if "preview_sha256" in config or "font_metrics" in page:
-        require(set(config["native_digests"]) == set(order), "Missing native fingerprint")
-        require(
-            config["nodes_sha256"] == canonical_digest(nodes),
-            "Changed graph or processing evidence",
-        )
-        expected = canonical_digest(
-            {
-                "actor": account,
-                "revision": config["proof_revision"],
-                "results": [config["result_digests"][key] for key in order],
-                "display": display,
-                "renderer": software,
-                "outputs": doc["outputs"],
-                "preview_sha256": config["preview_sha256"],
-            }
-        )
-        require(expected == config["proof_digest"], "Changed proof settings or results")
+    require(set(config["native_digests"]) == set(order), "Missing native fingerprint")
+    require(
+        config["nodes_sha256"] == canonical_digest(nodes), "Changed graph or processing evidence"
+    )
+    expected = canonical_digest(
+        {
+            "actor": account,
+            "revision": config["proof_revision"],
+            "results": [config["result_digests"][key] for key in order],
+            "display": display,
+            "renderer": software,
+            "outputs": doc["outputs"],
+            "preview_sha256": config["preview_sha256"],
+        }
+    )
+    require(expected == config["proof_digest"], "Changed proof settings or results")
 
 
 def read_node(reader, node, style):
@@ -1121,6 +1180,13 @@ def read_node(reader, node, style):
     def present(name):
         return any(r[name] for r in records)
 
+    bound = hashlib.sha256()
+    for name in BOUND_COLUMNS:
+        values = column(name, True)
+        valid = np.isfinite(values)
+        bound.update(valid.astype("u1").tobytes() + array_bytes(values[valid]))
+    require(bound.hexdigest() == node["columns_sha256"], f"{key}: column digest")
+
     x = column("x")
     axis = node["axis"]
     require(axis["unit"] in ("cm-1", "nm"), "Unsupported coordinate")
@@ -1129,9 +1195,6 @@ def read_node(reader, node, style):
         column("wavelength_nm" if axis["unit"] == "nm" else "raman_shift_cm_1"),
         "Primary coordinate",
     )
-    for name in ("wavelength_nm", "raman_shift_cm_1"):
-        if present(name):
-            column(name)
     check_values([x.min(), x.max()], axis["range"], f"{key}: axis limits")
     require(
         hashlib.sha256(array_bytes(x)).hexdigest() == axis["x_sha256_le_f64"], f"{key}: x digest"
@@ -1338,6 +1401,17 @@ def verify_svg(data, display, curves):
     )
     lo, hi = display["axes"]["x"]["limits"]
     low, high = display["axes"]["y"]["limits"]
+
+    def inside(points):
+        # The file holds six decimals. Both sides are judged at that precision.
+        px, py = np.round(points, 6).T
+        return (
+            (px >= left - 1e-6)
+            & (px <= w - right + 1e-6)
+            & (py >= top - 1e-6)
+            & (py <= h - bottom + 1e-6)
+        )
+
     for name, c in curves.items():
         x = np.asarray(c["x"])
         dx = (hi - x if display["axes"]["x"]["direction"] == "decreasing" else x - lo) / (hi - lo)
@@ -1351,20 +1425,14 @@ def verify_svg(data, display, curves):
             coordinates = np.asarray(
                 re.findall(r"[ML]\s*([-+.eE0-9]+)\s+([-+.eE0-9]+)", path.get("d", "")), dtype=float
             ).reshape((-1, 2))
-            cx, cy = coordinates.T
-            actual = coordinates[
-                (cx >= left - 1e-6)
-                & (cx <= w - right + 1e-6)
-                & (cy >= top - 1e-6)
-                & (cy <= h - bottom + 1e-6)
-            ]
+            actual = coordinates[inside(coordinates)]
             projected = np.column_stack(
                 [
                     left + dx * (w - left - right),
                     top + (high - y) / (high - low) * (h - top - bottom),
                 ]
             )
-            expected = projected[(lo <= x) & (x <= hi) & (low <= y) & (y <= high)]
+            expected = projected[inside(projected)]
             require(
                 actual.shape == expected.shape and np.allclose(actual, expected, rtol=0, atol=1e-6),
                 f"{ident}: serialized SVG coordinates differ",

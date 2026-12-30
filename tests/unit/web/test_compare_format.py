@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import pytest
 from pydantic import ValidationError
 
-from sherloc_pipeline.models.comparison import ARTWORK, Comparison, Display
+from sherloc_pipeline.models.comparison import ARTWORK, Comparison, Display, FigureOptions
 from sherloc_pipeline.visualization.comparison import (
     COLORS,
     layout,
@@ -132,7 +132,7 @@ def test_manual_labels_are_plain_text_and_order_and_identity_are_independent():
         assert any("$A$ <fit> & value" in text for text in svg.itertext())
         assert rows[0]["label"] == "Synthetic rock A · 9000 · p0"
     with pytest.raises(ValueError, match="unique"):
-        figure(rows, styles={"a": {"name": rows[1]["label"]}})
+        figure(rows, styles={"a": {"name": rows[1]["label"] + " · 2"}})
     with pytest.raises(ValueError, match="unique"):
         figure(rows, styles={"a": {"name": "same"}, "b": {"name": "same"}})
 
@@ -291,3 +291,108 @@ async def test_actual_request_records_choices_auto_results_and_unaltered_inputs(
         assert [float(s["x"]) for s in points] == original["x"]
         assert [float(s["y"]) for s in points] == original["y"]
         assert original["result_digest"] == doc.configuration["result_digests"][key]
+
+
+@pytest.mark.parametrize(
+    "options,annotated",
+    [
+        ({}, False),
+        ({"styles": {"a": {"name": "Photosynthetic pigment"}}}, True),
+        ({"styles": {"a": {"name": "Synthetic pigment"}}}, True),
+        ({"legend_position": "off"}, True),
+        ({"legend_content": "numbers"}, True),
+    ],
+)
+def test_only_automatic_names_in_a_visible_key_disclose_invented_data(options, annotated):
+    d, svg = figure(sources(1), **options)
+    assert d.annotation == ("Synthetic sample" if annotated else None)
+    assert ("Synthetic sample" in list(svg.itertext())) == annotated
+
+
+def test_an_automatic_name_must_carry_synthetic_as_a_word():
+    curves = sources(1)
+    curves[0]["label"] = "Photosynthetic pigment"
+    d, _ = figure(curves)
+    assert d.annotation == "Synthetic sample"
+
+
+def test_typing_a_name_never_changes_another_row_name():
+    curves = sources(2)
+    for c in curves:
+        c["label"] = "Synthetic rock A"
+    for ordered in (curves, curves[::-1]):
+        d = layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic vein"}}}))
+        names = {r["id"]: r["label"] for r in d["rows"]}
+        assert names == {"a": "Synthetic vein", "b": "Synthetic rock A · 2"}
+        with pytest.raises(ValueError, match="unique"):
+            layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic rock A · 2"}}}))
+
+
+@pytest.mark.parametrize("rock", ["Synthetic rock A", "Synthetic " + "rock " * 29 + "ABCDE"])
+def test_names_stay_unique_when_a_repeated_row_goes_or_comes(rock):
+    curves = sources(3)
+    for c in curves[:2]:
+        c["label"] = rock
+    config = settings(options={"styles": {"c": {"name": rock}}})
+    for rows in (curves, [curves[0], curves[2]]):
+        names = {r["id"]: r["label"] for r in layout(rows, config)["rows"]}
+        assert names["a"] == rock + " · 1" and names["c"] == rock
+    # Once the typed name is given up, the page sends the name the other row keeps.
+    config["options"]["styles"] = {"a": {"name": names["a"]}, "c": {"name": "Synthetic rock C"}}
+    FigureOptions.model_validate({"styles": config["options"]["styles"]})
+    kept = {r["id"]: r["label"] for r in layout([curves[0], curves[2]], config)["rows"]}
+    assert kept == {"a": names["a"], "c": "Synthetic rock C"}
+
+
+DENSE = {
+    "x": {"minimum": 700, "maximum": 706, "interval": 0.012},
+    "y": {"minimum": -5, "maximum": 30, "interval": 0.07},
+}
+
+
+@pytest.mark.parametrize("dim", ["x", "y"])
+@pytest.mark.parametrize("marks,grid", [(True, False), (False, True), (False, False)])
+def test_marks_and_grid_lines_without_numbers_must_stay_apart(dim, marks, grid):
+    options = {
+        "x_axis": {"numbers": False, "ticks": False},
+        "y_axis": {"numbers": False, "ticks": False},
+        "grid": dim if grid else "off",
+        "page": {"preset": "alternate_one"},
+    }
+    options[dim + "_axis"].update(DENSE[dim], ticks=marks)
+    if not marks and not grid:
+        figure(sources(1), **options)
+        return
+    with pytest.raises(ValueError, match="Tick marks overlap. Increase the interval or page size."):
+        figure(sources(1), **options)
+
+
+def test_an_automatic_interval_grows_until_unnumbered_marks_are_apart():
+    request = settings(options={"x_axis": {"numbers": False}, "page": {"preset": "alternate_one"}})
+    normal = layout(sources(1), request)["axes"]["x"]
+    request["artwork"]["axes_width_pt"] = 12
+    wide = layout(sources(1), request)["axes"]["x"]
+    assert wide["step"] > normal["step"]
+
+
+@pytest.mark.parametrize(
+    "options,x_limits",
+    [
+        ({"x_axis": {"minimum": 701}}, None),
+        ({"x_axis": {"maximum": 705}}, None),
+        ({"x_axis": {"minimum": 701, "maximum": 705}, "reverse_x": True}, None),
+        ({}, [701, 705]),
+    ],
+)
+def test_hand_chosen_horizontal_limits_that_drop_samples_are_reported_once(options, x_limits):
+    d = layout(sources(2), settings(options=options, x_limits=x_limits))
+    assert d["warnings"].count("Horizontal range cropped") == 1
+
+
+def test_automatic_window_and_complete_hand_limits_are_not_a_horizontal_crop():
+    curves = sources(1)
+    curves[0]["x"] = [600, 701, 702, 703, 704, 705, 706]
+    for request in (settings(), settings(x_limits=[640, 706])):
+        d = layout(curves, request)
+        assert d["axes"]["x"]["limits"][0] == 640
+        assert "Horizontal range cropped" not in d["warnings"]

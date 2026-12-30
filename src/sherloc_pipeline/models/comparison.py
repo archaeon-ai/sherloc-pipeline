@@ -119,6 +119,14 @@ class Node(Record):
         description="Null for inputs used only to calculate a visible row"
     )
     input_sha256_le_f64: SHA
+    columns_sha256: SHA | None = Field(
+        description=(
+            "SHA-256 over channel, wavelength_nm, raman_shift_cm_1, despiked_y, background_scaled, "
+            "after_background, baseline, fit_line, fit_y and residual in that order: one uint8 "
+            "validity flag per sample, then the defined values as little-endian float64, in "
+            "native order. Set in every written document."
+        )
+    )
 
 
 # The browser receives these settings with the analytical defaults. The renderer
@@ -151,7 +159,8 @@ def check_label(text):
 
 
 class RowStyle(Record):
-    name: Label | None = None
+    # Also holds a generated name, which can be longer than what the page lets a user type.
+    name: Annotated[str, Field(min_length=1, max_length=512)] | None = None
     color: Color | None = None
     line: Literal["solid", "longdash", "dot", "dashdot"] | None = None
     width_pt: float | None = Field(default=None, ge=0.3, le=3)
@@ -284,7 +293,7 @@ class Page(Record):
     text_pt: Pos
     font: str
     font_sha256: SHA
-    font_metrics: Provenance = Field(default_factory=dict)
+    font_metrics: Provenance
     fallback_fonts: dict[str, SHA] = Field(default_factory=dict)
     ink: Color
     paper: Color
