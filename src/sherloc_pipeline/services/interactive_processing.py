@@ -81,7 +81,8 @@ def fit_evidence(response, fit_result, x, model, line):
     """Distinguish an actual computed curve from the fitter's placeholder arrays."""
     params = response.provenance.params_used.fitting
     domain = params.domain
-    lo, hi = params.wavenumber_range
+    # The fitters read the first two values and accept a longer list.
+    lo, hi = params.wavenumber_range[:2]
     indices = tuple(int(i) for i in np.flatnonzero((x >= lo) & (x <= hi)))
     warnings = tuple(getattr(fit_result, "warnings", ()) or ())
     check = response.hydration_batch_check
@@ -306,7 +307,13 @@ class InteractiveSteps:
 
         # Resolve scale factor: the scan's pulses per point relative to the
         # background's (preprocessing.background_subtraction.pulses_per_point).
-        background_ppp, fallback = background_exposure(config)
+        try:
+            background_ppp, fallback = background_exposure(config)
+        except OverflowError:
+            if body.scale == "auto":
+                raise
+            # A scale given in the request does not use the configured exposure.
+            background_ppp, fallback = None, False
         if body.scale == "auto":
             scale = body.scan_ppp / background_ppp
         else:
