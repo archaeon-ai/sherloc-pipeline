@@ -310,7 +310,9 @@ def group_row(
         detail = ", ".join(
             f"{m['scan_name']} (sol {m['sol']}): {m['shots_per_point']}" for m in evidence
         )
-        warnings.append(f"Shots per point · {detail}. {MIXED_SHOTS}")
+        exposure["warning"] = f"Shots per point · {detail}. {MIXED_SHOTS}"
+        exposure["assumption"] = MIXED_SHOTS
+        warnings.append(exposure["warning"])
         if robust:
             warnings.append(
                 "Per shot, each point counts once."

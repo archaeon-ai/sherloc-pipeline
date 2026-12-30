@@ -517,3 +517,33 @@ async def test_recorded_graph_cycles_and_missing_parents_fail_closed(api, databa
         with get_session_factory(database).begin() as session:
             session.get(ScanORM, synthetic_id(9010)).source_scan_ids = [synthetic_id(9999)]
         assert (await client.post(ROW, json=group_request())).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_public_archive_style_groups_never_inherit_a_shot_count(api, database):
+    wl, _ = calculate_loupe_wavelength_wavenumber(2148)
+    with get_session_factory(database).begin() as session:
+        for sol in (9000, 9001, 9002):
+            scan = session.get(ScanORM, synthetic_id(sol))
+            scan.data_source = "pds4"
+            scan.shots_per_point = None
+            scan.processing_applied = "laser_normalized"
+            for point in scan.scan_points:
+                point.photodiode_mean = None
+                for sp in point.spectra:
+                    sp.spectrum_type = "laser_normalized"
+                    sp.processing_level = "laser_normalized"
+                    sp.wavelength_source = "pds_embedded"
+                    sp.wavelengths = zlib.compress(wl.astype("f4").tobytes())
+    async with api(mode="public") as client:
+        body = group_request()
+        row = await result(client, body)
+        assert row["selection"]["stored_normalization"]
+        assert row["selection"]["exposure"]["reference_count"] is None
+        assert all(m["shots_per_point"] is None for m in row["selection"]["members"])
+        assert UNKNOWN_SHOTS in row["warnings"]
+        with get_session_factory(database).begin() as session:
+            session.get(ScanORM, synthetic_id(9001)).data_source = "loupe"
+        response = await client.post(ROW, json=body)
+        assert response.status_code == 403
+        assert "synthetic_detail" not in response.text
