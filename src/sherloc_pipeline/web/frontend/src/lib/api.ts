@@ -3,6 +3,10 @@
 // ============================================================
 
 import type {
+  ComparisonReference,
+  NativeReference,
+  ReferencePage,
+  ReferenceQuery,
   ScanListResponse,
   ScanDetailResponse,
   ScanPointsResponse,
@@ -30,7 +34,8 @@ import type {
 
 import type { ComparisonScan, ExportRequest, Proof, RowRequest, RowResult } from './compareTypes';
 import { bootstrapAuthReady, getSession } from './auth';
-import { clearSessionState, processingNotice, sessionGeneration, sessionRequests } from './stores';
+import { get } from 'svelte/store';
+import { appConfig, clearSessionState, processingNotice, sessionGeneration, sessionRequests } from './stores';
 import type { DisplayPoint, MapJobResults, VoronoiGeometry } from './types/map';
 import type { MapJobStatus } from './mapProgress';
 
@@ -690,4 +695,68 @@ export async function downloadComparison(body: ExportRequest, digest: string, si
     throw new ApiError(502,'incomplete_export','Incomplete comparison download.');
   }
   return file;
+}
+
+export function comparisonRelease(config: ConfigResponse | null) {
+  const id = config?.reference_release_id;
+  return config?.access_mode === 'internal' && config.tier === 'team'
+    && config.capabilities?.comparison === true && config.capabilities.references
+    && id && /^[a-f0-9]{64}$/.test(id) ? id : null;
+}
+
+function requireRelease(id: string) {
+  if (!id || comparisonRelease(get(appConfig)) !== id) throw new ApiError(404,'disabled','Library unavailable.');
+}
+
+function eligibleReference(item: ComparisonReference, release: string) {
+  const raman = item.modality === 'raman' && item.x_quantity === 'raman_shift' && item.x_unit === 'cm-1';
+  const nm = item.modality === 'fluorescence' && item.x_quantity === 'wavelength' && item.x_unit === 'nm';
+  return item.release_id === release && /^[a-f0-9]{64}$/.test(item.trace_revision_id)
+    && item.rights_status === 'known' && item.evidence?.numeric_export === true
+    && item.evidence.citation_export === true && item.evidence.saturated !== true
+    && (item.column_role === 'measurement' || item.column_role === 'source_mean')
+    && item.point_count > 0 && item.point_count <= 16384 && (raman || nm);
+}
+
+async function libraryRead<T>(release: string, path: string, signal: AbortSignal) {
+  requireRelease(release);
+  const generation = sessionGeneration;
+  await ensureAuthenticated(generation);
+  signal.throwIfAborted();
+  requireRelease(release);
+  const response = await fetchJson<T>('/references'+path,{ signal },generation);
+  signal.throwIfAborted();
+  requireRelease(release);
+  return response;
+}
+
+// One search reads at most this many pages without a permitted result.
+const EMPTY_PAGES = 20;
+
+export async function searchComparisonReferences(query: ReferenceQuery, signal: AbortSignal): Promise<ReferencePage> {
+  let cursor = query.cursor;
+  const seen = new Set<string>();
+  // The bounded catalog page can be empty after the permission check.
+  for (let read = 1; ; read++) {
+    if (cursor) seen.add(cursor);
+    const path = buildQuery({ ...query, comparison:1, cursor });
+    const page = await libraryRead<ReferencePage>(query.release_id,path,signal);
+    if (page.items.some(r => r.modality !== query.modality || !eligibleReference(r,query.release_id))
+        || (page.next_cursor && seen.has(page.next_cursor))) {
+      throw new ApiError(409,'changed','Reference release unavailable.');
+    }
+    if (page.items.length || !page.next_cursor || read === EMPTY_PAGES) return page;
+    cursor = page.next_cursor;
+  }
+}
+
+export async function getComparisonReference(release: string, id: string, signal: AbortSignal): Promise<NativeReference> {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new ApiError(404,'unavailable','Reference trace unavailable.');
+  const path = '/' + id + buildQuery({release_id:release,comparison:1});
+  const result = await libraryRead<NativeReference>(release,path,signal);
+  if (!eligibleReference(result,release) || result.trace_revision_id !== id ||
+    ![result.x,result.y].every(v => Array.isArray(v) && v.length === result.point_count && v.every(Number.isFinite))) {
+    throw new ApiError(409,'changed','Reference trace unavailable.');
+  }
+  return result;
 }

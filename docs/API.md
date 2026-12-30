@@ -896,6 +896,35 @@ node's unscaled `y` as little-endian binary64 values. An input with changed
 background subtraction can have the same native digest and a different signal
 digest. A fit alone cannot change either vector.
 
+### Laboratory metadata for Compare
+
+Comparison discovery uses the authenticated reference endpoints with the pinned
+`release_id` and `comparison=1`. It requires the internal team tier, Compare,
+a ready approved release, the matching serving policy and any configured
+allowlist. A release producer must also supply trace-specific numerical and
+citation export permissions. The existing view permission alone is insufficient.
+The comparison code supplies no production permissions or library importer.
+
+For `GET /api/references` include `modality=raman` or `modality=fluorescence`.
+Optional `q` matches a literal, case-insensitive sample name substring or an exact
+record, file, file and trace index, full source key or trace revision ID.
+`instrument` and `form` match whole values without regard to case.
+`role` accepts `measurement` or `source_mean`. Text filters are limited to
+160 printable characters. The default limit is 25 and the maximum is 100.
+Use `next_cursor` with the original query until it is null, including after an
+empty page. The cursor is specific to the release, policy, page size and filters.
+An empty page with a cursor means that its candidates may not be exported.
+The page in the browser reads at most 20 of them in a row before it hands over
+to **Next**.
+
+The comparison response projects the selected record, file and trace identities,
+sample, acquisition and processing evidence, native axis and intensity digests,
+units, citation, rights and available levels. Each result has an explicit
+physical axis. Unknown intensity or excitation units remain unset.
+`GET /api/references/{trace_revision_id}` with the same release and comparison
+flag reads the two native vectors through the verified loader. It preserves
+repeated coordinates. Permissions are checked before using a cached vector.
+
 ## See Also
 
 - [README.md](../README.md) - CLI usage and examples
