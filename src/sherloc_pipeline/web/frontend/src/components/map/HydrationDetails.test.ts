@@ -134,3 +134,14 @@ it('limits drawing to available point positions', () => {
   expect(ctx.lineWidth).toBeGreaterThanOrEqual(2);
   expect(ctx.globalAlpha).toBe(.65);
 });
+
+it('identifies the selected unscreened point in a partly screened scan', async () => {
+  const props = { layers: [layer()], points, selected: 35 };
+  const { rerender } = render(HydrationDetails, { props });
+  expect(screen.getByText(/Selected point · unscreened/)).toBeVisible();
+  await rerender({ ...props, selected: 46 });
+  expect(screen.queryByText(/Selected point · unscreened/)).toBeNull();
+  await rerender({ ...props, layers: [layer([results[2]])], selected: 12 });
+  expect(screen.getByText(/not screened for cosmic rays at 1 of 1/)).toBeVisible();
+  expect(screen.queryByText(/Selected point · unscreened/)).toBeNull();
+});

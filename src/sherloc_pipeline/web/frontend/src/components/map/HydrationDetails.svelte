@@ -22,6 +22,9 @@
       <p><span class="cross" aria-hidden="true">×</span> Not assessed or not measured</p>
     {/if}
     {#if result}
+      {#if result.screened === false && unscreened < values.length}
+        <p class="notice">Selected point · unscreened</p>
+      {/if}
       {#if result.status === 'not_assessed'}
         <p class="notice">O-H not assessed. {result.reason}.</p>
       {:else if result.status === 'not_measured'}
