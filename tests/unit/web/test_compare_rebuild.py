@@ -374,3 +374,18 @@ def test_native_channel_and_secondary_coordinate_are_bound_to_the_document(tmp_p
         with pytest.raises(ValueError):
             drawing.read_bundle(folder)
             pytest.fail(f"accepted: {name}", pytrace=False)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"x_limits": [700.0000001, 1250.0]},
+        {"x_limits": [700.0, 1249.9999999]},
+        {"options": {"y_axis": {"minimum": 0.1000000001}}},
+        {"options": {"y_axis": {"maximum": 0.2499999999}}},
+    ],
+    ids=["left", "right", "bottom", "top"],
+)
+def test_svg_rebuilds_with_a_sample_just_outside_an_axis_edge(tmp_path, capsys, settings):
+    drawing.rebuild(export_reference(tmp_path, "svg", **settings))
+    assert "Verified SVG coordinates" in capsys.readouterr().out

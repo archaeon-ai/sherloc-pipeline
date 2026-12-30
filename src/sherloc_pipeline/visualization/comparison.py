@@ -1334,6 +1334,17 @@ def verify_svg(data, display, curves):
     )
     lo, hi = display["axes"]["x"]["limits"]
     low, high = display["axes"]["y"]["limits"]
+
+    def inside(points):
+        # The file holds six decimals. Both sides are judged at that precision.
+        px, py = np.round(points, 6).T
+        return (
+            (px >= left - 1e-6)
+            & (px <= w - right + 1e-6)
+            & (py >= top - 1e-6)
+            & (py <= h - bottom + 1e-6)
+        )
+
     for name, c in curves.items():
         x = np.asarray(c["x"])
         dx = (hi - x if display["axes"]["x"]["direction"] == "decreasing" else x - lo) / (hi - lo)
@@ -1347,20 +1358,14 @@ def verify_svg(data, display, curves):
             coordinates = np.asarray(
                 re.findall(r"[ML]\s*([-+.eE0-9]+)\s+([-+.eE0-9]+)", path.get("d", "")), dtype=float
             ).reshape((-1, 2))
-            cx, cy = coordinates.T
-            actual = coordinates[
-                (cx >= left - 1e-6)
-                & (cx <= w - right + 1e-6)
-                & (cy >= top - 1e-6)
-                & (cy <= h - bottom + 1e-6)
-            ]
+            actual = coordinates[inside(coordinates)]
             projected = np.column_stack(
                 [
                     left + dx * (w - left - right),
                     top + (high - y) / (high - low) * (h - top - bottom),
                 ]
             )
-            expected = projected[(lo <= x) & (x <= hi) & (low <= y) & (y <= high)]
+            expected = projected[inside(projected)]
             require(
                 actual.shape == expected.shape and np.allclose(actual, expected, rtol=0, atol=1e-6),
                 f"{ident}: serialized SVG coordinates differ",
