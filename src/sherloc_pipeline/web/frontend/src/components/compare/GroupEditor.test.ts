@@ -119,6 +119,18 @@ it('waits for a group check, records membership review and edits the same row at
   expect(get(comparison).rows[0].request.source).toEqual(row.request.source);
 });
 
+it('leaves malformed point input behind when scans are combined', async () => {
+  render(Compare);
+  await fireEvent.click(await screen.findByLabelText('Select 3 scans'));
+  await waitFor(() => expect(screen.getByRole('button',{name:'Add 3'})).toBeEnabled());
+  await fireEvent.click(screen.getByText('synthetic_detail_1',{selector:'.scan span'}));
+  await fireEvent.input(await screen.findByLabelText('Points'),{target:{value:'5'}});
+  expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/);
+  await fireEvent.click(screen.getByLabelText('Average scans'));
+  await screen.findByText('Check membership.');
+  await waitFor(() => expect(screen.getByRole('button',{name:'Add 1'})).toBeEnabled());
+});
+
 it('a method edit invalidates a late group preview, and a failed member stays visible', async () => {
   let finish!: () => void;
   vi.mocked(api.resolveComparisonRow).mockImplementation(r => {

@@ -100,6 +100,7 @@
     if (combining) {
       cleaning = maskChoice(selectedScans);
       groupAverage = selectedScans[0]?.average ?? defaultAverage;
+      leaveScan();
       expanded = null;
       inspect(null);
     } else {
