@@ -752,8 +752,9 @@ absolute detector indices. `hydration_mask_v1` holds excluded channels
 for every screened point. `hydration_not_measured_v1` holds the union of
 the lost half-width intervals, the entire fit window if necessary, or
 an empty list for an assessed point with no missing intervals. A rising
-baseline removes the latter row. Each method replaces its own rows in a
-separate transaction. A stopped run can leave rows from different runs
+baseline removes the latter row. Each method replaces its own rows over
+the whole scan in a separate transaction, so a rerun with fewer points
+leaves no row at the points it omits. A stopped run can leave rows from different runs
 until a complete rerun. The methods record `outlier_min` and
 `band_channels_min`, respectively, in `tau`. Both record the SHA-256 of
 the JSON settings with sorted keys in `model_sha256`.

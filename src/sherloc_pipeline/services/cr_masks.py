@@ -76,6 +76,11 @@ class CRMaskService:
         the in-run mask set exactly. A hydration entry of None removes a
         previous row when the point was not assessed.
 
+        A hydration run replaces its method's rows over the whole scan, as
+        the fit replaces the scan's O-H peaks: rows at points the run left
+        out go in the same transaction. A machine method replaces only the
+        entries it carries.
+
         Args:
             sol: Sol number (e.g., "0921")
             target: Target name (e.g., "Amherst_Point")
@@ -157,6 +162,16 @@ class CRMaskService:
 
                 masks_inserted = 0
                 regions_skipped = 0
+
+                if method in HYDRATION_METHODS:
+                    parents = (
+                        session.query(SpectrumORM.id)
+                        .join(ScanPointORM, SpectrumORM.scan_point_id == ScanPointORM.id)
+                        .filter(ScanPointORM.scan_id == scan_orm.id)
+                    )
+                    session.query(CosmicRayMaskORM).filter(
+                        CosmicRayMaskORM.method == method, CosmicRayMaskORM.spectrum_id.in_(parents),
+                    ).delete(synchronize_session=False)
 
                 for point_key, region_masks in masks_by_point.items():
                     point_index = int(point_key)
