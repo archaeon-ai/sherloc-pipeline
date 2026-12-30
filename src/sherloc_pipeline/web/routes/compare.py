@@ -32,6 +32,7 @@ def require_comparison(request: Request) -> None:
 router = APIRouter(
     prefix="/api/compare", tags=["compare"], dependencies=[Depends(require_comparison)]
 )
+UNREADABLE = "Invalid native samples or metadata for this selection"
 OMITTED_SCAN_FIELDS = {"colorized_aci_available", "processing_error"}
 DISPLAY_FIELDS = {"x_aci_pixel", "y_aci_pixel", "x_aci_pixel_colorized", "y_aci_pixel_colorized"}
 
@@ -189,11 +190,14 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         else:
             result = resolve_average(request, body, scan, metadata)
     except HTTPException as exc:
+        # The shared loader answers 422 with the text of the underlying library error.
+        if exc.status_code == 422 and exc.__cause__ is not None:
+            raise HTTPException(422, UNREADABLE) from exc
         if exc.status_code == 400:
             raise HTTPException(422, exc.detail) from exc
         raise
     except ValueError as exc:
-        raise HTTPException(422, "Invalid native samples or metadata for this selection") from exc
+        raise HTTPException(422, UNREADABLE) from exc
     if body.expected_source_digest and body.expected_source_digest != result.source_digest:
         raise HTTPException(409, "Source changed. Refresh the selection.")
     return result

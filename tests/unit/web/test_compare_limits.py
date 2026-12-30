@@ -1,6 +1,8 @@
 """Who may download a comparison, how often, and what a disabled or failing one answers."""
 
+import asyncio
 import io
+import threading
 import zipfile
 import zlib
 
@@ -42,6 +44,21 @@ async def test_disabled_answers_404_before_sign_in_and_before_reading_a_body(api
             await client.get(DETAIL),
             await client.post(ROW, content=b"{not json"),
             await client.post(EXPORT, content=chunks()),
+        ):
+            assert response.status_code == 404
+            assert response.headers["Cache-Control"] == PRIVATE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["internal", "public"])
+async def test_disabled_answers_404_before_size_method_and_origin_checks(api, mode):
+    preflight = {"Origin": "https://example.com", "Access-Control-Request-Method": "POST"}
+    async with api(enabled=False, mode=mode) as client:
+        for response in (
+            await client.post(EXPORT, content=b"x" * (256 * 1024 + 1)),
+            await client.head(EXPORT),
+            await client.put(EXPORT),
+            await client.options(EXPORT, headers=preflight),
         ):
             assert response.status_code == 404
             assert response.headers["Cache-Control"] == PRIVATE
@@ -92,6 +109,33 @@ async def test_public_limit_counts_every_row_of_an_export(api, archive_scan):
 
 
 @pytest.mark.asyncio
+async def test_processing_and_comparison_share_one_public_budget(api, archive_scan):
+    async with api(mode="public") as client:
+        for _ in range(PUBLIC_PROCESS_RATE_LIMIT - 1):
+            assert (await client.post("/api/process/no-such-step")).status_code != 429
+        assert (await client.post(ROW, json=point_request())).status_code == 200
+        assert (await client.post(ROW, json=point_request())).status_code == 429
+        assert (await client.post("/api/process/no-such-step")).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_unreadable_stored_samples_give_no_processing_error(api, archive_scan, database):
+    async with api(mode="public") as client:
+        body, _ = await resolved_export(client, [point_request()])
+        with get_session_factory(database).begin() as session:
+            session.get(SpectrumORM, synthetic_id(9000, 0, "R1")).wavelengths = b"corrupt"
+        average = {**point_request(), "source": {
+            "kind": "scan", "id": SCAN, "average": {"method": "mean"}}}
+        for response in (
+            await client.post(ROW, json=point_request()),
+            await client.post(ROW, json=average),
+            await client.post(EXPORT, json=body),
+        ):
+            assert response.status_code == 422
+            assert response.json()["detail"] == "Invalid native samples or metadata for this selection"
+
+
+@pytest.mark.asyncio
 async def test_a_proof_of_one_account_does_not_release_a_download_to_another(api, monkeypatch):
     async with api() as client:
         body, _ = await resolved_export(client, [point_request()])
@@ -120,4 +164,30 @@ async def test_a_failed_figure_leaves_the_renderer_free(api, monkeypatch):
             patch.setattr(comparison_export, "render", fail)
             for _ in range(2):
                 assert (await client.post(EXPORT, json=body)).status_code == 503
+        assert (await client.post(EXPORT, json=body)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_one_figure_at_a_time(api, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    render = comparison_export.render
+
+    def held(*args, **kwargs):
+        started.set()
+        assert release.wait(30)
+        return render(*args, **kwargs)
+
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        with monkeypatch.context() as patch:
+            patch.setattr(comparison_export, "render", held)
+            first = asyncio.create_task(client.post(EXPORT, json=body))
+            try:
+                assert await asyncio.to_thread(started.wait, 30)
+                busy = await client.post(EXPORT, json=body)
+            finally:
+                release.set()
+            assert (await first).status_code == 200
+        assert busy.status_code == 429
+        assert busy.headers["Retry-After"] == "2"
         assert (await client.post(EXPORT, json=body)).status_code == 200
