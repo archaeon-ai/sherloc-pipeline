@@ -251,6 +251,10 @@
       bulk = null;
       return;
     }
+    if (pointError) {
+      leaveScan();
+      expanded = null;
+    }
     const query = { ...filters };
     const controller = new AbortController();
     collecting = controller;
