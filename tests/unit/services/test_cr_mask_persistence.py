@@ -425,3 +425,18 @@ class TestFailLoud:
             )
         with get_session(engine) as session:
             assert session.query(CosmicRayMaskORM).count() == 0
+
+
+def test_fluorescence_coverage_needs_a_despike_method(all_regions_db):
+    from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
+    from sherloc_pipeline.services.fluor_backfill import scans_with_masks
+
+    db_path, _ = all_regions_db
+    service = CRMaskService()
+    scan = dict(sol="0921", target="Test_Target", scan="detail_1", database_path=db_path)
+    for method in HYDRATION_METHODS:
+        service.persist_masks(despike_metadata={**_metadata(MASKS_R1_ONLY), "method": method}, **scan)
+    assert scans_with_masks(db_path) == scans_with_masks(db_path, 921) == []
+    service.persist_masks(despike_metadata=_metadata(MASKS_R1_ONLY), **scan)
+    assert len(scans_with_masks(db_path)) == len(scans_with_masks(db_path, 921)) == 1
+    assert not scans_with_masks(db_path, 922)

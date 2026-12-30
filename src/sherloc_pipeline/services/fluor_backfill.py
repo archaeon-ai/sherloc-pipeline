@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
+from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
+
 #: CLI subcommands that write the pipeline database.
 WRITER_COMMANDS = (
     "full-pipeline", "process-new", "ingest", "pds-ingest", "fit-fluor",
@@ -146,7 +148,7 @@ def copy_database(source: Path, dest: Path) -> None:
 
 
 def scans_with_masks(db_path: Path, sol: Optional[int] = None) -> List[Tuple[str, int, str, str]]:
-    """(scan id, sol, target, scan name) for scans that have stored masks."""
+    """(scan id, sol, target, scan name) for scans that have stored despike masks."""
     query = """
         SELECT DISTINCT sc.id, sc.sol_number, sc.target, sc.scan_name
         FROM cosmic_ray_masks m
@@ -154,10 +156,12 @@ def scans_with_masks(db_path: Path, sol: Optional[int] = None) -> List[Tuple[str
         JOIN scan_points sp ON sp.id = s.scan_point_id
         JOIN scans sc ON sc.id = sp.scan_id
     """
-    params: Sequence[Any] = ()
+    placeholders = ", ".join("?" for _ in HYDRATION_METHODS)
+    query += f" WHERE m.method NOT IN ({placeholders})"
+    params: Sequence[Any] = HYDRATION_METHODS
     if sol is not None:
-        query += " WHERE sc.sol_number = ?"
-        params = (sol,)
+        query += " AND sc.sol_number = ?"
+        params = (*params, sol)
     query += " ORDER BY sc.sol_number, sc.target, sc.scan_name"
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
         return [tuple(row) for row in conn.execute(query, params)]
