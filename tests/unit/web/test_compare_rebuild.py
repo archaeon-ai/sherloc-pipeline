@@ -149,6 +149,21 @@ def store_group(database):
                 store_axis(sp, shift, scan.shots_per_point * signal)
 
 
+def export_reference(folder, *formats, **settings):
+    """Write the two data files of one invented measurement, without a server."""
+    actor = Account(provider="dev", subject="synthetic-author", tier="team", synthetic=True)
+    rows = [synthetic_reference()]
+    display = DisplaySettings(active_id=rows[0].node.id, **settings).model_dump()
+    outputs = [{"format": f, "dpi": 150} if f == "png" else {"format": f} for f in formats]
+    proof = export.render(rows, 1, actor, display, outputs, True)
+    archive = export.bundle(rows, proof, actor, export.utc_now(), export.utc_now())
+    folder.mkdir(exist_ok=True)
+    with archive, zipfile.ZipFile(archive) as z:
+        for name in ("metadata.json", "spectra.csv"):
+            (folder / name).write_bytes(z.read(name))
+    return folder
+
+
 def run_local(folder):
     return subprocess.run(
         [sys.executable, "-I", "comparison.py"],
@@ -306,3 +321,23 @@ async def test_independent_columns_and_graph_detect_changed_values_and_metadata(
         json_path.write_text(json.dumps(changed))
         with pytest.raises((ValueError, KeyError)):
             drawing.read_bundle(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "removed",
+    [("preview_sha256",), ("font_metrics",), ("preview_sha256", "font_metrics")],
+)
+def test_proof_and_graph_digests_are_checked_without_the_optional_looking_fields(
+    tmp_path, removed
+):
+    folder = export_reference(tmp_path, "png", "svg")
+    drawing.read_bundle(folder)
+    doc = json.loads((folder / "metadata.json").read_text())
+    if "preview_sha256" in removed:
+        del doc["configuration"]["preview_sha256"]
+    if "font_metrics" in removed:
+        del doc["display"]["page"]["font_metrics"]
+    doc["account"]["subject"] = "synthetic-other"
+    (folder / "metadata.json").write_text(json.dumps(doc))
+    with pytest.raises((ValueError, KeyError)):
+        drawing.read_bundle(folder)

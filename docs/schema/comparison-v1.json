@@ -1392,6 +1392,7 @@
         "text_pt",
         "font",
         "font_sha256",
+        "font_metrics",
         "ink",
         "paper",
         "color_space"

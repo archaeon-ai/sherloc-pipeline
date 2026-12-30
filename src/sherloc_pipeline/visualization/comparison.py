@@ -1070,25 +1070,22 @@ def check_document(doc):
     config = doc["configuration"]
     for kind in ("source_digests", "result_digests"):
         require(set(config[kind]) == set(order), "Missing source or result fingerprint")
-    # Early SVG-only documents do not contain a raster proof.
-    if "preview_sha256" in config or "font_metrics" in page:
-        require(set(config["native_digests"]) == set(order), "Missing native fingerprint")
-        require(
-            config["nodes_sha256"] == canonical_digest(nodes),
-            "Changed graph or processing evidence",
-        )
-        expected = canonical_digest(
-            {
-                "actor": account,
-                "revision": config["proof_revision"],
-                "results": [config["result_digests"][key] for key in order],
-                "display": display,
-                "renderer": software,
-                "outputs": doc["outputs"],
-                "preview_sha256": config["preview_sha256"],
-            }
-        )
-        require(expected == config["proof_digest"], "Changed proof settings or results")
+    require(set(config["native_digests"]) == set(order), "Missing native fingerprint")
+    require(
+        config["nodes_sha256"] == canonical_digest(nodes), "Changed graph or processing evidence"
+    )
+    expected = canonical_digest(
+        {
+            "actor": account,
+            "revision": config["proof_revision"],
+            "results": [config["result_digests"][key] for key in order],
+            "display": display,
+            "renderer": software,
+            "outputs": doc["outputs"],
+            "preview_sha256": config["preview_sha256"],
+        }
+    )
+    require(expected == config["proof_digest"], "Changed proof settings or results")
 
 
 def read_node(reader, node, style):

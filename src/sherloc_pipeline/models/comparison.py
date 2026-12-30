@@ -284,7 +284,7 @@ class Page(Record):
     text_pt: Pos
     font: str
     font_sha256: SHA
-    font_metrics: Provenance = Field(default_factory=dict)
+    font_metrics: Provenance
     fallback_fonts: dict[str, SHA] = Field(default_factory=dict)
     ink: Color
     paper: Color
