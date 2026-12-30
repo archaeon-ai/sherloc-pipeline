@@ -41,6 +41,7 @@ def test_hydration_from_loupe_files(tmp_path, stub_detector_factory):
         assert sum(counts.values()) == 3 * POINTS
 
         _compare_workbench(conn, root, result.metadata["preprocessing"]["despike"]["hydration_mask"]["masks"])
+        _compare_map(conn, db)
 
 
 def _compare_workbench(conn, root, masks):
@@ -74,10 +75,46 @@ def _compare_workbench(conn, root, masks):
             (peak.center_cm1, peak.fwhm_cm1, peak.snr, peak.amplitude)
             for peak, band in zip(response.peaks, check.bands) if band.kept
         )
-        stored = conn.execute("""
-            SELECT f.center_cm1, f.fwhm_cm1, f.snr, f.amplitude FROM fitted_peaks f
-            JOIN spectra s ON s.id = f.spectrum_id JOIN scan_points p ON p.id = s.scan_point_id
-            WHERE f.fit_modality = 'hydration' AND p.point_index = ? ORDER BY f.center_cm1
-        """, (i,)).fetchall()
+        stored = _bands(conn, i)
         # The batch CSV writer and reader round the last binary digits.
         np.testing.assert_allclose(live, stored, atol=1e-12, rtol=1e-12, err_msg=f"point {i}")
+
+
+def _bands(conn, i):
+    return conn.execute("""
+        SELECT f.center_cm1, f.fwhm_cm1, f.snr, f.amplitude FROM fitted_peaks f
+        JOIN spectra s ON s.id = f.spectrum_id JOIN scan_points p ON p.id = s.scan_point_id
+        WHERE f.fit_modality = 'hydration' AND p.point_index = ? ORDER BY f.center_cm1
+    """, (i,)).fetchall()
+
+
+def _compare_map(conn, db):
+    import threading
+
+    from sherloc_pipeline.config import load_config
+    from sherloc_pipeline.database.connection import get_engine, get_session
+    from sherloc_pipeline.services.map_fitting import MapFitService
+
+    cfg = load_config()
+    service = MapFitService({"fitting": cfg.fitting, "preprocessing": cfg.preprocessing})
+    scan_id = conn.execute("SELECT id FROM scans").fetchone()[0]
+    results = []
+    engine = get_engine(db)
+    with get_session(engine) as session:
+        service.run_map_fit(session, scan_id, ["hydration"], None, {}, results.append,
+                            lambda *a: None, lambda *a: None, threading.Event())
+    engine.dispose()
+    assert len(results) == POINTS
+    for i, point in enumerate(results):
+        outcome = point.results["hydration"]
+        assert point.point_index == i and outcome.screened
+        stored = _bands(conn, i)
+        assert len(outcome.peaks) == len(stored)
+        expected = "measured" if any(b[2] >= 3 for b in stored) else "below_threshold"
+        assert outcome.status == {3: "not_measured", 4: "not_measured", 5: "not_assessed"}.get(i, expected)
+        if i in (3, 4, 5, 14):
+            assert outcome.reason
+        for actual, (center, width, snr, _) in zip(sorted(outcome.peaks, key=lambda p: p["center_cm1"]), stored):
+            assert abs(actual["center_cm1"] - center) <= 0.5
+            assert abs(actual["fwhm_cm1"] / width - 1) <= 0.02
+            assert abs(actual["snr"] / snr - 1) <= 0.02
