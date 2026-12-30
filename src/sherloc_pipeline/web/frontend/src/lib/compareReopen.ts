@@ -103,8 +103,8 @@ function scanResolver(choices: Map<string,string>, signal: AbortSignal) {
 function statusFor(saved: SavedRow, result: RowResult): NonNullable<ComparisonRow['opened']> {
   const same = saved.native != null ? result.native_digest === saved.native
     : result.input_digest === saved.input && result.axis.x_sha256_le_f64 === saved.axis;
-  const resultChanged = same && (saved.signal != null ? result.signal_digest !== saved.signal
-    : saved.prepared === result.source_digest && result.result_digest !== saved.result);
+  const resultChanged = saved.signal != null ? result.signal_digest !== saved.signal
+    : same && saved.prepared === result.source_digest && result.result_digest !== saved.result;
   return { status:same ? 'Unchanged' : 'Changed', resultChanged, fitNotRestored:saved.fitted };
 }
 

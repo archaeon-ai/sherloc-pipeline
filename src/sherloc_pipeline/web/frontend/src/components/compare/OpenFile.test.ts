@@ -328,3 +328,16 @@ it('gives every opened row a fresh local id and never sends an identifier of the
   await addSelections([pointSelection(scan,6)],new AbortController().signal,live);
   expect(get(comparison).rows.map(r => r.request.row_id)).toEqual(['r1','r2','r3']);
 });
+
+it('reports a changed result together with a changed source', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({...response(r),native_digest:other,signal_digest:other}));
+  render(OpenFile);
+  await read();
+  expect(await screen.findByText('Changed')).toBeVisible();
+  expect(screen.getByText('Result changed')).toBeVisible();
+  await fireEvent.click(screen.getByRole('checkbox'));
+  await fireEvent.click(button('Open'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+  expect(get(comparison).rows[0].opened).toMatchObject({status:'Changed',resultChanged:true});
+});
