@@ -2,7 +2,7 @@ import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from './a
 import { stack } from './compareDisplay';
 import { verifyReference } from './compareReferences';
 import type { SavedComparison, SavedRow, SavedSource, ScanIdentity } from './compareDocument';
-import { discardRefusedReference, type Comparison } from './compareStore';
+import { discardRefusedReference, refusalMark, refusedSince, type Comparison } from './compareStore';
 import type { ComparisonRow, ComparisonScan, RowRequest, RowResult } from './compareTypes';
 import { exactScans } from './scanLink';
 import type { ScanListItem } from './types';
@@ -120,6 +120,7 @@ export async function reviewComparison(
   saved: SavedComparison, choices: Map<string,string>, signal: AbortSignal, prior?: RowReview[],
 ): Promise<RowReview[]> {
   const lookup = scanResolver(choices, signal);
+  const mark = refusalMark();
   async function review(entry: SavedRow, previous?: ComparisonRow): Promise<RowReview> {
     try {
       signal.throwIfAborted();
@@ -165,7 +166,8 @@ export async function reviewComparison(
     results.push(...await Promise.all(saved.rows.slice(i,i+size).map((entry,j) => review(entry,prior?.[i+j]?.row))));
     i += size;
   }
-  return results;
+  return results.map((r): RowReview => r.row && refusedSince(mark,r.row.request.source)
+    ? { saved:r.saved, status:'No longer available' } : r);
 }
 
 export function needsConfirmation(review: RowReview) {

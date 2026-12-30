@@ -1,5 +1,5 @@
 import { get, writable } from 'svelte/store';
-import { referenceRefusal } from './api';
+import { ApiError, referenceRefusal } from './api';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
 import { batchSize, verifyReference } from './compareReferences';
@@ -61,17 +61,34 @@ export function discardUnavailableReference() {
   comparison.set({ ...empty(), referenceUnavailable:true });
 }
 
-// A refusal takes away every held copy it covers, undo entries included: one trace of a
-// release, a whole release, or the library. One that covers nothing held fails only its step.
-export function discardRefusedReference(
-  source: RowRequest['source'] | { kind:'reference'; release_id:string; trace_revision_id?:string }, cause: unknown,
-) {
+type AskedReference = { kind:'reference'; release_id:string; trace_revision_id?:string };
+type Refusal = AskedReference & { scope: NonNullable<ReturnType<typeof referenceRefusal>> };
+
+// Every refusal in the order of arrival. A step that reads references notes where the list
+// ends when it begins, so its results never bring back what was refused in the meantime.
+const refusals: Refusal[] = [];
+export const refusalMark = () => refusals.length;
+
+// One trace of a release, a whole release, or the library.
+function covers(refusal: Refusal, source: RowRequest['source']) {
+  return source.kind === 'reference' && (refusal.scope === 'library' || (source.release_id === refusal.release_id
+    && (refusal.scope === 'release' || source.trace_revision_id === refusal.trace_revision_id)));
+}
+
+export function refusedSince(mark: number, source: RowRequest['source']) {
+  return refusals.slice(mark).some(refusal => covers(refusal,source));
+}
+
+// A refusal takes away every held copy it covers, undo entries included.
+// One that covers nothing held fails only the steps that are reading it.
+export function discardRefusedReference(source: RowRequest['source'] | AskedReference, cause: unknown) {
   const scope = referenceRefusal(cause);
   if (source.kind !== 'reference' || !scope) return;
-  const held = [get(comparison), ...history].some(state => state.rows.some(({ request:{ source:own } }) =>
-    own.kind === 'reference' && (scope === 'library' || (own.release_id === source.release_id
-      && (scope === 'release' || own.trace_revision_id === source.trace_revision_id)))));
-  if (held) discardUnavailableReference();
+  const refusal: Refusal = { ...source, scope };
+  refusals.push(refusal);
+  if ([get(comparison), ...history].some(state => state.rows.some(r => covers(refusal,r.request.source)))) {
+    discardUnavailableReference();
+  }
 }
 
 export function checkReferenceRelease(release: string | null) {
@@ -146,6 +163,7 @@ export function removeRow(id: string) {
 async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: Resolver) {
   const results: RowResult[] = [];
   const generation = session;
+  const mark = refusalMark();
   for (let i = 0; i < requests.length; i += batchSize(requests,i)) {
     signal.throwIfAborted();
     if (generation !== session) return [];
@@ -166,6 +184,9 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
       if (reply.status === 'rejected') throw reply.reason;
       results.push(reply.value);
     }
+  }
+  if (requests.some(r => refusedSince(mark,r.source))) {
+    throw new ApiError(404,'unavailable','Reference trace unavailable.');
   }
   return results;
 }

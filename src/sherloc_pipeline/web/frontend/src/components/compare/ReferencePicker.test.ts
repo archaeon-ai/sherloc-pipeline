@@ -8,7 +8,7 @@ import { measure, nearest, stack } from '../../lib/compareDisplay';
 import { conciseWarnings, referenceRecipe, referenceSelection, referenceWarnings, sourceCredits } from '../../lib/compareReferences';
 import { pointSelection } from '../../lib/compareSelection';
 import {
-  addSelections, applyRecipe, canUndo, clearComparison, comparison,
+  addSelections, applyRecipe, canUndo, clearComparison, comparison, discardRefusedReference,
   exportRequest, processTargets, removeRow, setKeepOwn, undoComparison,
 } from '../../lib/compareStore';
 import OpenFile from './OpenFile.svelte';
@@ -287,6 +287,30 @@ it('drops the held references when a library search is refused',async () => {
   await waitFor(noArrays);
 });
 
+it('adds nothing when a library search is refused while Add still reads a scan',async () => {
+  render(Compare);
+  const dlg=within(screen.getByRole('dialog',{name:'Add spectra'}));
+  await fireEvent.click(await dlg.findByRole('button',{name:/synthetic_detail/}));
+  await fireEvent.click(await dlg.findByRole('button',{name:'Point 0'}));
+  await fireEvent.click(button('Library'));
+  await fireEvent.click(await dlg.findByRole('checkbox',{name:'Select Mineral A file-1:0'}));
+  let finish=() => {};
+  vi.mocked(api.resolveComparisonRow).mockClear().mockImplementation(async r => {
+    if (r.source.kind==='point') await new Promise<void>(done => { finish=done; });
+    return result(r);
+  });
+  // The changed filter starts its search a moment after Add has begun to read.
+  vi.mocked(api.searchComparisonReferences).mockRejectedValue(refused('Comparison references unavailable'));
+  await fireEvent.input(dlg.getByLabelText('Sample'),{target:{value:'Mineral'}});
+  await fireEvent.click(button('Add 2'));
+  await waitFor(()=>expect(api.resolveComparisonRow).toHaveBeenCalledTimes(2));
+  expect(await dlg.findByText('Unavailable')).toBeVisible();
+  finish();
+  expect(await dlg.findByText('Reference trace unavailable.')).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
+  expect(get(canUndo)).toBe(false);
+});
+
 it('acts on a refusal that arrived before Add was canceled',async () => {
   await addSelections([ref(0)],signal(),resolve);
   await addSelections([ref(1)],signal(),resolve);
@@ -355,6 +379,21 @@ const saved = (r:RowRequest):RowResult => ({
 } as unknown as RowResult);
 const open = (withPoint=false,from=release) => fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),
   {target:{files:[savedFile(withPoint,from)]}});
+
+it('opens no reference that was refused while the other spectra of the file were read',async () => {
+  let finish=() => {};
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r => {
+    if (r.source.kind==='point') await new Promise<void>(done => { finish=done; });
+    return saved(r);
+  });
+  render(OpenFile);
+  await open(true);
+  await waitFor(()=>expect(api.resolveComparisonRow).toHaveBeenCalledTimes(2));
+  discardRefusedReference({kind:'reference',release_id:release},refused('Comparison references unavailable'));
+  finish();
+  expect(await screen.findByText('No longer available')).toBeVisible();
+  expect(button('Open')).toBeDisabled();
+});
 
 it('keeps the comparison when a file asks for the same trace of another release',async () => {
   await addSelections([ref(0),ref(1)],signal(),resolve);
