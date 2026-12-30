@@ -50,6 +50,16 @@ it('adds nothing when the source of a selected row has changed since it was adde
   expect(get(comparison)).toBe(before);
 });
 
+it('adds nothing when a selected row now gives another result from the same source', async () => {
+  await addSelections([select(0)], signal, resolve);
+  const before = get(comparison);
+  const server = async (r: RowRequest) => ({
+    ...answer(r), result_digest: r.source.point_index === 0 ? 'changed' : 'd',
+  });
+  await expect(addSelections([select(0), select(1)], signal, server)).rejects.toThrow(/Result changed/);
+  expect(get(comparison)).toBe(before);
+});
+
 it('draws ten distinct slots, keeps styles with a moved row and restores the removed input', async () => {
   await addSelections(Array.from({ length: 10 }, (_,i) => select(i)), signal, resolve);
   expect(get(comparison).rows.map(r => r.paletteSlot)).toEqual([0,1,2,3,4,5,6,7,8,9]);

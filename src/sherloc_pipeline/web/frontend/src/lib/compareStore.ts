@@ -121,6 +121,10 @@ export async function addSelections(
     return results[i].source_digest !== digest || (inspected !== undefined && inspected !== digest);
   });
   if (changed) throw new Error('Source changed. Refresh the selection.');
+  // An average can change its omissions while its source digest stays the same.
+  if (kept.some((row, i) => results[i].result_digest !== row.result.result_digest)) {
+    throw new Error('Result changed. Refresh the selection.');
+  }
   const added = results.slice(checks.length);
   if (review && !review(added.map((result, i) => ({ item: additions[i], result })))) return false;
   const current = get(comparison);
