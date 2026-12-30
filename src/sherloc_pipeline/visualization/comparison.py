@@ -204,13 +204,24 @@ def display_factors(curves, settings):
     return factors
 
 
+def union(segments):
+    """The stretches that at least one segment covers, in order and apart from each other."""
+    merged = []
+    for a, b in sorted(segments):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
 def common_coverage(curves, limits):
     """Whether some stretch of the range lies within a continuous segment of every curve."""
     shared = [tuple(limits)]
     for c in curves:
         x = c["x"]
         starts = [0, *c["break_before"], len(x)]
-        segments = [(min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:])]
+        segments = union((min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:]))
         shared = [(max(a, c0), min(b, c1)) for a, b in shared for c0, c1 in segments]
         shared = [(a, b) for a, b in shared if a < b]
     return len(curves) < 2 or bool(shared)
@@ -223,20 +234,33 @@ def stack(curves, settings):
     factors = display_factors(curves, settings)
     warnings = []
     window = (276, 357) if curves[0]["x_unit"] == "nm" else (640, 4200)
-    limits = x_limits or [
+
+    def unusable(pair):
+        return pair[0] >= pair[1] or any(
+            not any(pair[0] <= x <= pair[1] for x in c["x"]) for c in curves
+        )
+
+    automatic_x = [
         max(window[0], *(min(c["x"]) for c in curves)),
         min(window[1], *(max(c["x"]) for c in curves)),
     ]
-    if limits[0] >= limits[1] or any(
-        not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves
-    ):
-        if x_limits:
-            raise FigureError("A spectrum has no samples in the current range. Reset axes.")
-        limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if unusable(automatic_x):
+        automatic_x = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if x_limits and unusable(x_limits):
+        raise FigureError("A spectrum has no samples in the current range. Reset axes.")
+    limits = x_limits or automatic_x
     options = settings["options"]
     limits = bounds(limits, options["x_axis"])
     if any(not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves):
         raise FigureError("A spectrum has no samples in the current range. Reset axes.")
+    ends = (options["x_axis"]["minimum"], options["x_axis"]["maximum"])
+    by_hand = bool(x_limits) or any(v is not None for v in ends)
+    if by_hand and any(
+        automatic_x[0] <= x <= automatic_x[1] and not limits[0] <= x <= limits[1]
+        for c in curves
+        for x in c["x"]
+    ):
+        warnings.append("Horizontal range cropped")
     if not common_coverage(curves, limits):
         warnings.append("No common coverage")
     spans = []
@@ -300,8 +324,15 @@ def line_styles(curves, factors, settings, warnings):
     """Keep each automatic slot stable after reordering and inside an overlay."""
     overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    names = [(overrides.get(c["id"], {}).get("name") or c["label"]).strip() for c in curves]
-    counts = Counter(names)
+    # An automatic name takes the slot number when its label is repeated or a typed name
+    # already uses it. The page refuses to type the name another row has.
+    automatic = [c["label"].strip() for c in curves]
+    counts = Counter(automatic)
+    typed = {(overrides.get(c["id"], {}).get("name") or "").strip() for c in curves}
+    names = [
+        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 or label in typed else label
+        for c, label in zip(curves, automatic, strict=True)
+    ]
     seen = set()
     rows = []
     for i, (curve, factor, name) in enumerate(zip(curves, factors, names, strict=True)):
@@ -309,10 +340,7 @@ def line_styles(curves, factors, settings, warnings):
         slot = curve["palette_slot"]
         block, position = divmod(slot, len(COLORS))
         pattern = (block + position if overlay else block) % len(PATTERNS)
-        if counts[name] > 1:
-            if choice.get("name"):
-                raise FigureError("Choose a unique name for each spectrum")
-            name += f" · {slot + 1}"
+        name = (choice.get("name") or name).strip()
         color = (choice.get("color") or COLORS[position]).upper()
         line = choice.get("line") or PATTERNS[pattern]
         if 1.05 / (relative_luminance(color) + 0.05) < 3:
@@ -448,23 +476,39 @@ def legend_lines(groups, position, page_width, size, width):
     )
 
 
-def fit_ticks(spec, choice, length, size, width, horizontal):
-    if not spec["show_numbers"] or len(spec["ticks"]) < 2:
+def fit_ticks(spec, choice, length, size, width, horizontal, grid, stroke_pt):
+    numbered = spec["show_numbers"]
+    if not (numbered or spec["show_ticks"] or grid) or len(spec["ticks"]) < 2:
         return False
-    extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
-    needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    if numbered:
+        extents = [width(t) if horizontal else MM_PER_PT * size for t in spec["numbers"]]
+        needed = max((a + b) / 2 for a, b in zip(extents, extents[1:])) + 1
+    else:
+        # Centers of bare marks or grid lines stay two stroke widths apart.
+        needed = 2 * stroke_pt * MM_PER_PT
     spacing = length * spec["step"] / (spec["limits"][1] - spec["limits"][0])
     if spacing >= needed:
         return False
     if choice["interval"] is not None:
-        raise FigureError("Tick labels overlap. Increase the interval or page size.")
+        kind = "labels" if numbered else "marks"
+        raise FigureError(f"Tick {kind} overlap. Increase the interval or page size.")
     spec["step"] = default_step(spec["limits"][1] - spec["limits"][0], spec["step"])
     spec["ticks"], spec["numbers"] = ticks(spec["limits"], spec["step"])
     return True
 
 
 def fit_page(
-    options, page_width, text_pt, width, axes, legend, numbered, annotation, count, overlay
+    options,
+    page_width,
+    text_pt,
+    width,
+    axes,
+    legend,
+    numbered,
+    annotation,
+    count,
+    overlay,
+    stroke_pt,
 ):
     em = MM_PER_PT * text_pt
     pitch = legend["line_pitch_mm"]
@@ -509,9 +553,11 @@ def fit_page(
             raise FigureError(
                 "Insufficient space for the plot. Increase page size or shorten the key."
             )
-        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True):
+        grid = options["grid"]
+        x_grid, y_grid = grid in ("x", "both"), grid in ("y", "both")
+        if fit_ticks(x, options["x_axis"], available_w, text_pt, width, True, x_grid, stroke_pt):
             continue
-        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False):
+        if fit_ticks(y, options["y_axis"], available_h, text_pt, width, False, y_grid, stroke_pt):
             continue
         if width(x["label"]) > available_w:
             raise FigureError("X label exceeds the plot width")
@@ -554,8 +600,14 @@ def layout(curves, settings):
         curves, rows, xlim, {**options, "mode": settings["mode"]}, warnings
     )
     labels = "".join(text for group in groups for _, text in group).replace("\n", "")
-    synthetic = any(c.get("synthetic") for c in curves)
-    annotation = "Synthetic sample" if synthetic and "synthetic" not in labels.lower() else None
+    # Only an automatic name shown in the key can stand in for the annotation.
+    disclosed = options["legend_position"] != "off" and content != "numbers"
+    annotation = None
+    for c, row in zip(curves, rows, strict=True):
+        typed = options["styles"].get(c["id"], {}).get("name")
+        named = disclosed and not typed and re.search(r"\bsynthetic\b", row["label"], re.IGNORECASE)
+        if c.get("synthetic") and not named:
+            annotation = "Synthetic sample"
     font, file = font_file(defaults["font_families"])
     fallback = fallback_fonts(file, labels + axes["x"]["label"] + axes["y"]["label"])
     font_metrics = {}
@@ -580,6 +632,7 @@ def layout(curves, settings):
         annotation,
         len(curves),
         overlay,
+        defaults["axes_width_pt"],
     )
     if numbered:
         plot_height = height - margins[1] - margins[3]

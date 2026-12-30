@@ -76,6 +76,17 @@ it('states missing common coverage in any range and between segments', () => {
   expect(stack([row(b)]).common).toBe(true);
 });
 
+it('finds common coverage among 32 rows whose segments overlap', () => {
+  const sweeps = (x: number[]) => {
+    const value = row([1,2,1,2],x);
+    value.result.axis.break_before = [2];
+    return value;
+  };
+  const rows = Array.from({length:32}, () => sweeps([700,710,705,715]));
+  expect(stack(rows).common).toBe(true);
+  expect(stack([...rows.slice(1),sweeps([690,695,720,725])]).common).toBe(false);
+});
+
 it('takes a unique unscaled chord height from the actual irregular coordinates', () => {
   expect(measure(uneven,interval)).toEqual({ left:0,right:3,peak:2,position:702,height:4 });
   expect(measure(signal(b),interval)?.height).toBe(2);

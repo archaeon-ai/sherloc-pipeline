@@ -102,13 +102,27 @@ function extent(values: number[]) {
   return { min, max };
 }
 
+// The stretches that at least one segment covers, in order and apart from each other.
+function union(segments: number[][]) {
+  const merged: number[][] = [];
+  for (const [a,b] of [...segments].sort((p,q) => p[0] - q[0])) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a,b]);
+  }
+  return merged;
+}
+
 // Whether some stretch of the range lies within a continuous segment of every row.
 function commonCoverage(rows: ComparisonRow[], low: number, high: number) {
   let shared = [[low, high]];
   for (const { result: { x, axis } } of rows) {
     const starts = [0, ...axis.break_before, x.length];
-    const segments = starts.slice(1).map((end,k) => extent(x.slice(starts[k], end)));
-    shared = shared.flatMap(([a,b]) => segments.map(s => [Math.max(a, s.min), Math.min(b, s.max)]))
+    const segments = union(starts.slice(1).map((end,k) => {
+      const { min, max } = extent(x.slice(starts[k], end));
+      return [min,max];
+    }));
+    shared = shared.flatMap(([a,b]) => segments.map(([c,d]) => [Math.max(a,c), Math.min(b,d)]))
       .filter(([a,b]) => a < b);
   }
   return rows.length < 2 || shared.length > 0;
