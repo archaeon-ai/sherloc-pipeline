@@ -1,15 +1,18 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from '../../lib/api';
-  import { addSelections, clearComparison, comparison, takeInitialFilters } from '../../lib/compareStore';
+  import { addSelections, clearComparison, comparison, editGroup, takeInitialFilters } from '../../lib/compareStore';
   import {
     maxRows, pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
     type Filters, type Mode, type Pending, type Selection,
   } from '../../lib/compareSelection';
-  import type { Average, ComparisonScan, Region, RowResult } from '../../lib/compareTypes';
+  import type { Average, ComparisonRow, ComparisonScan, GroupOption, Region, RowResult } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
   import type { ScanListItem } from '../../lib/types';
+  import { combinedSelection, editMembers, maskChoice, type Cleaning } from '../../lib/compareGroups';
+  import GroupOptions from './GroupOptions.svelte';
+  import GroupDetails from './GroupDetails.svelte';
   import LinkedSelections from './LinkedSelections.svelte';
   import Dialog from './Dialog.svelte';
   import AverageControls from './AverageControls.svelte';
@@ -17,6 +20,14 @@
   import Preview from './Preview.svelte';
 
   export let launch = '';
+  export let editing: ComparisonRow | undefined = undefined;
+  const original = editing?.request.source;
+  let combining = !!editing;
+  let groupOption: GroupOption = original?.kind === 'group' ? original.option : 'all_points';
+  let groupAverage = original?.kind === 'group' ? original.average ?? defaultAverage : defaultAverage;
+  let cleaning: Cleaning | undefined = editing ? (editing.request.recipe.despike_method === 'ml' ? 'ml' : 'none') : undefined;
+  let lastGroup = '';
+
   let resolving = !!launch;
   let blocked = !!launch;
   let initialized = false;
@@ -24,10 +35,14 @@
   const generation = sessionGeneration;
   let region: Region = $comparison.rows[0]?.request.recipe.region ?? 'R1';
   let filters = takeInitialFilters();
+  if (editing) {
+    filters.target = editing.scan.target || '';
+    filters.type = editing.scan.scan_type || '';
+  }
   let targetField: HTMLInputElement;
   let scans: ScanListItem[] = [];
   let expanded: ComparisonScan | null = null;
-  let groups: Pending[] = [];
+  let groups: Pending[] = editing ? editMembers(editing) : [];
   let mode: Mode = 'each';
   let within = defaultAverage;
   let bulk: { ids: string[]; filters: Filters } | null = null;
@@ -37,7 +52,7 @@
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
-  let editing: number | undefined; // linkIndex of the group in the open editor
+  let editedLink: number | undefined; // linkIndex of the group in the open editor
   let total = 0;
   let offset = 0;
   let loading = false;
@@ -47,6 +62,7 @@
   let browsing: AbortController | undefined;
   let addingRows: AbortController | undefined;
   let previewing: AbortController | undefined;
+  let checking: AbortController | undefined;
   let filterTimer: ReturnType<typeof setTimeout>;
   let previewTimer: ReturnType<typeof setTimeout>;
   let previewItem: Selection | null = null;
@@ -54,14 +70,71 @@
   let previewError = '';
   let previewRevision = 0;
 
-  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id && g.linkIndex === editing);
+  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id && g.linkIndex === editedLink);
   $: points = active?.indices ?? [];
   $: disabled = adding || !!collecting || resolving;
-  $: invalid = blocked || !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
+
   $: selectedScans = groups.filter(g => g.mode === 'scan');
   $: pointCount = groups.reduce((sum, g) => sum + (g.mode === 'scan' ? g.scan.n_points : g.indices.length), 0);
   $: quantityLocked = !!$comparison.rows.length || !!groups.length || disabled;
-  $: items = selections(groups, region);
+  $: combined = combining ? combinedSelection(selectedScans, region, groupOption, groupAverage, cleaning) : null;
+  $: combinedKey = combined ? selectionKey(combined) : '';
+  $: evidence = combinedKey ? inspected[combinedKey] : undefined;
+  $: items = selections(groups, region, combined);
+  $: invalid = blocked || !!pointError || (combining && (!combined || !evidence))
+    || groups.some(g => g.mode !== 'each' && !(combining && g.mode === 'scan') && !validAverage(g.average));
+  $: inspectGroup(combinedKey, combined);
+
+  function inspectGroup(key: string, item: Selection | null) {
+    if (key === lastGroup) return;
+    lastGroup = key;
+    checking?.abort();
+    if (item) {
+      resetError();
+      delete inspected[key];
+      inspected = { ...inspected };
+      inspect(item);
+    } else if (previewItem?.source.kind === 'group') inspect(null);
+  }
+
+  function toggleGroup() {
+    combining = !combining;
+    if (combining) {
+      cleaning = maskChoice(selectedScans);
+      groupAverage = selectedScans[0]?.average ?? defaultAverage;
+      leaveScan();
+      expanded = null;
+      inspect(null);
+    } else {
+      inspect(null);
+      resetError();
+    }
+  }
+
+  function memberAverage(item: Pending, average: Average) {
+    groups = groups.map(g => g === item ? { ...g, average } : g);
+  }
+
+  async function toggleMember(id: string) {
+    const member = selectedScans.find(g => g.scan.id === id);
+    if (member) {
+      remove(member);
+      return;
+    }
+    const controller = new AbortController();
+    collecting = controller;
+    resetError();
+    try {
+      const { scan } = await getComparisonScan(id, controller.signal);
+      if (current(controller.signal) && scan.id === id) {
+        groups = [...groups, { scan, mode:'scan', indices:[], average: groupAverage }];
+      }
+    } catch (e) {
+      if (current(controller.signal)) failure(e);
+    } finally {
+      if (collecting === controller) collecting = null;
+    }
+  }
 
   function initialize() {
     if (initialized) return;
@@ -77,7 +150,7 @@
   }
 
   function edit(group?: Pending) {
-    editing = group?.linkIndex;
+    editedLink = group?.linkIndex;
     mode = group?.mode ?? 'each';
     pointField = group?.indices.join(', ') ?? '';
     pointError = '';
@@ -108,6 +181,7 @@
       previewing?.abort();
       addingRows?.abort();
       collecting?.abort();
+      checking?.abort();
     };
   });
 
@@ -201,9 +275,35 @@
     }
   }
 
+  // The combined selection as staged now. The reactive one can be a step behind.
+  function unchecked() {
+    const group = combining
+      ? combinedSelection(groups.filter(g => g.mode === 'scan'), region, groupOption, groupAverage, cleaning) : null;
+    const key = group ? selectionKey(group) : '';
+    return key && key === lastGroup && !inspected[key] ? group : null;
+  }
+
+  // Add waits for this check. Showing something else, or nothing, must not end it.
+  async function checkGroup(item: Selection) {
+    checking?.abort();
+    checking = new AbortController();
+    const { signal } = checking;
+    const revision = ++previewRevision;
+    try {
+      const result = await resolveComparisonRow({
+        row_id: 'preview', revision, source: item.source, recipe: item.recipe,
+      }, signal);
+      if (current(signal)) remember(item, result);
+    } catch (e) {
+      if (current(signal)) failure(e, () => checkGroup(item));
+    }
+  }
+
   function inspect(item: Selection | null, immediate = false) {
     clearTimeout(previewTimer);
     previewing?.abort();
+    const group = item?.source.kind === 'group' ? null : unchecked();
+    if (group) void checkGroup(group);
     previewItem = item;
     preview = null;
     previewError = '';
@@ -234,7 +334,7 @@
     resetError();
     pointError = '';
     if (!keepText) pointField = indices.join(', ');
-    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editing };
+    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editedLink };
     groups = updateGroup(groups, draft);
     inspect(groupSelections(draft, region).at(-1) ?? null);
   }
@@ -288,6 +388,7 @@
     inspect(null);
     if (bulk) {
       groups = groups.filter(g => !g.bulk);
+      combining = false;
       bulk = null;
       return;
     }
@@ -315,9 +416,12 @@
           staged.push({ scan, indices: [], mode: 'scan', average: within, bulk: true });
         }
       }
+      const chosen = [...groups, ...staged];
+      const together = combining
+        ? combinedSelection(chosen.filter(g => g.mode === 'scan'), region, groupOption, groupAverage, cleaning) : null;
       const keys = new Set([
         ...$comparison.rows.map(row => selectionKey(row.request)),
-        ...selections([...groups, ...staged], region).map(selectionKey),
+        ...selections(chosen, region, together).map(selectionKey),
       ]);
       if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {
@@ -364,6 +468,7 @@
     // requiring the same source, without posting or copying any preview array.
     const inputs = items.map(item => ({
       ...item, expectedSourceDigest: inspected[selectionKey(item)]?.source_digest,
+      membershipReviewed: inspected[selectionKey(item)]?.selection?.membership_incomplete,
     }));
     clearTimeout(previewTimer);
     previewing?.abort();
@@ -377,6 +482,11 @@
         if (JSON.stringify(ids) !== JSON.stringify(bulk.ids)) {
           throw new Error('Matching scans changed. Review the selection.');
         }
+      }
+      if (editing) {
+        await editGroup(editing, inputs[0], signal, resolveComparisonRow);
+        if (current(signal)) dispatch('close');
+        return;
       }
       const accepted = await addSelections(inputs, signal, resolveComparisonRow, review);
       if (accepted === false) {
@@ -396,7 +506,7 @@
   }
 </script>
 
-<Dialog title="Add spectra" on:cancel={() => dispatch('close')}>
+<Dialog title={editing ? 'Edit scans' : 'Add spectra'} on:cancel={() => dispatch('close')}>
   <svelte:fragment slot="heading">
     <span class="tab">Scans</span>
     <div class="choices quantity">
@@ -421,16 +531,17 @@
             <option value="detail">Detail</option>
             <option value="survey">Survey</option>
             <option value="line">Line</option>
-            <option value="hdr">HDR</option>
+            <option value="HDR">HDR</option>
           </select>
         </label>
         <button type="submit" hidden {disabled}>Search</button>
       </form>
       <div class="summary">
-        <label><input type="checkbox" checked={!!bulk} disabled={disabled || loading || (!total && !bulk)}
-            on:change={selectAll} /> Select {bulk?.ids.length ?? total} {(bulk?.ids.length ?? total) === 1 ? 'scan' : 'scans'}</label>
+        {#if !editing}<label><input type="checkbox" checked={!!bulk} disabled={disabled || loading || (!total && !bulk)}
+            on:change={selectAll} /> Select {bulk?.ids.length ?? total} {(bulk?.ids.length ?? total) === 1 ? 'scan' : 'scans'}</label>{/if}
         <span aria-live="polite">{loading ? 'Pending' : total + (total === 1 ? ' result' : ' results')}</span>
       </div>
+      <div class:limited={combining}>
       <div class="columns headings">
         <span></span><span>Sol</span><span>Target</span><span>Scan</span><span>Type</span><span>Points</span>
       </div>
@@ -439,7 +550,7 @@
         {@const count = groups.find(g => !g.bulk && g.scan.id === item.id)?.indices.length ?? 0}
         {@const whole = selectedScans.some(g => g.scan.id === item.id)}
         <button class="columns scan" class:open aria-expanded={open}
-          {disabled} on:click={() => expand(item.id)}>
+          {disabled} on:click={() => combining ? toggleMember(item.id) : expand(item.id)}>
           <span aria-hidden="true">{whole ? '✓' : open ? '⌄' : '›'}</span>
           <span>{item.sol_number}</span><span>{item.target || 'Unnamed target'}</span>
           <span>{item.scan_name}</span><span>{item.scan_type || '—'}</span>
@@ -480,6 +591,7 @@
           </div>
         {/if}
       {/each}
+      </div>
       <div class="paging">
         <span>Page {Math.floor(offset / pageSize) + 1} of {Math.max(1, Math.ceil(total / pageSize))}</span>
         <button class="btn-secondary btn-sm" disabled={loading || disabled || !offset}
@@ -487,7 +599,14 @@
         <button class="btn-secondary btn-sm" disabled={loading || disabled || offset + pageSize >= total}
           on:click={() => list(offset + pageSize)}>Next</button>
       </div>
-      {#if bulk}
+      {#if combining}
+        {#if evidence?.warnings.length}
+          <div class="warning" aria-live="polite">{evidence.warnings.join(' ')}</div>
+        {/if}
+        <GroupOptions scans={selectedScans} bind:option={groupOption} bind:average={groupAverage}
+          bind:cleaning {disabled} on:remove={e => remove(e.detail)}
+          on:member={e => memberAverage(e.detail.scan, e.detail.average)} />
+      {:else if bulk}
         <div class="within">
           <strong>Within each scan</strong>
           <AverageControls value={within} {disabled} on:change={e => changeWithin(e.detail)} />
@@ -496,7 +615,18 @@
     </section>
     <aside aria-label="Selected">
       <h3>Selected <span class="badge" aria-live="polite">{items.length} {items.length === 1 ? 'spectrum' : 'spectra'}</span></h3>
-      {#each groups as group (group.scan.id + (group.bulk ? '-bulk' : '') + (group.linkIndex ?? ''))}
+      {#if !editing && (selectedScans.length >= 2 || combining)}
+        <label class="combine"><input type="checkbox" checked={combining} {disabled} on:change={toggleGroup} />Average scans</label>
+      {/if}
+      {#if combining}
+        <div class="card card-body group">
+          <strong>{selectedScans[0]?.scan.target || 'Unnamed target'} · {selectedScans.length} scans</strong>
+          {#if evidence}
+            <GroupDetails info={evidence.selection} />
+          {:else if combined && !previewError}<p>Pending</p>{/if}
+        </div>
+      {/if}
+      {#each groups.filter(g => !combining || g.mode !== 'scan') as group (group.scan.id + (group.bulk ? '-bulk' : '') + (group.linkIndex ?? ''))}
         {@const item = groupSelections(group, region)[0]}
         <div class="card card-body" class:bulk={group.bulk} class:linked={group.linkIndex !== undefined}>
           <button class="remove" {disabled} aria-label={'Remove selection for sol ' + group.scan.sol_number}
@@ -533,7 +663,7 @@
         <section class="card preview" aria-label={previewName} aria-live="polite">
           <div class="card-header">
             <strong>{previewName}</strong>
-            <span>Sol {previewItem.scan.sol_number}{#if previewItem.source.kind === 'point'} &nbsp; / &nbsp; Point {previewItem.source.point_index}{/if}
+            <span>{#if previewItem.source.kind === 'group'}{selectedScans.length} scans{:else}Sol {previewItem.scan.sol_number}{/if}{#if previewItem.source.kind === 'point'} &nbsp; / &nbsp; Point {previewItem.source.point_index}{/if}
               {#if preview} &nbsp; / &nbsp; {preview.path.join(' → ')}{/if}</span>
           </div>
           {#if previewError}
@@ -567,7 +697,7 @@
     </div>
     <button class="btn-secondary" on:click={() => dispatch('close')}>Cancel</button>
     <button class="btn-primary" on:click={add} disabled={disabled || !items.length || invalid}>
-      Add {items.length}
+      {editing ? 'Apply' : 'Add ' + items.length}
     </button>
   </svelte:fragment>
 </Dialog>
@@ -593,6 +723,10 @@
   .quantity button[aria-pressed=true] { opacity: 1; }
   .choices button[aria-pressed=true] { background: var(--color-primary); color: white; font-weight: 600; }
   .inspect { margin-top: 8px; padding: 0; background: transparent; color: #1d4ed8; font-size: 0.85rem; }
+  .combine { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.92rem; cursor: pointer; }
+  .combine input { margin: 0; width: 16px; height: 16px; accent-color: var(--color-primary); }
+  .group { display: grid; gap: 8px; }
+  .warning { padding: 10px 12px; margin-top: 12px; line-height: 1.6; color: #92400e; background: #fffbeb; border-radius: 4px; font-size: 0.82rem; }
   .within { margin-top: 20px; max-width: 380px; }
   .evidence { margin-top: 10px; }
   .scan { color: var(--color-text); background: white; border-radius: 0; width: 100%; border-bottom: 1px solid var(--color-border); min-height: 40px; font-weight: 400; }
@@ -630,6 +764,8 @@
   .points button[aria-pressed=true] { background: var(--color-primary); color: white; border-color: var(--color-primary); }
   .chosen button { background: #eff6ff; color: #1d4ed8; min-width: 24px; padding: 3px 7px; border-radius: 4px; }
   .paging, p, .chosen { margin-top: 12px; }
+  .limited { max-height: 195px; overflow-y: auto; }
+  .limited .headings { position: sticky; top: 0; }
   .paging span, .status { margin-right: auto; }
   .remove { background: transparent; color: #475569; float: right; padding: 0 2px; font-size: 1.1rem; }
   aside, .status { overflow-wrap: anywhere; }

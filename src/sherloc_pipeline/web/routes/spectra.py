@@ -539,6 +539,7 @@ def _collect_r123(
     mask: np.ndarray,
     do_despike: bool,
     interp: str,
+    group_missing_regions: tuple[str, ...] = (),
 ):
     """Collect (point_index, region-windowed R123) for the composite view.
 
@@ -569,7 +570,9 @@ def _collect_r123(
             )
         ]
         masks_by_spectrum = _fetch_stored_masks(session, constituent_ids)
-        outcome.missing_regions = _r123_missing_regions(session, point_ids, masks_by_spectrum)
+        outcome.missing_regions = list(group_missing_regions) or _r123_missing_regions(
+            session, point_ids, masks_by_spectrum,
+        )
         apply_masks = not outcome.missing_regions
         if apply_masks:
             outcome.method = _method_of_masks(masks_by_spectrum)
@@ -601,6 +604,10 @@ def _wavelength_filter_info(region: str) -> Optional[dict]:
         lo, hi = bounds[region]
         return {"min_nm": lo, "max_nm": hi}
     return None
+
+
+def _positive_photodiode(value: float | None) -> bool:
+    return value is not None and value > 0 and bool(np.isfinite(value))
 
 
 def _apply_laser_normalization(
@@ -644,7 +651,7 @@ def _apply_laser_normalization(
     was_applied = False
     for pt_idx, arr in intensities_by_point:
         pd_val = pd_map.get(pt_idx)
-        if pd_val and pd_val > 0:
+        if _positive_photodiode(pd_val):
             normalized.append(arr * (max_pd / pd_val))
             was_applied = True
         else:
@@ -665,12 +672,22 @@ def _compute_average(
     method: str,
     trim_pct_override: Optional[float],
     config,
+    *,
+    weights: Optional[np.ndarray] = None,
 ) -> tuple:
-    """Compute averaged spectrum using the requested method.
+    """Compute the requested channel reduction, optionally weighting the mean.
 
     Returns (avg_intensity, effective_pct, m_trimmed, method_used).
     """
     n_points = stacked.shape[0]
+
+    if weights is not None:
+        if method != "mean":
+            raise ValueError("Only the mean accepts weights")
+        weights = np.asarray(weights, dtype=np.float64)
+        if weights.shape != (n_points,) or not np.isfinite(weights).all() or (weights <= 0).any():
+            raise ValueError("Expected one finite positive weight per input")
+        return np.average(stacked, axis=0, weights=weights), 0.0, 0, "mean"
 
     if method == "mean":
         return stacked.mean(axis=0), 0.0, 0, "mean"
@@ -809,6 +826,7 @@ class AverageInputs:
 def collect_average_inputs(
     session: Session, scan: ScanORM, region: str, method: str, config,
     point_indices: Optional[list[int]] = None,
+    group_missing_regions: tuple[str, ...] = (),
 ) -> AverageInputs:
     """Apply the stored masks and scan-local normalization once per contributor."""
     scan_id = scan.id
@@ -843,7 +861,9 @@ def collect_average_inputs(
 
     axes, axis_rows = _resolve_axes(session, scan, region, spec_type, point_indices)
     if region == "R123":
-        indexed, outcome = _collect_r123(session, points, spec_type, axes.mask, do_despike, interp)
+        indexed, outcome = _collect_r123(
+            session, points, spec_type, axes.mask, do_despike, interp, group_missing_regions,
+        )
     else:
         # Preserve the whole-scan query order used by the floating-point mean.
         spectra = (
@@ -1225,7 +1245,7 @@ def get_subset_average(
     )
 
 
-def average_contributors(scan: ScanORM, inputs: AverageInputs, result: dict):
+def average_contributors(scan: ScanORM, inputs: AverageInputs):
     """Yield point inputs from this reduction, including its actual ML coverage.
 
     A fresh point request can apply a different stored-mask decision for
@@ -1236,8 +1256,10 @@ def average_contributors(scan: ScanORM, inputs: AverageInputs, result: dict):
         rows.setdefault(idx, []).append((sp, idx))
     for mask in inputs.despike.lineage:
         masks.setdefault(mask["point_index"], []).append(mask)
-    chain = result["provenance"]["processing_chain"]
-    laser = next((s for s in chain if s["step"] == "laser_normalization"), {})
+    selected = inputs.axes.mask
+    wn = numpy_to_list(inputs.axes.wavenumber[selected])
+    wl = numpy_to_list(inputs.axes.wavelength[selected])
+    channel_indices = np.flatnonzero(selected).tolist()
     for idx, values in zip(inputs.indices, inputs.stacked, strict=True):
         lineage = masks.get(idx, [])
         channels = sorted({c for m in lineage for c in m["applied_channels"]})
@@ -1246,15 +1268,18 @@ def average_contributors(scan: ScanORM, inputs: AverageInputs, result: dict):
         provenance = build_spectrum_provenance(
             scan, rows[idx], inputs.axes, inputs.region, inputs.spectrum_type,
             "point", [idx], [idx], values,
-            normalization_applied=str(idx) in laser.get("factors", {}),
+            normalization_applied=(
+                inputs.normalization_applied and inputs.spectrum_type == "dark_subtracted"
+                and _positive_photodiode(rows[idx][0][0].scan_point.photodiode_mean)
+            ),
             max_photodiode=inputs.max_photodiode, despike_applied=bool(applied),
             despike_method=method, despike_lineage=lineage,
-            masked_positions=_channels_to_served_positions(channels, result["channel_indices"]),
+            masked_positions=_channels_to_served_positions(channels, channel_indices),
             wavelength_filter=_wavelength_filter_info(inputs.region),
         )
         yield idx, {
-            "wavenumber": result["wavenumber"], "wavelength": result["wavelength"],
-            "channel_indices": result["channel_indices"], "intensity": numpy_to_list(values),
+            "wavenumber": wn, "wavelength": wl,
+            "channel_indices": channel_indices, "intensity": numpy_to_list(values),
             "spectrum_type": inputs.spectrum_type, "provenance": provenance,
             "despike_applied": bool(applied), "despike_missing_regions": inputs.despike.missing_regions,
             "n_masked_channels": len(channels),

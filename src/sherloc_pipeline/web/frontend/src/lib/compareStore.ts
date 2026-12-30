@@ -120,6 +120,7 @@ export async function addSelections(
   const requests = additions.map((item): RowRequest => ({
     row_id: 'r' + nextId++, revision: before.revision + 1,
     source: item.source, recipe: item.recipe, expected_source_digest: item.expectedSourceDigest,
+    membership_reviewed: item.membershipReviewed,
   }));
   const results = await resolveAll([...checks, ...requests], signal, resolve);
   if (generation !== session || signal.aborted) return;
@@ -149,7 +150,7 @@ export async function addSelections(
     let slot = 0;
     while (taken.has(slot)) slot++;
     taken.add(slot);
-    rows.push({ paletteSlot: slot, request, result, scan: additions[i].scan });
+    rows.push({ paletteSlot: slot, request, result, scan: additions[i].scan, memberScans: additions[i].memberScans });
   }
   const firstNew = rows[current.rows.length];
   if (firstNew) commit(rows, firstNew.request.row_id);
@@ -229,8 +230,9 @@ export function processTargets(rows: ComparisonRow[], id: string, all: boolean) 
 
 // The reduction as it was carried out. The configuration behind an automatic trim can change.
 function reduction(result: RowResult) {
-  const average = result.selection.average;
-  return JSON.stringify(average && [average.method, average.resolved_trim_pct, average.cut_per_tail]);
+  const { average, members = [] } = result.selection;
+  return JSON.stringify([average, ...members.map(member => member.average)].map(
+    item => item && [item.method, item.resolved_trim_pct, item.cut_per_tail]));
 }
 
 export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {
@@ -245,7 +247,7 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
     const inputs = targets.map(({ request, result }): RowRequest => {
       const changeMask = (request.recipe.despike_method === 'ml') !== (recipe.despike_method === 'ml');
       return {
-        row_id: request.row_id, source: request.source, recipe,
+        row_id: request.row_id, source: request.source, recipe, membership_reviewed: request.membership_reviewed,
         revision: request.revision + 1,
         expected_source_digest: changeMask ? undefined : result.source_digest,
         expected_native_digest: result.native_digest,
@@ -277,4 +279,35 @@ export async function applyRecipe(id: string, all: boolean, recipe: Recipe, reso
     const detail = (e as { detail?: string }).detail;
     processing.set({ ids, error: detail || (e instanceof Error ? e.message : 'Processing unavailable') });
   }
+}
+
+export async function editGroup(
+  edited: ComparisonRow, group: Selection, signal: AbortSignal, resolve: Resolver,
+) {
+  if (edited.request.source.kind !== 'group' || group.source.kind !== 'group') {
+    throw new Error('Choose whole scans.');
+  }
+  const generation = session;
+  const original = edited.request;
+  // Corrections belong to the combined signal and must be recomputed after any member edit.
+  const recipe = { ...original.recipe };
+  if (recipe.despike_method !== 'modz' || group.recipe.despike_method === 'ml') {
+    recipe.despike_method = group.recipe.despike_method;
+    delete recipe.despike_params;
+  }
+  const request: RowRequest = {
+    row_id: original.row_id, revision: original.revision + 1, recipe, source: group.source,
+    membership_reviewed: group.membershipReviewed, expected_source_digest: group.expectedSourceDigest,
+  };
+  const [result] = await resolveAll([request], signal, resolve);
+  if (generation !== session || signal.aborted) return;
+  const state = get(comparison);
+  const index = state.rows.findIndex(r => r.request.row_id === original.row_id);
+  if (index < 0 || state.rows[index].result !== edited.result) throw new Error('Selection changed.');
+  if (state.rows.some((r, i) => i !== index && selectionKey(r.request) === selectionKey(request))) {
+    throw new Error('This selection is already included.');
+  }
+  const rows = state.rows.slice();
+  rows[index] = { ...rows[index], request, result, scan: group.scan, memberScans: group.memberScans };
+  commit(rows, original.row_id);
 }

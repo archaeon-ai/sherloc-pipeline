@@ -5,12 +5,14 @@
   import { canUndo, comparison, clearComparison, moveRow, processing, removeRow, setKeepOwn, undoComparison, zoom } from '../../lib/compareStore';
   import { lineSample, palette } from '../../lib/compareDisplay';
   import AverageSummary from './AverageSummary.svelte';
+  import GroupDetails from './GroupDetails.svelte';
+  import { memberText } from '../../lib/compareGroups';
   import Process from './Process.svelte';
   import Picker from './Picker.svelte';
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
 
-  let panel: 'picker' | 'export' | 'process' | null = $comparison.rows.length ? null : 'picker';
+  let panel: 'picker' | 'edit' | 'export' | 'process' | null = $comparison.rows.length ? null : 'picker';
   let launch = '';
   let launchRevision = 0;
 
@@ -70,7 +72,7 @@
     panel = null;
     launch = '';
     await tick();
-    const opener = closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
+    const opener = closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
     opener?.focus();
   }
 
@@ -112,17 +114,25 @@
                     </svg>
                     {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
                     {#if row.request.source.kind === 'point'}Point {row.request.source.point_index}
+                    {:else if row.request.source.kind === 'group'}{row.result.selection.members?.length} scans
                     {:else if row.request.source.kind === 'scan'}Scan average
                     {:else}Point average{/if}
                   </strong>
                   <span class="meta">
-                    <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
+                    {#if row.request.source.kind === 'group'}
+                      {#each memberText(row.result.selection) as member}<span>{member}</span>{/each}
+                    {:else}
+                      <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
+                    {/if}
                     <span class="level">{row.result.path.join(' → ')} <span>{row.result.y_unit}</span></span>
                   </span>
                   {#if row.result.selection?.average}
                     <span>{row.result.selection.n_used} of {row.result.selection.n_requested} points</span>
                   {/if}
-                  {#each row.result.warnings as warning}<span class="warning">{warning}</span>{/each}
+                  {#each row.result.warnings as warning}
+                    <span class="warning">{warning === row.result.selection?.exposure?.warning
+                      ? row.result.selection.exposure.assumption : warning}</span>
+                  {/each}
                 </span>
               </button>
               <div class="actions">
@@ -146,14 +156,19 @@
           </div>
           <dl class="card-body">
             <dt>Source</dt><dd>{selected.scan.target || 'Unnamed target'}</dd>
-            <dt>Scan</dt><dd>{selected.scan.scan_name}</dd>
+            {#if selected.request.source.kind === 'group'}
+              <dt>Source scans</dt><dd><button class="btn-secondary btn-sm" on:click={() => panel = 'edit'}>Edit scans</button></dd>
+              <dd class="members"><GroupDetails info={selected.result.selection} /></dd>
+            {:else}
+              <dt>Scan</dt><dd>{selected.scan.scan_name}</dd>
+            {/if}
             {#if selected.request.source.kind === 'point'}
               <dt>Point</dt><dd>{selected.request.source.point_index}</dd>
             {:else if selected.request.source.kind === 'subset'}
               <dt>Points</dt><dd>{selected.request.source.point_indices.join(', ')}</dd>
             {/if}
             <dt>Level</dt><dd>{selected.result.path.join(' → ')}</dd>
-            {#if selected.result.selection?.average}
+            {#if selected.result.selection?.average && selected.request.source.kind !== 'group'}
               <dt>Average</dt><dd><AverageSummary result={selected.result} /></dd>
             {/if}
             <dt>Processing</dt>
@@ -179,6 +194,8 @@
 
 {#if panel === 'picker'}
   {#key launchRevision}<Picker {launch} on:close={close} />{/key}
+{:else if panel === 'edit' && selected}
+  <Picker editing={selected} on:close={close} />
 {:else if panel === 'export'}<Export on:close={close} />{/if}
 
 <style>
@@ -217,6 +234,7 @@
   .dense .choose { padding-block: 11px; }
   .level { font-family: var(--font-mono); }
   .level span { float: right; margin-left: 6px; font-family: var(--font-sans); }
+  .members { grid-column: 1 / -1; }
   .protect { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; margin: 0; }
   .protect input { width: 15px; height: 15px; accent-color: var(--color-primary); }
   .warning { color: #92400e; }

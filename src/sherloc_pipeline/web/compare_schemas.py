@@ -49,6 +49,26 @@ class SubsetSource(Record):
         return self
 
 
+class WholeScan(Record):
+    id: UUID = Field(strict=False)
+
+
+class AllPoints(Record):
+    kind: Literal["group"]
+    option: Literal["all_points"]
+    members: list[WholeScan] = Field(min_length=2, max_length=64)
+    average: Average
+
+
+class ScanAverages(Record):
+    kind: Literal["group"]
+    option: Literal["scan_averages"]
+    members: list[ScanSource] = Field(min_length=2, max_length=64)
+
+
+GroupSource = Annotated[AllPoints | ScanAverages, Field(discriminator="option")]
+
+
 class Background(Record):
     bg_type: Literal["as", "fs"]
     scale: Literal["auto"] | Annotated[float, Field(ge=0.1, le=5, multiple_of=0.05)]
@@ -106,10 +126,21 @@ class Recipe(Record):
 class RowRequest(Record):
     row_id: RowKey
     revision: Index
-    source: PointSource | ScanSource | SubsetSource = Field(discriminator="kind")
+    source: PointSource | ScanSource | SubsetSource | GroupSource = Field(discriminator="kind")
     recipe: Recipe
     expected_source_digest: SHA | None = None
     expected_native_digest: SHA | None = None
+    membership_reviewed: bool = False
+
+    @model_validator(mode="after")
+    def check_members(self):
+        if self.source.kind == "group":
+            members = self.source.members
+            if len({s.id for s in members}) != len(members):
+                raise ValueError("Choose each scan only once")
+        elif self.membership_reviewed:
+            raise ValueError("Only a group has scan membership")
+        return self
 
 
 class VerifiedRow(Record):

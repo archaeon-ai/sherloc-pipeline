@@ -62,6 +62,8 @@ class ResolvedRow:
     @cached_property
     def native_digest(self):
         """Identify the acquisition independently of local keys, builds and cleaning choices."""
+        if self.node.kind == "group":
+            return digest([m["native_digest"] for m in self.node.selection["members"]])
         p = self.node.source["provenance"]
         scan = self.node.source["scan"]
         return digest(
@@ -111,7 +113,8 @@ class ResolvedRow:
             "native_digest": self.native_digest,
             "selection": n.selection,
             "label": n.label,
-            "synthetic": n.source["scan"]["synthetic"],
+            "synthetic": n.source.get("synthetic", False)
+            or n.source.get("scan", {}).get("synthetic", False),
             "axis": n.axis.model_dump(),
             "x": self.x,
             "y": self.y,

@@ -132,11 +132,34 @@ def curve_sha256(x, y):
     return hasher.hexdigest()
 
 
+def renamed_inputs(node, names):
+    """The node with its contributors under their emitted IDs, in every place that names them."""
+
+    def inputs(keys):
+        return [names.get(key, key) for key in keys]
+
+    source = node.source
+    provenance = source.get("provenance", {})
+    if "processing_chain" in provenance:
+        chain = [
+            {**step, "inputs": inputs(step["inputs"])} if "inputs" in step else step
+            for step in provenance["processing_chain"]
+        ]
+        source = {**source, "provenance": {**provenance, "processing_chain": chain}}
+    return node.model_copy(
+        update={
+            "parents": inputs(node.parents),
+            "steps": [
+                step.model_copy(update={"inputs": inputs(step.inputs)}) for step in node.steps
+            ],
+            "source": source,
+        }
+    )
+
+
 def ordered_nodes(rows):
-    """Emit each input once before its children, sharing a displayed point when identical."""
-    visible = {
-        row.result_digest: row for row in rows if row.node.kind == "point" and not row.parents
-    }
+    """Emit each input once before its children, sharing a displayed row when identical."""
+    visible = {row.result_digest: row for row in rows}
     emitted = {}
 
     def visit(row):
@@ -147,18 +170,8 @@ def ordered_nodes(rows):
             for parent in row.parents
         }
         node = row.node
-        if parents:
-            node = node.model_copy(
-                update={
-                    "parents": [parents[key] for key in node.parents],
-                    "steps": [
-                        step.model_copy(
-                            update={"inputs": [parents.get(key, key) for key in step.inputs]}
-                        )
-                        for step in node.steps
-                    ],
-                }
-            )
+        if any(old != new for old, new in parents.items()):
+            node = renamed_inputs(node, parents)
         emitted[node.id] = (row, node)
         return node.id
 
@@ -261,7 +274,10 @@ def download(rows, proof, actor, started, completed):
             )
         ],
         notes=dict(
-            synthetic=any(n.source.get("scan", {}).get("synthetic", False) for n in nodes),
+            synthetic=any(
+                n.source.get("synthetic", False) or n.source.get("scan", {}).get("synthetic", False)
+                for n in nodes
+            ),
             caption="Stacked spectra. Offsets apply only to the displayed values.",
             publications=[],
             example_limits=[],

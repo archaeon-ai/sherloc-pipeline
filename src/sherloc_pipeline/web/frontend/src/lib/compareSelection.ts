@@ -83,6 +83,8 @@ export interface Selection {
   source: RowRequest['source'];
   recipe: RowRequest['recipe'];
   expectedSourceDigest?: string;
+  memberScans?: ComparisonScan['scan'][];
+  membershipReviewed?: boolean;
 }
 
 function initialRecipe(scan: Pending['scan'], region: Region): RowRequest['recipe'] {
@@ -104,10 +106,12 @@ export function groupSelections(group: Pending, region: Region = 'R1'): Selectio
   }];
 }
 
-export function selections(groups: Pending[], region: Region = 'R1') {
+// A combined selection takes the place of all whole scans.
+export function selections(groups: Pending[], region: Region = 'R1', combined: Selection | null = null) {
   const byKey = new Map<string, Selection>();
   for (const group of groups) {
-    for (const item of groupSelections(group, region)) byKey.set(selectionKey(item), item);
+    const items = combined && group.mode === 'scan' ? [combined] : groupSelections(group, region);
+    for (const item of items) byKey.set(selectionKey(item), item);
   }
   return [...byKey.values()];
 }
@@ -123,6 +127,10 @@ export function updateGroup(groups: Pending[], selection: Pending): Pending[] {
 
 export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
   const { source, recipe } = item;
+  if (source.kind === 'group') {
+    return JSON.stringify([source.kind, source.option, source.members, source.average,
+      recipe.region, recipe.level, recipe.despike_method, recipe.despike_params, recipe.background, recipe.baseline]);
+  }
   const average = source.kind === 'point' ? null : source.average;
   return JSON.stringify([source.kind, source.id,
     source.kind === 'subset' ? source.point_indices : source.point_index,

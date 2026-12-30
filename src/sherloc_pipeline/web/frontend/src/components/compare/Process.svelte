@@ -5,6 +5,7 @@
     applyRecipe, cancelProcessing, comparison, processing, processTargets, setKeepOwn,
   } from '../../lib/compareStore';
   import type { ComparisonRow, Recipe } from '../../lib/compareTypes';
+  import GroupDetails from './GroupDetails.svelte';
   import { processingNotice } from '../../lib/stores';
 
   export let row: ComparisonRow;
@@ -25,12 +26,15 @@
   let range = baseline.wavenumber_range && $comparison.xRange ? 'zoom' : 'full';
 
   $: targets = processTargets($comparison.rows, id, all);
-  $: canMask = targets.every(r => (r.scan.ml_mask_count ?? 0) > 0 && r.scan.data_source !== 'pds4');
+  $: canMask = targets.every(r => (r.memberScans ?? [r.scan])
+    .every(s => (s.ml_mask_count ?? 0) > 0 && s.data_source !== 'pds4'));
+  $: missingExposure = targets.some(r => r.request.source.kind === 'group'
+    && r.result.selection.exposure?.reference_count == null);
   $: needsBg = level === 'bkg_base';
   $: needsBase = level !== 'norm';
   $: pointWarning = needsBg && targets.some(r => r.request.source.kind === 'point');
   $: valid = targets.length > 0 && (cleaning !== 'ml' || canMask)
-    && (!needsBg || !!background) && (!needsBase || range !== 'zoom' || !!$comparison.xRange);
+    && (!needsBg || (!!background && !(autoScale && missingExposure))) && (!needsBase || range !== 'zoom' || !!$comparison.xRange);
   $: appliedBg = row.result.steps.find(step => step.operation === 'background');
   $: appliedBase = row.result.steps.find(step => step.operation === 'baseline');
   $: appliedModz = row.result.steps.find(step => step.operation === 'modz');
@@ -108,6 +112,9 @@
         </label>
         <label class="check"><input type="checkbox" bind:checked={autoScale} /> Auto Scale</label>
       </div>
+      {#if missingExposure && autoScale}
+        <p class="warning">Shots per point unavailable. Choose Manual Scale.</p>
+      {/if}
       {#if !autoScale}
         <label>Manual Scale<input type="number" required min="0.1" max="5" step="0.05" bind:value={scale} /></label>
       {/if}
@@ -155,8 +162,9 @@
   <div class="committed card-body">
     <h3>Selected spectrum</h3>
     <div class="path">{row.result.path.join(' → ')}</div>
+    {#if row.request.source.kind === 'group'}<GroupDetails info={row.result.selection} />{/if}
     <dl>
-      <dt>Scan</dt><dd>{row.scan.scan_name}</dd>
+      {#if row.request.source.kind !== 'group'}<dt>Scan</dt><dd>{row.scan.scan_name}</dd>{/if}
       <dt>Calibration</dt><dd>{row.result.provenance.calibration_version || row.result.provenance.axis_source || '—'}</dd>
       <dt>Excitation</dt><dd>{row.result.provenance.excitation_nm ?? '—'} nm</dd>
       {#if appliedModz}

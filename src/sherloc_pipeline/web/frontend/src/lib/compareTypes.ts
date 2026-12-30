@@ -45,6 +45,55 @@ export type AverageSource = {
   point_index?: never;
 } & ({ kind: 'scan' } | { kind: 'subset'; point_indices: number[] });
 
+export type GroupOption = 'all_points' | 'scan_averages';
+export type GroupSource = {
+  kind: 'group';
+  id?: never;
+  point_index?: never;
+} & (
+  | { option: 'all_points'; members: { id: string }[]; average: Average }
+  | { option: 'scan_averages'; members: { kind: 'scan'; id: string; average: Average }[]; average?: never }
+);
+
+export interface MemberEvidence {
+  id: string;
+  scan_name: string;
+  sol: number;
+  n_used: number;
+  n_requested: number;
+  omitted_indices: number[];
+  shots_per_point: number | null;
+  average?: AverageResult['average'];
+  max_photodiode: number | null;
+  native_digest: string;
+}
+
+export interface GroupEvidence {
+  option: GroupOption;
+  members: MemberEvidence[];
+  membership_incomplete: boolean;
+  membership_reviewed: boolean;
+  exposure: {
+    mixed: boolean;
+    per_shot: boolean;
+    warning?: string;
+    assumption?: string;
+    reference_count: number | null;
+    unit: 'point' | 'scan';
+    weights: number[];
+    weight_basis: 'equal' | 'shots';
+  };
+  noise_check: {
+    unit: 'cm-1' | 'nm';
+    signal_window: [number, number];
+    noise_window: [number, number];
+    rms_difference: number | null;
+    noise_std: number | null;
+    factor: number;
+    exceeds_noise: boolean | null;
+  };
+}
+
 export type Region = 'R1' | 'R123';
 export type Bounds = [number, number];
 export type Baseline = Required<Pick<BaselineParams, 'method' | 'lam' | 'max_iter'>> & {
@@ -63,10 +112,11 @@ export interface Recipe {
 export interface RowRequest {
   row_id: string;
   revision: number;
-  source: PointSource | AverageSource;
+  source: PointSource | AverageSource | GroupSource;
   recipe: Recipe;
   expected_source_digest?: string;
   expected_native_digest?: string;
+  membership_reviewed?: boolean;
 }
 
 export interface RowResult {
@@ -76,7 +126,7 @@ export interface RowResult {
   result_digest: string;
   native_digest: string;
   defaults: { modz: Required<DespikeParams>; baseline: Baseline };
-  selection: Partial<AverageResult> & Record<string, unknown>;
+  selection: Partial<AverageResult & GroupEvidence> & Record<string, unknown>;
   label: string;
   axis: {
     quantity: 'raman_shift' | 'wavelength';
@@ -107,6 +157,7 @@ export interface RowResult {
 export interface ComparisonRow {
   paletteSlot: number;
   keepOwn?: boolean;
+  memberScans?: ComparisonScan['scan'][];
   request: RowRequest;
   result: RowResult;
   scan: ComparisonScan['scan'];
