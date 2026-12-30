@@ -35,6 +35,7 @@
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
+  let editing: number | undefined; // linkIndex of the group in the open editor
   let total = 0;
   let offset = 0;
   let loading = false;
@@ -51,7 +52,7 @@
   let previewError = '';
   let previewRevision = 0;
 
-  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id);
+  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id && g.linkIndex === editing);
   $: points = active?.indices ?? [];
   $: disabled = adding || !!collecting || resolving;
   $: invalid = blocked || !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
@@ -72,6 +73,13 @@
     if (change.ready) initialize();
   }
 
+  function edit(group?: Pending) {
+    editing = group?.linkIndex;
+    mode = group?.mode ?? 'each';
+    pointField = group?.indices.join(', ') ?? '';
+    pointError = '';
+  }
+
   function stage(group: Pending) {
     const incoming = groupSelections(group);
     const keys = new Set(selections(groups).map(selectionKey));
@@ -81,6 +89,7 @@
     }
     groups = [...groups, group].sort((a, b) => (a.linkIndex ?? Infinity) - (b.linkIndex ?? Infinity));
     inspect(groupSelections(group).at(-1) ?? null);
+    if (expanded?.scan.id === group.scan.id && !active) edit(group);
   }
 
   onMount(() => {
@@ -171,9 +180,7 @@
       const detail = await getComparisonScan(id, signal);
       if (!current(signal) || detail.scan.id !== id) return;
       expanded = detail;
-      const previous = groups.find(group => !group.bulk && group.scan.id === id);
-      mode = previous?.mode ?? 'each';
-      pointField = previous?.indices.join(', ') ?? '';
+      edit(groups.find(group => !group.bulk && group.scan.id === id));
     } catch (e) {
       if (current(signal)) failure(e, () => expand(id));
     } finally {
@@ -214,7 +221,7 @@
     resetError();
     pointError = '';
     if (!keepText) pointField = indices.join(', ');
-    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: active?.linkIndex };
+    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editing };
     groups = updateGroup(groups, draft);
     inspect(groupSelections(draft).at(-1) ?? null);
   }
@@ -255,12 +262,10 @@
   }
 
   function remove(group: Pending) {
+    const edited = group === active;
     groups = groups.filter(g => g !== group);
     if (previewItem?.scan.id === group.scan.id) inspect(null);
-    if (expanded?.scan.id === group.scan.id && !group.bulk) {
-      mode = 'each';
-      pointField = pointError = '';
-    }
+    if (edited) edit(groups.find(g => !g.bulk && g.scan.id === group.scan.id));
     if (!groups.some(g => g.bulk)) bulk = null;
     resetError();
   }

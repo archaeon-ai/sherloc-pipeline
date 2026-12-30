@@ -163,3 +163,34 @@ it('offers no Compare selection after another Workbench selection fails to load'
   await waitFor(() => expect(nav.getByRole('link', { name: 'Compare ↗' })).toHaveAttribute('href', '#/compare'));
   expect(read).toHaveBeenLastCalledWith(id, 2, expect.anything());
 });
+
+const sameScan = () => comparisonHref([
+  { id, as: 'subset', points: [0, 2], method: 'mean' }, { id, point: 4 },
+]);
+
+it('keeps the other selection of a scan intact when a linked one is removed', async () => {
+  open(sameScan());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add 2' })).toBeEnabled());
+  await fireEvent.click(await screen.findByText(name, { selector: '.scan span' }));
+  await screen.findByLabelText('Points');
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Remove selection for sol 9000' })[1]);
+  expect(screen.getByRole('button', { name: 'Point average' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('Points')).toHaveValue('0, 2');
+  await fireEvent.click(screen.getByRole('button', { name: 'Point 4' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Add 1' }));
+  await waitFor(() => expect(get(comparison).rows.map(row => row.request.source)).toEqual([
+    { kind: 'subset', id, point_indices: [0, 2, 4], average: { method: 'mean' } },
+  ]));
+});
+
+it('turns the open editor to the remaining selection when its own is removed', async () => {
+  open(sameScan());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add 2' })).toBeEnabled());
+  await fireEvent.click(await screen.findByText(name, { selector: '.scan span' }));
+  await screen.findByLabelText('Points');
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Remove selection for sol 9000' })[0]);
+  expect(screen.getByRole('button', { name: 'Each point' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('Points')).toHaveValue('4');
+  await fireEvent.click(screen.getByRole('button', { name: 'Point 2' }));
+  expect(screen.getByRole('button', { name: 'Add 2' })).toBeEnabled();
+});
