@@ -131,3 +131,39 @@ def test_fit_window_and_storage_boundaries(monkeypatch):
             assert decision.summary_row["oh_low_height"] == ""
             expected = (abs(x - 3000) <= 25) | (abs(x - 3900) <= 25)
             assert decision.not_measured == np.flatnonzero(expected).tolist()
+
+
+@pytest.mark.parametrize(("coverage", "expected"), [
+    ("gap", []), ("full", [3200]), ("unscreened", [3200, 3650]),
+])
+def test_size_log_applies_both_checks_to_the_comparison_model(tmp_path, monkeypatch, coverage, expected):
+    """Only the comparison model's own surviving rows can give a kept_by mark."""
+    import json
+
+    from sherloc_pipeline.core import fitting
+    from sherloc_pipeline.models.fitting import FitResult, PeakFit
+
+    kwargs = hydration_settings(X, load_config())
+    y = 10 + np.sin(X) + 30 * np.exp(-4 * np.log(2) * ((X-3200)/130)**2)
+    mask = dict(gap=abs(X - 3200) <= 23, full=np.zeros_like(X, bool), unscreened=None)[coverage]
+    # The selected model has one wide line. The comparison fit uses a
+    # narrower line at the same center, plus a component on noise alone.
+    band = PeakFit(3200, 30, 130, 55, 4000, 30, True, True, True)
+    rows = [dict(center_cm1=c, fwhm_cm1=w, snr=5, pass_sharpness=True, pass_r2=True)
+            for c, w in [(3200, 50), (3650, 70)]]
+
+    def fit(x, y, *args):
+        selection = dict(ftest_size=2, ftest_peaks=rows, aicc_size=1)
+        return FitResult([band], 0.9, 10, 100, [], selection=selection), y, np.zeros_like(y)
+
+    monkeypatch.setattr(fitting, "fit_hydration_spectrum", fit)
+    with patch("sherloc_pipeline.visualization.fitting_plots.plot_fit_overlay"):
+        point = dict(point_idx=1, y=y, hydration_masked=mask)
+        result = _fit_point_hydration(
+            point, **kwargs, sol="0001", target="Synthetic", scan="scan", out_dir=str(tmp_path),
+            oh_plot=(2600, 4000), plot_mask_oh=(X >= 2600) & (X <= 4000),
+        )
+    assert [p["center_cm1"] for p in result["accepted_peaks"]] == [3200]
+    log = json.loads(next(tmp_path.glob("*_sizes.json")).read_text())
+    assert log["aicc_size"] == 1 and log["ftest_size"] == 2
+    assert [p["center_cm1"] for p in log["ftest_peaks"]] == expected

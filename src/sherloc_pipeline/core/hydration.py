@@ -15,7 +15,7 @@ from sherloc_pipeline.models.fitting import FitResult, PeakFit
 
 
 def hydration_settings(x: np.ndarray, cfg) -> dict[str, Any]:
-    """Arguments shared by the point worker and the live map, prepared once per scan."""
+    """Arguments shared by the point worker and the live map for a given spectral axis."""
     fit_cfg = cfg.fitting or {}
     # Phua et al. (2024) give the O-H search window and FWHM bounds.
     # The pipeline sets the peak center range and pre-fit SNR gate.
@@ -64,6 +64,7 @@ class HydrationDecision:
     model: np.ndarray | None = None
     line: np.ndarray | None = None
     use: np.ndarray | None = None
+    screening: HydrationMaskConfig | None = None
 
 
 def decide_hydration(
@@ -141,4 +142,7 @@ def decide_hydration(
         candidates = [i for i in candidates if checks[i].kept]
     accepted = [result.peaks[i] for i in candidates]
     summary.update(oh_detected=bool(accepted), oh_n_accepted=len(accepted))
-    return HydrationDecision(summary, sorted(set(not_measured)), accepted, result, model, line, use)
+    return HydrationDecision(
+        summary, sorted(set(not_measured)), accepted, result, model, line, use,
+        screening=hydration_mask if masked is not None else None,
+    )

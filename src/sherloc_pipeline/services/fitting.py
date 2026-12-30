@@ -49,6 +49,7 @@ import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional, Dict, List, Any, Mapping, Sequence, Set, Tuple
 from uuid import uuid4
 
@@ -58,7 +59,7 @@ from rich.console import Console
 from rich.progress import Progress, BarColumn, TextColumn, MofNCompleteColumn, TimeElapsedColumn
 
 from sherloc_pipeline.core.hydration import decide_hydration, hydration_settings
-from sherloc_pipeline.core.hydration_mask import NOT_MEASURED_METHOD, HydrationMaskConfig
+from sherloc_pipeline.core.hydration_mask import NOT_MEASURED_METHOD, HydrationMaskConfig, check_bands
 from sherloc_pipeline.core.rising_baseline import RisingBaselineConfig
 
 from .base import ServiceResult
@@ -789,10 +790,16 @@ def _fit_point_hydration(
         save_peak_table(accepted_peaks, str(peaks_csv), fwhm_cap=width_cap)
         selection = oh_result.selection
         if selection and selection['ftest_peaks']:
-            # Apply the worker gates to the comparison fit before the persist reader compares centers.
+            # The comparison model can have different widths and neighbors.
+            # Assess its own joint heights before comparing persisted centers.
+            rows = selection['ftest_peaks']
+            if decision.screening is not None:
+                peaks = [SimpleNamespace(m_cm1=r['center_cm1'], fwhm=r['fwhm_cm1']) for r in rows]
+                checks = check_bands(x, y_full, decision.use, peaks, oh_roi, decision.screening)
+                rows = [row for row, check in zip(rows, checks) if check.kept]
             selection['ftest_peaks'] = [
                 {**row, 'fwhm_at_cap': fwhm_at_cap(row['fwhm_cm1'], width_cap)}
-                for row in selection['ftest_peaks']
+                for row in rows
                 if row['pass_r2'] and center_lo <= row['center_cm1'] <= center_hi
             ]
         sidecar = _write_size_sidecar(peaks_csv, selection)
