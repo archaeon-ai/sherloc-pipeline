@@ -7,7 +7,11 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from sherloc_pipeline.models.comparison import SHA, Key, Record
-from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikeParamsSchema
+from sherloc_pipeline.models.interactive import (
+    BaselineParamsSchema,
+    DespikeParamsSchema,
+    FitParamsSchema,
+)
 
 RowKey = Annotated[Key, Field(max_length=48)]
 Index = Annotated[int, Field(ge=0, le=2**31 - 1)]
@@ -93,6 +97,28 @@ class Baseline(BaselineParamsSchema, Record):
         return self
 
 
+class Fitting(FitParamsSchema, Record):
+    """Require an explicit Workbench profile. No comparison-specific fitter defaults."""
+
+    @model_validator(mode="after")
+    def interactive_limits(self):
+        if self.model_fields_set != set(type(self).model_fields):
+            raise ValueError("Supply all interactive fit settings")
+        if len(self.wavenumber_range) != 2 or self.wavenumber_range[0] >= self.wavenumber_range[1]:
+            raise ValueError("Use ordered fit bounds")
+        if len(self.fwhm_bounds) != 2 or not 0 < self.fwhm_bounds[0] < self.fwhm_bounds[1]:
+            raise ValueError("Use increasing positive width bounds")
+        if (
+            not 1 <= self.max_peaks <= 10
+            or not 1 <= self.min_snr <= 20
+            or not (2 * self.min_snr).is_integer()
+        ):
+            raise ValueError("Choose 1 to 10 peaks and a minimum SNR of 1 to 20 in steps of 0.5")
+        if self.domain in ("hydration", "fluorescence") and self.model_selection != "aicc":
+            raise ValueError("Hydration and fluorescence require AICc")
+        return self
+
+
 class Recipe(Record):
     region: Literal["R1", "R123"]
     despike_method: Literal["none", "ml", "modz"]
@@ -100,9 +126,12 @@ class Recipe(Record):
     level: Literal["norm", "base", "bkg_base"]
     background: Background | None = None
     baseline: Baseline | None = None
+    fitting: Fitting | None = None
 
     @model_validator(mode="after")
     def ordered_steps(self):
+        if self.fitting and (self.region == "R123") != (self.fitting.domain == "fluorescence"):
+            raise ValueError("Fit domain does not match the spectral quantity")
         if (self.despike_method == "modz") != (self.despike_params is not None):
             raise ValueError("Only modz takes live despike settings")
         if self.region != "R1" and self.despike_method == "modz":
@@ -130,10 +159,13 @@ class RowRequest(Record):
     recipe: Recipe
     expected_source_digest: SHA | None = None
     expected_native_digest: SHA | None = None
+    expected_input_digest: SHA | None = None
     membership_reviewed: bool = False
 
     @model_validator(mode="after")
     def check_members(self):
+        if self.expected_input_digest and not self.recipe.fitting:
+            raise ValueError("Only a fit accepts a processed input digest")
         if self.source.kind == "group":
             members = self.source.members
             if len({s.id for s in members}) != len(members):

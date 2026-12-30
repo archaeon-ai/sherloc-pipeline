@@ -14,6 +14,7 @@ from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikePar
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
 from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
+from sherloc_pipeline.services.comparison_fit import fit_row
 from sherloc_pipeline.services.comparison_groups import (
     Member,
     check_compatibility,
@@ -377,11 +378,13 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     if body.expected_native_digest and body.expected_native_digest != result.native_digest:
         raise HTTPException(409, "Source changed. Refresh the selection.")
     try:
-        return process_row(
-            result,
-            body.recipe.model_dump(mode="json", exclude_none=True),
-            interactive_steps(request.app.state.config),
-        )
+        steps = interactive_steps(request.app.state.config)
+        recipe = body.recipe.model_dump(mode="json", exclude_none=True)
+        fitting = recipe.pop("fitting", None)
+        prepared = process_row(result, recipe, steps)
+        if body.expected_input_digest and prepared.result_digest != body.expected_input_digest:
+            raise HTTPException(409, "Fit input changed. Review the processing steps.")
+        return fit_row(prepared, fitting, steps) if fitting else prepared
     except StepError as exc:
         if exc.status_code in (400, 422):
             raise HTTPException(422, exc.detail) from exc
@@ -441,6 +444,8 @@ def comparison_export_file(
                     and not item.request.membership_reviewed
                 ):
                     raise HTTPException(422, "Check membership before exporting this group.")
+                if result.node.fit and result.node.fit.status == "failed":
+                    raise HTTPException(422, "Retry or cancel the failed fit before export.")
                 if result.result_digest != item.result_digest:
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)

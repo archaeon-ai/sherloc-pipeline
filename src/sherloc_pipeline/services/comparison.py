@@ -58,6 +58,7 @@ class ResolvedRow:
     parents: tuple["ResolvedRow", ...] = ()
 
     columns: dict[str, list[float]] = field(default_factory=dict)
+    fit_columns: dict[str, list[float | None]] = field(default_factory=dict)
 
     @cached_property
     def native_digest(self):
@@ -99,6 +100,7 @@ class ResolvedRow:
                 "node": self.node.model_dump(exclude={"id", "label", "curve_sha256"}),
                 "y": array_sha256(self.y),
                 "inputs": [row.result_digest for row in self.parents],
+                "fit_columns": self.fit_columns,
                 "columns": {name: array_sha256(values) for name, values in self.columns.items()},
             }
         )
@@ -126,6 +128,7 @@ class ResolvedRow:
             "path": self.path,
             "steps": [step.model_dump() for step in n.steps],
             "fit": n.fit,
+            **self.fit_columns,
             "provenance": n.source["provenance"],
             "warnings": n.warnings,
         }
