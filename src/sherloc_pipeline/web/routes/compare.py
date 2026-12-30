@@ -1,5 +1,6 @@
 """Read-only spectrum comparisons within the current access tier."""
 
+import math
 import os
 from contextlib import contextmanager
 from dataclasses import replace
@@ -69,6 +70,14 @@ def read_snapshot(request: Request):
         session.rollback()
 
 
+def point_metadata(point):
+    """Unavailable measurements have a JSON null, including nonfinite photodiodes."""
+    return {
+        key: None if isinstance(value, float) and not math.isfinite(value) else value
+        for key, value in point.model_dump(exclude=DISPLAY_FIELDS).items()
+    }
+
+
 def scan_metadata(scan, detail):
     # Processing errors can include local storage paths, even on the team tier.
     return {
@@ -89,7 +98,7 @@ def comparison_scan(request: Request, scan_id: UUID):
         return {
             "schema_version": API_SCHEMA_VERSION,
             "scan": scan_metadata(scan, detail),
-            "points": [point.model_dump(exclude=DISPLAY_FIELDS) for point in points],
+            "points": [point_metadata(point) for point in points],
             "n_points": len(points),
         }
 
@@ -112,7 +121,7 @@ def identify_by_evidence(row: ResolvedRow) -> ResolvedRow:
 
 def prepare_inputs(request, scan, metadata, recipe, subset=None, missing_regions=()):
     records = ordered_points(request.state.db, scan.id, subset)
-    points = {p.point_index: p.model_dump(exclude=DISPLAY_FIELDS) for p in records}
+    points = {p.point_index: point_metadata(p) for p in records}
     if len(points) != len(records):
         raise HTTPException(422, "Duplicate point indices in this scan")
     if len(points) * scan.n_channels > 5_000_000:
@@ -329,7 +338,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         body.source.model_dump(mode="json"),
         body.recipe.model_dump(exclude_none=True),
         metadata,
-        points[0].model_dump(exclude=DISPLAY_FIELDS),
+        point_metadata(points[0]),
         spectrum.model_dump(),
     )
 

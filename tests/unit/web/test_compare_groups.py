@@ -547,3 +547,22 @@ async def test_public_archive_style_groups_never_inherit_a_shot_count(api, datab
         response = await client.post(ROW, json=body)
         assert response.status_code == 403
         assert "synthetic_detail" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reading", [np.inf, -np.inf])
+async def test_nonfinite_stored_photodiode_is_unavailable_but_does_not_hide_a_point(
+    api, database, reading
+):
+    with get_session_factory(database).begin() as session:
+        session.get(ScanPointORM, synthetic_id(9000, 1)).photodiode_mean = float(reading)
+    async with api() as client:
+        selection = await client.get(f"/api/compare/scans/{synthetic_id(9000)}")
+        assert selection.status_code == 200
+        assert selection.json()["points"][1]["photodiode_mean"] is None
+        point = await result(client, point_request(index=1))
+        assert point["level"] == "dark"
+        subset = await result(client, average_request([0, 1]))
+        assert subset["level"] == "mixed" and subset["selection"]["laser_normalized"] == 1
+        rejected = await client.post(ROW, json=group_request())
+        assert rejected.status_code == 422 and "normalization is incomplete" in rejected.text

@@ -606,12 +606,14 @@ def _wavelength_filter_info(region: str) -> Optional[dict]:
     return None
 
 
+def _positive_photodiode(value: float | None) -> bool:
+    return value is not None and value > 0 and bool(np.isfinite(value))
+
+
 def _apply_laser_normalization(
     session: Session,
     scan_id: str,
     intensities_by_point: list[tuple[int, np.ndarray]],
-    *,
-    applied_indices: set[int] | None = None,
 ) -> tuple[list[np.ndarray], bool, Optional[float]]:
     """Apply on-the-fly laser normalization to Loupe dark-subtracted spectra.
 
@@ -649,10 +651,8 @@ def _apply_laser_normalization(
     was_applied = False
     for pt_idx, arr in intensities_by_point:
         pd_val = pd_map.get(pt_idx)
-        if pd_val and pd_val > 0:
+        if _positive_photodiode(pd_val):
             normalized.append(arr * (max_pd / pd_val))
-            if applied_indices is not None:
-                applied_indices.add(pt_idx)
             was_applied = True
         else:
             normalized.append(arr)  # No photodiode for this point, pass through
@@ -821,7 +821,6 @@ class AverageInputs:
     despike: _DespikeOutcome
     normalization_applied: bool
     max_photodiode: Optional[float]
-    applied_indices: set[int]
 
 
 def collect_average_inputs(
@@ -891,11 +890,8 @@ def collect_average_inputs(
         suffix = " for subset" if point_indices is not None else ""
         raise HTTPException(status_code=404, detail=f"No valid spectra found{suffix}")
 
-    applied_indices = set()
     if is_loupe and spec_type == "dark_subtracted":
-        values, normalized, maximum = _apply_laser_normalization(
-            session, scan_id, indexed, applied_indices=applied_indices,
-        )
+        values, normalized, maximum = _apply_laser_normalization(session, scan_id, indexed)
     else:
         values = [arr for _, arr in indexed]
         normalized = spec_type == "laser_normalized"
@@ -903,7 +899,7 @@ def collect_average_inputs(
 
     return AverageInputs(
         region, spec_type, axes, axis_rows, point_indices, [idx for idx, _ in indexed],
-        np.stack(values), outcome, normalized, maximum, applied_indices,
+        np.stack(values), outcome, normalized, maximum,
     )
 
 
@@ -1272,7 +1268,10 @@ def average_contributors(scan: ScanORM, inputs: AverageInputs):
         provenance = build_spectrum_provenance(
             scan, rows[idx], inputs.axes, inputs.region, inputs.spectrum_type,
             "point", [idx], [idx], values,
-            normalization_applied=idx in inputs.applied_indices,
+            normalization_applied=(
+                inputs.normalization_applied and inputs.spectrum_type == "dark_subtracted"
+                and _positive_photodiode(rows[idx][0][0].scan_point.photodiode_mean)
+            ),
             max_photodiode=inputs.max_photodiode, despike_applied=bool(applied),
             despike_method=method, despike_lineage=lineage,
             masked_positions=_channels_to_served_positions(channels, channel_indices),
