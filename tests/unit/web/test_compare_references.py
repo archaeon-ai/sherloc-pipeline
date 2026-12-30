@@ -317,3 +317,20 @@ async def test_references_cannot_bypass_the_disabled_or_public_gate(api, databas
     async with api() as client:
         assert (await client.post(ROW, json=selection(data))).status_code == 404
     native_worker.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_other_native_intensity_unit_is_preserved_in_the_key_and_graph(
+    api, database, native_worker
+):
+    data = catalog(database, {"trace": {"y_unit": "Photons per channel"}})
+    async with api() as client:
+        data.attach(client._transport.app)
+        body, rows = await resolved_export(client, [selection(data)])
+        proof, archive = await reviewed_download(client, body)
+    assert rows[0]["y_unit"] == "other"
+    assert "Photons per channel" in proof["display"]["legend"]["lines"][0][0]["text"]
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        doc = Comparison.model_validate_json(z.read("metadata.json"))
+        assert doc.nodes[0].source["reference"]["y_unit"] == "Photons per channel"
+        assert b"Photons per channel" not in z.read("spectra.csv")

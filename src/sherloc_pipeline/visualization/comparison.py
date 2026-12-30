@@ -362,7 +362,10 @@ def names_and_paths(curves, rows, xlim, options, warnings):
     groups = []
     for i, (c, row) in enumerate(zip(curves, rows, strict=True), 1):
         label = row["label"]
-        name = label + (f" ({unit_label(c['y_unit'])})" if unlike else "")
+        unit = (
+            (c.get("stated_unit") or "other") if c["y_unit"] == "other" else unit_label(c["y_unit"])
+        )
+        name = label + (f" ({unit})" if unlike else "")
         text = f"{i}  {name}" if numbered else name
         if content == "numbers":
             text = str(i)
@@ -554,7 +557,10 @@ def layout(curves, settings):
         excitation = {c.get("excitation_nm") for c in curves}
         if None in excitation or len(excitation) > 1:
             warnings.append("Excitation differs or is unstated.")
-        resolution = {(c.get("resolution") or {}).get("value") for c in curves}
+        resolution = {
+            (c["resolution"]["value"], c["resolution"]["unit"]) if c.get("resolution") else None
+            for c in curves
+        }
         if None in resolution or len(resolution) > 1:
             warnings.append("Resolution differs or is unstated.")
     unit = unit_label(curves[0]["y_unit"]) if comparable else "source units"

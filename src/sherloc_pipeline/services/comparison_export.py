@@ -198,6 +198,7 @@ def render(
             fit_y=row.fit_columns.get("fit_y"),
             fit_domain=row.node.fit.request["fitting"]["domain"] if row.node.fit else None,
             y_unit=row.node.y_unit,
+            stated_unit=row.node.source.get("provenance", {}).get("intensity_unit"),
             laboratory=row.node.kind == "reference",
             excitation_nm=row.node.source.get("provenance", {}).get("excitation_nm"),
             resolution=row.node.axis.reported_resolution,
