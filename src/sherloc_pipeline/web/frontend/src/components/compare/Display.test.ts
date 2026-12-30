@@ -84,6 +84,7 @@ it('applies a match, protects the measured factor, then resets to manual scaling
   await fireEvent.click(button(/^2 /));
   await fireEvent.click(button('Format'));
   expect(screen.getByLabelText('Display scale')).toHaveValue(2);
+  expect(button('Reset scale')).toBeDisabled();
   await fireEvent.click(button('Cancel'));
   await fireEvent.click(button(/^1 /));
   await fireEvent.click(button('Reset scale'));

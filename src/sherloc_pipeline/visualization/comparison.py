@@ -189,13 +189,24 @@ def display_factors(curves, settings):
     return factors
 
 
+def union(segments):
+    """The stretches that at least one segment covers, in order and apart from each other."""
+    merged = []
+    for a, b in sorted(segments):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
 def common_coverage(curves, limits):
     """Whether some stretch of the range lies within a continuous segment of every curve."""
     shared = [tuple(limits)]
     for c in curves:
         x = c["x"]
         starts = [0, *c["break_before"], len(x)]
-        segments = [(min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:])]
+        segments = union((min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:]))
         shared = [(max(a, c0), min(b, c1)) for a, b in shared for c0, c1 in segments]
         shared = [(a, b) for a, b in shared if a < b]
     return len(curves) < 2 or bool(shared)
