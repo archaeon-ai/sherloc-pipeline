@@ -688,8 +688,10 @@ class MapJobStatusResponse(BaseModel):
 class MapJobFitDomainDTO(BaseModel):
     """One domain's fit outcome for a single point, as streamed."""
 
-    status: str  # "measured" | "below_threshold" | "missing"
+    status: str  # measured, below_threshold, missing, not_assessed or not_measured
     peaks: List[Dict[str, Any]] = Field(default_factory=list)
+    reason: Optional[str] = Field(default=None, exclude_if=lambda v: v is None)
+    screened: Optional[bool] = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class MapJobFitPointDTO(BaseModel):

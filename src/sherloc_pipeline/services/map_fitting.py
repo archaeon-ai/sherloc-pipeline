@@ -32,14 +32,11 @@ from sherloc_pipeline.core.calibration import (
 )
 from sherloc_pipeline.core.fitting import (
     FILTER_FWHM_MIN_CM1_DEFAULT,
-    fit_hydration_spectrum,
     fit_spectrum,
-    hydration_parsimony,
 )
 from sherloc_pipeline.core.mineral_id import (
     MineralRule,
     assign_min_id,
-    classify_hydration_band,
     classify_organic_band,
     load_mineral_rules,
 )
@@ -51,6 +48,7 @@ from sherloc_pipeline.core.preprocessing import (
 )
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
+from sherloc_pipeline.services.map_hydration import fit_map_hydration, map_hydration_input, stored_masks
 from sherloc_pipeline.services.spectrum_axes import resolve_spectrum_axes
 
 logger = logging.getLogger(__name__)
@@ -76,8 +74,10 @@ _LARGE_SCAN_POINTS = 200
 class DomainResult:
     """Per-domain fitting result for a single scan point."""
 
-    status: str  # "measured" | "below_threshold" | "missing"
+    status: str  # measured, below_threshold, missing, not_assessed or not_measured
     peaks: list[dict[str, Any]] = field(default_factory=list)
+    reason: str | None = None
+    screened: bool | None = None
     # Each peak dict contains:
     #   For Raman domains: center_cm1, snr, assignment, fwhm_cm1, amplitude, area
     #   For fluorescence: center_nm, snr, assignment, fwhm_nm, amplitude, area
@@ -142,6 +142,7 @@ def _load_point_spectra(
     region: str = "R1",
     *,
     skip_unreadable: bool = False,
+    parent_ids: dict[str, str] | None = None,
     spectrum_type: str = "dark_subtracted",
 ) -> dict[str, np.ndarray]:
     """Load spectra for scan points from DB.
@@ -151,6 +152,7 @@ def _load_point_spectra(
         scan_point_ids: Scan point UUIDs to load.
         region: Detector region ("R1", "R2", "R3").
         spectrum_type: Measured representation resolved from the scan's source.
+        parent_ids: When supplied, record the spectrum ID for each decoded point.
         skip_unreadable: How to treat a stored blob that will not decode.
             The default, False, lets the decode error out and fail the job
             that asked for it. A corrupt spectrum must not be downgraded to
@@ -200,6 +202,8 @@ def _load_point_spectra(
             )
             continue
         result[s.scan_point_id] = data
+        if parent_ids is not None:
+            parent_ids[s.scan_point_id] = s.id
     return result
 
 
@@ -242,9 +246,8 @@ def _fallback_fluor_wavelength(session, scan_point_id, spectrum_type):
 
 
 # Domains fitted on the non-despiked spectrum: sharp mineral peaks can be hit
-# by despiking. Organics and hydration (broad, hard
-# to confuse with cosmic rays) are fitted on the despiked spectrum, matching
-# the point pipeline.
+# by despiking. Organics use the map's live despike. Hydration follows
+# the batch path separately, using the stored ML and O-H masks.
 _NON_DESPIKED_DOMAINS = frozenset({"minerals"})
 
 
@@ -303,6 +306,8 @@ def _fit_raman_domain(
     baseline_params: BaselineParams | None = None,
     baseline_weights: np.ndarray | None = None,
     preprocessed: bool = False,
+    hydration_masked: np.ndarray | None = None,
+    point_index: int = 0,
 ) -> DomainResult:
     """Fit a single Raman domain (minerals, organics, or hydration) for one point.
 
@@ -311,6 +316,8 @@ def _fit_raman_domain(
         intensity_r1: Dark-subtracted intensity array (R1 region only).
         config: Full pipeline config dict.
         domain: One of "minerals", "organics", "hydration".
+        point_index: Index of this point in the scan.
+        hydration_masked: Excluded channels on the pre-baseline hydration input.
         baseline_params: asPLS baseline parameters (or None to skip).
         baseline_weights: Weight vector for asPLS (protect peak windows).
         preprocessed: When True, ``intensity_r1`` has already been
@@ -325,6 +332,8 @@ def _fit_raman_domain(
     fitting_cfg = config.get("fitting", {})
 
     x = wavenumber_r1.astype(np.float64)
+    if domain == "hydration":
+        return DomainResult(**fit_map_hydration(x, intensity_r1, config, hydration_masked, _SNR_THRESHOLD, point_index))
     if preprocessed:
         y = intensity_r1.astype(np.float64)
     else:
@@ -388,43 +397,17 @@ def _fit_raman_domain(
         }
         assign_fn = classify_organic_band
 
-    elif domain == "hydration":
-        roi = tuple(fitting_cfg.get("hydration_fit_range", [2800, 3900]))
-        cfg = {
-            "r1_fit_range": list(roi),
-            "fit_fwhm_min_initial_cm1": fitting_cfg.get("hydration_fwhm_min_cm1", 50),
-            "filter_fwhm_min_cm1": fitting_cfg.get("hydration_fwhm_min_cm1", 50),
-            "fwhm_max_cm1": fitting_cfg.get("hydration_fwhm_max_cm1", 300),
-            "slit_width_cm1_default": fitting_cfg.get("slit_width_cm1_default", 34.1),
-            "slit_pref_weight": 0.0,  # No slit preference for hydration
-            "low_fwhm_edge_penalty": 0.0,
-            "max_peaks": fitting_cfg.get("hydration_max_peaks", 2),
-            "peak_separation_cm1": fitting_cfg.get("peak_separation_cm1", 25),
-            "r_squared_min": fitting_cfg.get("hydration_r2_min", 0.25),
-            "min_snr": fitting_cfg.get("hydration_min_snr", 3.0),
-            "min_seed_snr": fitting_cfg.get("hydration_min_snr", 3.0),
-            "min_display_snr": fitting_cfg.get("min_display_snr", 2.0),
-            "min_amp_sigma_multiplier": fitting_cfg.get("min_amp_sigma_multiplier", 0.3),
-            "hydration_noise_window": fitting_cfg.get("hydration_noise_window", (2000.0, 2100.0)),
-            "parsimony": hydration_parsimony(fitting_cfg),
-            "posthoc_filters": fitting_cfg.get("posthoc_filters", {}),
-        }
-        assign_fn = classify_hydration_band
-
     else:
         return DomainResult(status="missing")
 
     # Run fitting
     try:
-        if domain == "hydration":
-            fit_result, _, _ = fit_hydration_spectrum(x, y, cfg, roi)
-        else:
-            fit_result, _ = fit_spectrum(
-                x, y, cfg, roi=roi,
-                negative_spike_sigma=(
-                    fitting_cfg.get("minerals_negative_spike_sigma") if domain == "minerals" else None
-                ),
-            )
+        fit_result, _ = fit_spectrum(
+            x, y, cfg, roi=roi,
+            negative_spike_sigma=(
+                fitting_cfg.get("minerals_negative_spike_sigma") if domain == "minerals" else None
+            ),
+        )
     except Exception as exc:
         logger.debug("Raman fit failed for domain=%s: %s", domain, exc)
         return DomainResult(status="missing")
@@ -725,10 +708,15 @@ class MapFitService:
         sp_ids = [sp.id for sp in scan_points]
         spectrum_type = resolve_spectrum_type(session.get(ScanORM, scan_id))
         r1_spectra: dict[str, np.ndarray] = {}
+        parents = {}
         if raman_domains:
             r1_spectra = _load_point_spectra(
-                session, sp_ids, region="R1", spectrum_type=spectrum_type
+                session, sp_ids, region="R1", spectrum_type=spectrum_type, parent_ids=parents,
             )
+        hydration_masks = (
+            stored_masks(session, parents)
+            if "hydration" in domains and spectrum_type == "dark_subtracted" else {}
+        )
 
         # Fluorescence inputs for every point in one batch: the ML-despiked
         # R1-R3 rows when current, else the measured rows, then the laser
@@ -793,7 +781,7 @@ class MapFitService:
         bl_params: BaselineParams | None = None
         bl_weights: np.ndarray | None = None
         despike_params = despike_params_from_config(self.config)
-        if raman_domains:
+        if any(domain != "hydration" for domain in raman_domains):
             pre_cfg = self.config.get("preprocessing", {})
             bl_cfg = pre_cfg.get("baseline", {})
             bl_params = BaselineParams(
@@ -825,6 +813,8 @@ class MapFitService:
                 prep_parts.append(f"{len(no_photodiode)} requested pts have no photodiode (fitted unnormalized)")
             if bl_params is not None:
                 prep_parts.append(f"baseline(asPLS lam={bl_params.lam:.0e}, iters={bl_params.iters})")
+            if "hydration" in raman_domains:
+                prep_parts.append("O-H fitted before baseline subtraction")
             # Map mode fits single points, which are never background-subtracted.
             prep_msg = f"Preprocessing: {', '.join(prep_parts)}"
             print(f"[map-fit] {prep_msg}", flush=True)
@@ -868,32 +858,34 @@ class MapFitService:
                 else:
                     intensity_r1 = raw_intensity
 
-                # Despike + asPLS baseline once per point per variant
-                # (despiked for organics/hydration, not for minerals; see
-                # _NON_DESPIKED_DOMAINS). Recomputing inside each domain
-                # repeated the most expensive preprocessing step once per
-                # selected Raman domain.
+                # Only minerals and organics use the map's baseline correction.
                 prepped_by_variant: dict[bool, np.ndarray] = {}
                 for domain in raman_domains:
-                    despike = domain not in _NON_DESPIKED_DOMAINS
-                    if despike not in prepped_by_variant:
-                        try:
-                            prepped_by_variant[despike] = _preprocess_r1_intensity(
-                                wavenumber_r1, intensity_r1, bl_params, bl_weights,
-                                despike_params=despike_params,
-                                despike=despike,
-                            )
-                        except Exception:
-                            logger.debug("Preprocessing failed for point %d", point_index)
-                            prepped_by_variant[despike] = intensity_r1.astype(np.float64)
-                    prepped_r1 = prepped_by_variant[despike]
                     try:
-                        result = _fit_raman_domain(
-                            wavenumber_r1, prepped_r1, self.config, domain,
-                            baseline_params=bl_params,
-                            baseline_weights=bl_weights,
-                            preprocessed=True,
-                        )
+                        if domain == "hydration":
+                            factor = None if spectrum_type == "laser_normalized" else (max_pd / pd_val if pd_val else 1.0)
+                            axis, signal, masked = map_hydration_input(
+                                r1_spectra[sp.id], wavenumber_r1, r1_mask, factor,
+                                hydration_masks.get(sp.id, (None, None)), self.config,
+                            )
+                            result = _fit_raman_domain(
+                                axis, signal, self.config, domain, hydration_masked=masked, point_index=point_index,
+                            )
+                        else:
+                            despike = domain not in _NON_DESPIKED_DOMAINS
+                            if despike not in prepped_by_variant:
+                                try:
+                                    prepped_by_variant[despike] = _preprocess_r1_intensity(
+                                        wavenumber_r1, intensity_r1, bl_params, bl_weights,
+                                        despike_params=despike_params, despike=despike,
+                                    )
+                                except Exception:
+                                    logger.debug("Preprocessing failed for point %d", point_index)
+                                    prepped_by_variant[despike] = intensity_r1.astype(np.float64)
+                            result = _fit_raman_domain(
+                                wavenumber_r1, prepped_by_variant[despike], self.config, domain,
+                                baseline_params=bl_params, baseline_weights=bl_weights, preprocessed=True,
+                            )
                     except Exception as exc:
                         logger.debug(
                             "Raman domain %s failed for point %d: %s",
@@ -901,14 +893,18 @@ class MapFitService:
                             point_index,
                             exc,
                         )
-                        result = DomainResult(status="missing")
+                        result = (DomainResult(status="not_assessed", reason="O-H fit failed")
+                                  if domain == "hydration" else DomainResult(status="missing"))
                     domain_results[domain] = result
                     if result.status == "measured":
                         detections[domain] += 1
             else:
                 # No R1 spectrum available
                 for domain in raman_domains:
-                    domain_results[domain] = DomainResult(status="missing")
+                    domain_results[domain] = (
+                        DomainResult(status="not_assessed", reason="No R1 spectrum")
+                        if domain == "hydration" else DomainResult(status="missing")
+                    )
 
             # Fit fluorescence if requested
             if "fluorescence" in domains:
@@ -971,6 +967,8 @@ class MapFitService:
                             r2_val = pk.get("r2")
                 elif dr.status == "below_threshold":
                     peak_parts.append(f"{d}:below_thresh")
+                elif dr.reason:
+                    peak_parts.append(f"{d}: {dr.reason}")
             r2_str = f" R²={r2_val:.3f}" if r2_val is not None else ""
             if peak_parts:
                 log_msg = f"Pt {point_index}/{total}: {', '.join(peak_parts)}{r2_str}"

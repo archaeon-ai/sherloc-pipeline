@@ -651,7 +651,11 @@ def make_fitting_callbacks(
             "x": result.x,
             "y": result.y,
             "results": {
-                domain: {"status": dr.status, "peaks": dr.peaks}
+                domain: {
+                    "status": dr.status, "peaks": dr.peaks,
+                    **({"reason": dr.reason} if dr.reason is not None else {}),
+                    **({"screened": dr.screened} if dr.screened is not None else {}),
+                }
                 for domain, dr in result.results.items()
             },
         }
