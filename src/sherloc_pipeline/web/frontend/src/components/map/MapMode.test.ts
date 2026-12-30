@@ -503,3 +503,12 @@ it('starts a new live map without replaying a prior point from its classificatio
   expect(values?.map(v => v.status)).toEqual(['measured', 'missing', 'missing']);
   expect(screen.queryByText(/Not assessed or not measured/)).toBeNull();
 });
+
+it('keeps a mineral result off unrelated class layers', async () => {
+  const handlers = await startFit();
+  handlers.onPointFitted(pointFrame(0, 17, 1));
+  await waitFor(() => expect(hiCarbValues()[0].value).toBe(17));
+  const unrelated = get(mapLayers).find(l => l.domain === 'minerals' && l.class_id === 'olivine');
+  expect(unrelated?.values[0].status).toBe('missing');
+  expect(unrelated?.values[0].value).toBeNull();
+});
