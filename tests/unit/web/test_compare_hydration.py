@@ -268,3 +268,31 @@ async def test_disabled_screening_and_other_domains_have_no_mask_evidence(api, s
         for domain in ("minerals", "organics"):
             row = await result(client, fit_request(body, domain, signal))
             assert "hydration_mask" not in row["fit"]["provenance"]
+
+
+@pytest.mark.asyncio
+async def test_averages_never_inherit_a_contributors_hydration_mask(api, screened):
+    from tests.unit.web.test_compare_averages import average_request
+    from tests.unit.web.test_compare_groups import group_request
+
+    selections = [
+        average_request(), average_request([0]), average_request([0, 1, 2], method="median"),
+        group_request(), group_request(option="scan_averages"),
+    ]
+    async with api() as client:
+        originals = []
+        for body in selections:
+            signal = await result(client, body)
+            request = fit_request(body, "hydration", signal)
+            answer = await client.post(ROW, json=request)
+            assert answer.status_code == 200
+            fit = answer.json()["fit"]
+            assert "hydration_mask" not in fit["provenance"]
+            assert fit["hydration_batch_check"]["screening_note"] == (
+                "O-H bands are not screened for cosmic rays."
+            )
+            originals.append((request, answer.content))
+        with get_session_factory(screened).begin() as session:
+            session.query(CosmicRayMaskORM).filter_by(method=MASK_METHOD).delete()
+        for request, content in originals:
+            assert (await client.post(ROW, json=request)).content == content
