@@ -182,3 +182,27 @@ def test_empty_hydration_records_only_the_actual_line(fake_config):
     assert result.response.r_squared is None
     assert result.fit.model is None
     assert result.fit.line[0] is None and result.fit.line[result.fit.indices[0]] == 2.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["minerals", "organics", "fluorescence"])
+async def test_a_range_with_extra_values_still_uses_its_first_two(domain, client):
+    body = fit_body(domain)
+    plain = await client.post("/api/process/fit", json=body)
+    body["params"]["fitting"]["wavenumber_range"] = [
+        *body["params"]["fitting"]["wavenumber_range"],
+        5000,
+    ]
+    response = await client.post("/api/process/fit", json=body)
+    assert response.status_code == 200, response.text
+    for key in ("peaks", "residual", "corrected", "r_squared"):
+        assert response.json()[key] == plain.json()[key]
+
+
+@pytest.mark.asyncio
+async def test_a_given_scale_ignores_an_unusable_configured_exposure(client, fake_config):
+    fake_config.preprocessing["background_subtraction"] = {"pulses_per_point": 10**400}
+    body = dict(wavenumber=[800, 900], intensity=[2, 3], bg_type="as", scale=1)
+    response = await client.post("/api/process/background", json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["scale_used"] == 1
