@@ -39,7 +39,7 @@
         </div>
       {:else}
         {#each visibleLogs as line}
-          <div class="log-line">{line}</div>
+          <div class="log-line" title={line}>{line}</div>
         {/each}
       {/if}
       {#if logs.length > MAX_VISIBLE && !expanded}
@@ -86,7 +86,8 @@
 
   .log-area {
     padding: 8px 12px;
-    max-height: 80px;
+    /* Four compact entries plus the control for reading the full log. */
+    max-height: 7.5rem;
     overflow-y: hidden;
     cursor: pointer;
     transition: max-height 0.3s ease;
@@ -110,6 +111,11 @@
   .log-line.dimmed {
     color: #64748b;
     font-style: italic;
+  }
+
+  .progress-panel.expanded .log-line {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .log-expand-hint {

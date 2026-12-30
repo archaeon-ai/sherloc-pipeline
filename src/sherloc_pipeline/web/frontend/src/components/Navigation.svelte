@@ -67,7 +67,7 @@
     : 'var(--color-text-tertiary)';
 </script>
 
-<nav class="nav-bar" class:comparing>
+<nav class="nav-bar" class:wrap-links={comparing || route.page === 'map'}>
   <div class="nav-inner">
     <div class="nav-brand" on:click={() => navigate('#/')} on:keydown={() => {}} role="button" tabindex="0">
       <span class="brand-mark">S</span>
@@ -273,8 +273,8 @@
   }
 
   @media (max-width: 680px) {
-    .comparing .nav-inner { flex-wrap: wrap; padding: 8px 12px; gap: 6px; height: auto; }
-    .comparing .nav-links { order: 1; width: 100%; justify-content: center; flex-wrap: wrap; }
-    .comparing .nav-link { padding: 6px 12px; }
+    .wrap-links .nav-inner { flex-wrap: wrap; padding: 8px 12px; gap: 6px; height: auto; }
+    .wrap-links .nav-links { order: 1; width: 100%; justify-content: center; flex-wrap: wrap; }
+    .wrap-links .nav-link { padding: 6px 12px; }
   }
 </style>

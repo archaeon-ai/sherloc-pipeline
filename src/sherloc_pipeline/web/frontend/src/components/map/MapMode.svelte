@@ -1400,17 +1400,22 @@
 
   .map-layout {
     display: grid;
-    grid-template-columns: 320px 1fr;
+    grid-template-columns: 320px minmax(0, 1fr);
     gap: 12px;
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
   }
 
   @media (max-width: 900px) {
+    .map-page {
+      height: auto;
+      overflow: visible;
+    }
+
     .map-layout {
-      grid-template-columns: 1fr;
-      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto;
     }
   }
 
@@ -1502,21 +1507,20 @@
   .map-main {
     display: flex;
     flex-direction: column;
-    min-height: 0;
-    height: 100%;
+    min-height: min-content;
     gap: 8px;
   }
 
   .canvas-area {
     flex: 1;
-    min-height: 200px;
+    min-height: 302px;
     border-radius: var(--radius-md);
     overflow: hidden;
     border: 1px solid var(--color-border);
   }
 
   .bottom-panel {
-    height: 340px;
+    min-height: 340px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1528,7 +1532,8 @@
   }
 
   .spectrum-col {
-    flex: 1;
-    min-height: 0;
+    /* Keep the compact plot, axis and export controls below the full log. */
+    flex: 1 0 auto;
+    min-height: min-content;
   }
 </style>
