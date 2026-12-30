@@ -269,6 +269,22 @@ it('requires an explicit review when a contributor was omitted before the previe
   expect(vi.mocked(api.resolveComparisonRow).mock.calls.at(-1)![0].expected_source_digest).toBeTruthy();
 });
 
+it('requires a new review when omissions change under an unchanged source digest', async () => {
+  let omitted: number[] = [];
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({ ...averageResponse(r, omitted), result_digest: 'd' + omitted.join() }));
+  await first();
+  await fireEvent.click(buttons('Scan average'));
+  await screen.findByRole('img', { name: 'Synthetic average' });
+  omitted = [4];
+  await fireEvent.click(buttons('Add 1'));
+  await screen.findByText(/Review the contributing/);
+  expect(screen.getByText('Omitted points 4')).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
+  await fireEvent.click(buttons('Add 1'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+});
+
 it('stages whole scans across pages without consuming selected points and clears only bulk rows', async () => {
   await first();
   await fireEvent.click(buttons('Point 0'));

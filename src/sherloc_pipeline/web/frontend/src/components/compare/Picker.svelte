@@ -26,7 +26,7 @@
   let within = defaultAverage;
   let bulk: { ids: string[]; filters: Filters } | null = null;
   let collecting: AbortController | null = null;
-  let inspected: Record<string, Pick<RowResult, 'source_digest' | 'selection' | 'warnings'>> = {};
+  let inspected: Record<string, Pick<RowResult, 'result_digest' | 'source_digest' | 'selection' | 'warnings'>> = {};
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
@@ -281,13 +281,13 @@
   }
 
   function remember(item: Selection, result: RowResult) {
-    const { source_digest, selection, warnings } = result;
-    inspected = { ...inspected, [selectionKey(item)]: { source_digest, selection, warnings } };
+    const { result_digest, source_digest, selection, warnings } = result;
+    inspected = { ...inspected, [selectionKey(item)]: { result_digest, source_digest, selection, warnings } };
   }
 
   function review(pending: { item: Selection; result: RowResult }[]) {
     for (const { item, result } of pending) {
-      if (needsReview(result) && inspected[selectionKey(item)]?.source_digest !== result.source_digest) {
+      if (needsReview(result) && inspected[selectionKey(item)]?.result_digest !== result.result_digest) {
         reviewNeeded = true;
         remember(item, result);
       }
