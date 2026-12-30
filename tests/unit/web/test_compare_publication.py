@@ -276,3 +276,39 @@ async def test_http_disconnect_cancels_the_renderer_before_any_zip_is_sent(api, 
         assert children and all(child.poll() is not None for child in children)
         assert not any(m.get("status") == 200 for m in received)
         assert (await client.post(EXPORT, json=body)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_library_error_text_stays_in_the_renderer(api, monkeypatch, tmp_path):
+    worker = tmp_path / "failing_renderer.py"
+    worker.write_text(
+        "import runpy\n"
+        "from PIL import Image\n"
+        "def fail(*args, **kwargs):\n"
+        "    raise ValueError('PIL internal sentinel')\n"
+        "Image.Image.save = fail\n"
+        f"runpy.run_path({str(export.RENDERER)!r}, run_name='__main__')\n"
+    )
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        with monkeypatch.context() as patch:
+            patch.setattr(export, "RENDERER", worker)
+            failed = await client.post(EXPORT, json=body)
+        assert "sentinel" not in failed.text
+        assert failed.status_code == 503
+        assert failed.json()["detail"] == "Figure renderer unavailable"
+        body["display"]["options"] = {"x_axis": {"interval": 0.0001}}
+        refused = await client.post(EXPORT, json=body)
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == "Too many ticks. Increase the interval."
+
+
+@pytest.mark.asyncio
+async def test_library_error_text_from_the_web_process_stays_there_too(api, monkeypatch):
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        monkeypatch.setattr(export, "software", Mock(side_effect=ValueError("internal sentinel")))
+        failed = await client.post(EXPORT, json=body)
+        assert "sentinel" not in failed.text
+        assert failed.status_code == 503
+        assert failed.json()["detail"] == "Figure renderer unavailable"

@@ -10,6 +10,7 @@ from sherloc_pipeline.database.reference_models import ReferenceReleaseORM
 from sherloc_pipeline.models.reference_comparison import ComparisonApproval
 from sherloc_pipeline.runtime.worker import ExecutionFailed, WorkRejected
 from sherloc_pipeline.services.reference_import import digest
+from sherloc_pipeline.services.reference_serving import safe_projection
 from sherloc_pipeline.services.reference_store import MAX_OBJECT_BYTES
 from sherloc_pipeline.web.routes import references
 from sherloc_pipeline.web.schemas import ComparisonReference
@@ -64,6 +65,21 @@ async def test_opt_in_requires_a_separate_permission_and_preserves_the_original_
         assert (
             await client.get(PATH, params={"release_id": data.policy.release_id})
         ).content == legacy.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["q", "instrument", "form", "role"])
+async def test_a_search_field_alone_is_refused_as_before(api, database, field):
+    data = catalog(database)
+    params = {"release_id": data.policy.release_id, "modality": "raman", field: "measurement"}
+    answers = []
+    for enabled in (False, True):
+        async with api(enabled) as client:
+            data.attach(client._transport.app)
+            answers.append(await client.get(PATH, params=params))
+    assert [a.status_code for a in answers] == [422, 422]
+    assert answers[0].content == answers[1].content
+    assert answers[0].json()["detail"] == "Unsupported query parameter"
 
 
 @pytest.mark.asyncio
@@ -199,6 +215,23 @@ async def test_cursor_crosses_empty_pages_and_binds_every_filter_release_and_pol
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "row", [{"permitted_tiers": []}, {"serving_status": "off"}, {"rights_known": False}]
+)
+async def test_a_trace_the_user_may_not_view_leaves_no_mark_on_the_pages(api, database, row):
+    data = catalog(
+        database,
+        {"row": row, "trace": {"species_name": "Synthetic alpha"}},
+        {"trace": {"species_name": "Synthetic alpha beta"}},
+    )
+    async with api() as client:
+        data.attach(client._transport.app)
+        page = (await client.get(PATH, params=query(data, q="alpha", limit=1))).json()
+    assert [v["trace_revision_id"] for v in page["items"]] == [data.ids[1]]
+    assert page["next_cursor"] is None
+
+
+@pytest.mark.asyncio
 async def test_rejections_do_not_reveal_private_fields_or_invoke_the_worker(
     api, database, monkeypatch
 ):
@@ -215,6 +248,12 @@ async def test_rejections_do_not_reveal_private_fields_or_invoke_the_worker(
         {"trace": {"license_source": None}},
         {"trace": {"citation_source": "/private/source"}},
         {"trace": {"x_evidence": "file:///private"}},
+        {"trace": {"citation_text": "Synthetic publication (/private/source.bin)"}},
+        {"trace": {"citation_text": "Synthetic publication, see:[~/private/source.bin]"}},
+        {"approval": {"institution": 'Synthetic "/private/source.bin"'}},
+        {"trace": {"citation_text": "Synthetic publication \u201c/private/source.bin\u201d"}},
+        {"trace": {"citation_text": "Synthetic publication \u2018/private/source.bin\u2019"}},
+        {"trace": {"citation_text": "Synthetic publication \u00ab/private/source.bin\u00bb"}},
         {"row": {"rights_known": False}},
         {"row": {"permitted_tiers": []}},
         {"row": {"exclusions": ["excluded"]}},
@@ -239,6 +278,14 @@ async def test_rejections_do_not_reveal_private_fields_or_invoke_the_worker(
             assert response.status_code == 404
             assert "private" not in response.text and response.headers["Cache-Control"] == PRIVATE
     spy.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["counts/s", "(counts)/s", "W/(m² nm)", "olivine/pyroxene", "https://doi.org/10.1234/ab(1)/c"],
+)
+def test_units_mixtures_and_publications_are_no_paths(text):
+    assert safe_projection({"text": [text]})
 
 
 @pytest.mark.asyncio

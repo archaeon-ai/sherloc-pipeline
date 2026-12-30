@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Callable
 
 from sherloc_pipeline.database.reference_models import (
@@ -126,6 +127,20 @@ def comparison_levels(trace: ReferenceTrace, approval: ComparisonApproval, count
     return levels
 
 
+def names_local_path(text: str) -> bool:
+    """Whether a path starts at the beginning of the text, after a space or after punctuation
+    that opens something. A slash inside a unit or between two words is no path."""
+    for found in re.finditer(r"~?/[^\s]|\.{1,2}/", text):
+        before = text[found.start() - 1] if found.start() else " "
+        if (
+            before.isspace()
+            or before in ":=,;|<\"'`"
+            or unicodedata.category(before) in ("Ps", "Pi", "Pf")
+        ):
+            return True
+    return False
+
+
 def safe_projection(value) -> bool:
     """Keep locators and local paths out of both the search result and its citation."""
     if isinstance(value, dict):
@@ -139,8 +154,8 @@ def safe_projection(value) -> bool:
     # A DOI link in approved citation text is a publication identifier.
     # It stays plain text and is never followed by the service.
     value = re.sub(r"https://doi[.]org/10[.][0-9]{4,9}/[-._;()/:a-z0-9]+", "DOI", value, flags=re.I)
-    return not re.search(
-        r"(?:^|[\s:=])(?:~?/[^\s]|\.{1,2}/)|file:|s3:|r2:|sherloc-references/sha256/", value, re.I
+    return not names_local_path(value) and not re.search(
+        r"file:|s3:|r2:|sherloc-references/sha256/", value, re.I
     )
 
 

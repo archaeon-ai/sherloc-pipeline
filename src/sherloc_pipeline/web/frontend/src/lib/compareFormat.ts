@@ -30,14 +30,18 @@ export function styleOf(row: ComparisonRow, mode: DisplayMode) {
 }
 
 export function rowLabels(rows: ComparisonRow[]) {
-  const base = rows.map((r,i) => r.style?.name?.trim() || r.result.label || String(i+1));
+  // An automatic name takes its library trace, if only one row shows it, or the slot number
+  // when its label is repeated or a typed name already uses it. Format refuses to type the
+  // name another row has.
+  const automatic = rows.map((r,i) => r.result.label || String(i+1));
+  const typed = rows.map(r => r.style?.name?.trim());
   const traces = rows.map(r => r.result.reference && referenceKey(r.result.reference));
-  return base.map((label,i) => {
-    const repeated = base.indexOf(label) !== base.lastIndexOf(label);
-    const explicit = rows.some((row,j) => base[j] === label && !!row.style?.name);
-    const trace=traces[i];
-    const suffix=trace && traces.indexOf(trace)===traces.lastIndexOf(trace) ? trace : rows[i].paletteSlot+1;
-    return repeated && !explicit ? label + ' · ' + suffix : label;
+  return automatic.map((label,i) => {
+    const repeated = automatic.indexOf(label) !== automatic.lastIndexOf(label);
+    const trace = traces[i];
+    const suffix = trace && traces.indexOf(trace) === traces.lastIndexOf(trace) ? trace : rows[i].paletteSlot + 1;
+    const settled = repeated || typed.includes(label) ? label + ' · ' + suffix : label;
+    return typed[i] || settled;
   });
 }
 
@@ -63,12 +67,13 @@ export function checkStrokes(rows: ComparisonRow[], mode: DisplayMode, labels: s
   return warnings;
 }
 
-export const validText = (value?: string) => value == null ||
-  (value.trim().length > 0 && value.length <= 160 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value));
+export const validText = (value?: string, limit = 160) => value == null ||
+  (value.trim().length > 0 && value.length <= limit && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value));
 
 export function validStyle(style?: RowStyle) {
   if (!style) return true;
-  return validText(style.name) && (!style.color || /^#[a-f0-9]{6}$/i.test(style.color))
+  // A kept generated name can be longer than what Format lets a user type.
+  return validText(style.name,512) && (!style.color || /^#[a-f0-9]{6}$/i.test(style.color))
     && (style.width_pt == null || (style.width_pt >= 0.3 && style.width_pt <= 3));
 }
 

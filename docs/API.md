@@ -823,8 +823,9 @@ only `spectra.csv`, `metadata.json` and the selected `figure.*` files.
 The comparison API accepts up to 256 KiB per request, 32 plotted spectra, 64 scans
 per group, 16,384 samples per node and five million samples across the graph.
 Shared inputs count once. Each raster is limited to 64 megapixels. Uncompressed
-files are limited to 256 MiB in total. One renderer per web worker runs with a
-60-second deadline. Disconnecting cancels the active render. Responses carry
+files are limited to 256 MiB in total. One figure job per web worker runs with a
+60-second deadline over reading, processing, drawing and packing, checked between
+those steps. Disconnecting cancels the active render. Responses carry
 `private, no-store`. A changed input returns 409, a size limit 413, incompatible
 settings 422, a busy renderer 429 with `Retry-After` and an unavailable renderer 503.
 A failed format never produces a smaller, partial archive.
@@ -912,6 +913,9 @@ record, file, file and trace index, full source key or trace revision ID.
 160 printable characters. The default limit is 25 and the maximum is 100.
 Use `next_cursor` with the original query until it is null, including after an
 empty page. The cursor is specific to the release, policy, page size and filters.
+An empty page with a cursor means that its candidates may not be exported.
+The page in the browser reads at most 20 of them in a row before it hands over
+to **Next**.
 
 The comparison response projects the selected record, file and trace identities,
 sample, acquisition and processing evidence, native axis and intensity digests,

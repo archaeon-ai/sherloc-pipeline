@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import LargeBinary, String, cast, func, or_
+from sqlalchemy import LargeBinary, String, cast, func, or_, select
 
 from sherloc_pipeline.database.reference_models import (
     ReferenceFileORM,
@@ -92,12 +92,11 @@ SEARCH_FIELDS = {"q", "instrument", "form", "role"}
 def comparison_request(request, allowed, search=False):
     """Existing reference clients retain their original request and response shape."""
     params = request.query_params
-    fields = {"comparison"} | (SEARCH_FIELDS if search else set())
-    if not request.app.state.feature_policy.comparison_enabled or not fields.intersection(params):
+    if not request.app.state.feature_policy.comparison_enabled or "comparison" not in params:
         reject_query(request, allowed)
         return False
-    reject_query(request, allowed | fields)
-    if params.get("comparison", "1") != "1" or any(len(params.getlist(k)) != 1 for k in params):
+    reject_query(request, allowed | {"comparison"} | (SEARCH_FIELDS if search else set()))
+    if params["comparison"] != "1" or any(len(params.getlist(k)) != 1 for k in params):
         raise HTTPException(422, "Invalid comparison reference query")
     return True
 
@@ -147,6 +146,9 @@ def comparison_candidates(query, filters):
     trace = ReferenceTraceORM
     metadata = trace.metadata_json
     query = query.filter(metadata["modality"].as_string() == filters["modality"])
+    # Only traces this tier may view can take a place on a page.
+    tiers = func.json_each(trace.permitted_tiers).table_valued("value")
+    query = query.filter(select(tiers.c.value).where(tiers.c.value == "team").exists())
     if filters["role"]:
         role = func.coalesce(metadata["column_role"].as_string(), "measurement")
         query = query.filter(role == filters["role"])

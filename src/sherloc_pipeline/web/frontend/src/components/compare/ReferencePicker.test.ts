@@ -292,13 +292,14 @@ function savedFile(withPoint=false) {
     ...n,count:4,parents:[],input_sha256_le_f64:hex('a'),axis:{x_sha256_le_f64:hex('b')},curve_sha256:hex('b'),fit:null,
   }));
   const ids=nodes.map(n => n.id);
-  const digests=Object.fromEntries(ids.map(id => [id,hex('c')]));
+  const table=(value:string) => Object.fromEntries(ids.map(id => [id,hex(value)]));
   const stamp='2026-01-01T00:00:00Z';
   return new File([JSON.stringify({
     schema_version:'sherloc-comparison/1',software:{pipeline:'synthetic'},
     account:{subject:'synthetic',provider:'test'},created_utc:stamp,analysis_started_utc:stamp,
     analysis_completed_utc:stamp,csv:{filename:'spectra.csv',rows:4*nodes.length,sha256:hex('d')},
-    configuration:{source_digests:digests,result_digests:digests},nodes,
+    configuration:{native_digests:table('a'),signal_digests:table('a'),source_digests:table('c'),
+      result_digests:table('c')},nodes,
     display:{
       order:ids,active_id:'r1',mode:'stack',axes:{x:{mode:'automatic'}},peak_match:null,
       rows:ids.map((id,i) => ({id,order:i+1,palette_slot:i,label:'Saved '+id,scale_source:'native',scale:1,
@@ -310,7 +311,7 @@ function savedFile(withPoint=false) {
 const saved = (r:RowRequest):RowResult => ({
   ...result(r),identity:r.source.kind==='reference'
     ? {release_id:r.source.release_id,trace_revision_id:r.source.trace_revision_id} : identity,
-  input_digest:hex('a'),signal_digest:hex('a'),axis:{...result(r).axis,x_sha256_le_f64:hex('b')},
+  native_digest:hex('a'),signal_digest:hex('a'),
 } as unknown as RowResult);
 const open = (withPoint=false) => fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),
   {target:{files:[savedFile(withPoint)]}});
