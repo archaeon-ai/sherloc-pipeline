@@ -69,7 +69,6 @@ def _has_fitted_peaks_expr(min_snr: float, scan_id=ScanORM.id):
 router = APIRouter(prefix="/api", tags=["scans"])
 
 VALID_SCAN_CLASSES = {"primary", "sub_scan", "composite"}
-VALID_SCAN_TYPES = {"detail", "line", "hdr", "survey"}
 VALID_SCAN_SORT_FIELDS = {"sol", "target"}
 VALID_SORT_ORDERS = {"asc", "desc"}
 

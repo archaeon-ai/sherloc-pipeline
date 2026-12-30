@@ -63,7 +63,8 @@
     filterSolTo = params.get('sol_to') ?? legacySol;
     filterTarget = params.get('target') ?? '';
     filterScanClass = params.get('scan_class') ?? '';
-    filterScanType = params.get('scan_type') ?? '';
+    const scanType = params.get('scan_type') ?? '';
+    filterScanType = scanType === 'hdr' ? 'HDR' : scanType; // links saved before the value matched the stored one
     const fitStatus = params.get('has_fitted_peaks');
     filterFitStatus = fitStatus === 'true' || fitStatus === 'false' ? fitStatus : '';
     offset = Math.max(0, Number.parseInt(params.get('offset') ?? '0', 10) || 0);
@@ -218,7 +219,7 @@
             <option value="">All</option>
             <option value="detail">Detail</option>
             <option value="line">Line</option>
-            <option value="hdr">HDR</option>
+            <option value="HDR">HDR</option>
             <option value="survey">Survey</option>
           </select>
         </div>
