@@ -195,3 +195,13 @@ def test_residual_scatter_uses_the_number_of_free_linear_parameters():
     p = SimpleNamespace(m_cm1=3290, fwhm=110)
     result, = hm.check_bands(x, y, use, [p], (2800, 3900), CFG)
     assert result.height_over_error == pytest.approx(expected)
+
+
+def test_negative_dip_without_a_dark_strike_is_only_a_fallback_detection():
+    x = np.arange(2980, 3690, 10)
+    difference = np.zeros((5, x.size))
+    difference[0, 28] = -80
+    dark = np.zeros_like(difference)
+    assert not hm.hydration_masks(x, difference, dark, CFG).any()
+    missing = hm.hydration_masks(x, difference, None, CFG)
+    assert np.flatnonzero(missing[0]).tolist() == [27, 28, 29]
