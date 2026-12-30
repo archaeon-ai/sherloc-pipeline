@@ -185,10 +185,11 @@ it('keeps names unique and the figure usable when rows are removed or added afte
   await fireEvent.click(button('Format'));
   await input('Name','Synthetic rock C');
   await fireEvent.click(button('Apply'));
-  // A single row keeps its plain name, which nobody else can take.
-  expect(named()[ids[0]]).toBe('Synthetic rock A');
+  // Giving up the typed name leaves the other row's name as it was.
+  expect(named()).toEqual({[ids[0]]:before[ids[0]],[ids[2]]:'Synthetic rock C'});
+  expect(exportRequest(get(comparison)).display.options?.styles?.[ids[0]]?.name).toBe(before[ids[0]]);
   await fireEvent.click(button('Format'));
-  await input('Name','Synthetic rock A');
+  await input('Name',before[ids[0]]);
   expect(button('Apply')).toBeDisabled();
   expect(screen.getByRole('alert')).toHaveTextContent('Choose a unique name for each spectrum.');
   await fireEvent.click(button('Cancel'));

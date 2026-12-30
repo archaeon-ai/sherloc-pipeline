@@ -2,7 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { comparison, setFormat } from '../../lib/compareStore';
   import { stack } from '../../lib/compareDisplay';
-  import { colorOf, palette, strokes, lineNames, stroke } from '../../lib/compareFormat';
+  import { colorOf, palette, rowLabels, strokes, lineNames, stroke } from '../../lib/compareFormat';
   import type { AxisOptions, ComparisonRow, FigureOptions, FormatDraft, Pattern } from '../../lib/compareTypes';
   import AxisControls from './AxisControls.svelte';
 
@@ -52,7 +52,11 @@
       width_pt: points === traceWidth ? undefined : points,
     };
     const displayScale = original.match || gain === 1 ? undefined : gain;
-    return { rows:original.rows.map(r => r === row ? { ...row, style, displayScale } : r), options };
+    const rows = original.rows.map(r => r === row ? { ...row, style, displayScale } : r);
+    // Giving up a typed name can free the plain label of another row, which keeps the name it has.
+    const labels = rowLabels(rows);
+    return { rows:rows.map((r,i) => i === index || labels[i] === current.labels[i] ? r
+      : { ...r, style:{ ...r.style, name:current.labels[i] } }), options };
   }
 
   $: validColor = /^#[\da-f]{6}$/i.test(color);

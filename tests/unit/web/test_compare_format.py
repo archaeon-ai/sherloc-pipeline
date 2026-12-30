@@ -336,6 +336,10 @@ def test_names_stay_unique_when_a_repeated_row_goes_or_comes():
     for rows in (curves, [curves[0], curves[2]]):
         names = {r["id"]: r["label"] for r in layout(rows, config)["rows"]}
         assert names["a"] == "Synthetic rock A · 1" and names["c"] == "Synthetic rock A"
+    # Once the typed name is given up, the page sends the name the other row keeps.
+    config["options"]["styles"] = {"a": {"name": names["a"]}, "c": {"name": "Synthetic rock C"}}
+    kept = {r["id"]: r["label"] for r in layout([curves[0], curves[2]], config)["rows"]}
+    assert kept == {"a": names["a"], "c": "Synthetic rock C"}
 
 
 DENSE = {
