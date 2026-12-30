@@ -9,6 +9,7 @@
     DespikeMethod,
     FitParams,
     FitProvenance,
+    HydrationBatchCheck,
   } from '../lib/types';
   import {
     backgroundInput,
@@ -315,6 +316,7 @@
 
   function onFitApply(e: CustomEvent<{
     peaks: Peak[];
+    batchCheck: HydrationBatchCheck | null;
     fitCurve: number[];
     residual: number[];
     corrected: number[];
@@ -338,6 +340,7 @@
       {
         ...display.artifacts,
         peaks: d.peaks,
+        hydrationBands: d.batchCheck?.bands,
         residual: d.residual,
         rSquared: d.rSquared,
         modelSelectionMethod: d.modelSelectionMethod,

@@ -44,6 +44,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   const dispatch = createEventDispatcher<{
     apply: {
       peaks: Peak[];
+      batchCheck: HydrationBatchCheck | null;
       fitCurve: number[];
       residual: number[];
       corrected: number[];
@@ -148,6 +149,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
         generation: gen,
         inputIntensity,
         peaks: result.peaks,
+        batchCheck,
         fitCurve: fitCurve(result),
         residual: result.residual,
         corrected: result.corrected,

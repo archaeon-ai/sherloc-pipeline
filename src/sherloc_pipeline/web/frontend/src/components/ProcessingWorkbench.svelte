@@ -855,7 +855,7 @@
               </span>
             </div>
             <div class="card-body">
-              <PeakTable peaks={fitPeaks} />
+              <PeakTable peaks={fitPeaks} hydrationBands={currentState?.artifacts?.hydrationBands} />
             </div>
           </div>
         {/if}

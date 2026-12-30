@@ -682,6 +682,7 @@ export interface ProcessingArtifacts {
   backgroundScaled?: number[];
   fitCurve?: number[];
   peaks?: Peak[];
+  hydrationBands?: BandBatchCheck[];
   residual?: number[];
   // Null when a hydration fit keeps no band.
   rSquared?: number | null;
