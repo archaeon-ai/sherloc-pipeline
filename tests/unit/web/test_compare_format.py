@@ -132,6 +132,8 @@ def test_manual_labels_are_plain_text_and_order_and_identity_are_independent():
         assert any("$A$ <fit> & value" in text for text in svg.itertext())
         assert rows[0]["label"] == "Synthetic rock A · 9000 · p0"
     with pytest.raises(ValueError, match="unique"):
+        figure(rows, styles={"a": {"name": rows[1]["label"]}})
+    with pytest.raises(ValueError, match="unique"):
         figure(rows, styles={"a": {"name": "same"}, "b": {"name": "same"}})
 
 

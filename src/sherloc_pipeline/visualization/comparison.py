@@ -293,7 +293,9 @@ def line_styles(curves, factors, settings, warnings):
         slot = curve["palette_slot"]
         block, position = divmod(slot, len(COLORS))
         pattern = (block + position if overlay else block) % len(PATTERNS)
-        if counts[name] > 1 and not choice.get("name"):
+        if counts[name] > 1:
+            if choice.get("name"):
+                raise ValueError("Choose a unique name for each spectrum")
             name += f" · {slot + 1}"
         color = (choice.get("color") or COLORS[position]).upper()
         line = choice.get("line") or PATTERNS[pattern]
