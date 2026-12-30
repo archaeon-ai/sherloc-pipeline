@@ -5,7 +5,7 @@ import { tick } from 'svelte';
 import * as api from '../../lib/api';
 import { rowLabels } from '../../lib/compareFormat';
 import { stack } from '../../lib/compareDisplay';
-import { conciseWarnings, referenceRecipe, referenceSelection, sourceCredits } from '../../lib/compareReferences';
+import { conciseWarnings, referenceRecipe, referenceSelection, referenceWarnings, sourceCredits } from '../../lib/compareReferences';
 import { pointSelection } from '../../lib/compareSelection';
 import {
   addSelections, applyRecipe, canUndo, clearComparison, comparison,
@@ -357,4 +357,16 @@ it('keeps the comparison when the export misses a scan point beside an approved 
   expect(await screen.findByText('Point index 0 not found')).toBeVisible();
   expect(get(comparison).rows).toHaveLength(3);
   expect(get(canUndo)).toBe(true);
+});
+
+it.each([
+  [['Photons per channel'],false],
+  [['Photons per channel','Photons per channel'],false],
+  [['Photons per channel','counts'],true],
+  [['Photons per channel','Photons per second'],true],
+])('compares stated intensity units %j',(units,differ) => {
+  const rows=units.map(unit => ({
+    y_unit:unit==='counts'?'counts':'other',reference:{y_unit:unit},warnings:[],provenance:{},axis:{},
+  }) as unknown as RowResult);
+  expect(referenceWarnings(rows).includes('Intensity units differ or are unstated.')).toBe(differ);
 });

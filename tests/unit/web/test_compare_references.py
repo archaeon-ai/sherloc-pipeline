@@ -334,3 +334,24 @@ async def test_other_native_intensity_unit_is_preserved_in_the_key_and_graph(
         doc = Comparison.model_validate_json(z.read("metadata.json"))
         assert doc.nodes[0].source["reference"]["y_unit"] == "Photons per channel"
         assert b"Photons per channel" not in z.read("spectra.csv")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "units,differ",
+    [
+        (["Photons per channel"], False),
+        (["Photons per channel", "Photons per channel"], False),
+        (["Photons per channel", "counts"], True),
+        (["Photons per channel", "Photons per second"], True),
+    ],
+)
+async def test_stated_intensity_units_are_compared_as_stated(
+    api, database, native_worker, units, differ
+):
+    data = catalog(database, *[{"trace": {"y_unit": unit}} for unit in units])
+    async with api() as client:
+        data.attach(client._transport.app)
+        body, _ = await resolved_export(client, [selection(data, i) for i in range(len(units))])
+        proof = (await client.post(EXPORT, json=body)).json()
+    assert ("Intensity units differ or are unstated." in proof["warnings"]) is differ

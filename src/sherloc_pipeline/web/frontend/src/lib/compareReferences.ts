@@ -60,8 +60,9 @@ export function referenceWarnings(results: RowResult[]) {
   if (!results.some(r => r.reference)) return [];
   const warnings = [];
   if (results.some(r => !r.reference)) warnings.push("Instrument settings and processing may differ from the sample's.");
-  const units = new Set(results.map(r => r.y_unit));
-  if (units.size>1 || units.has('unknown') || units.has('other')) warnings.push('Intensity units differ or are unstated.');
+  // A custom unit is compared as its source states it.
+  const units = new Set(results.map(r => r.y_unit === 'other' ? 'other:'+r.reference?.y_unit : r.y_unit));
+  if (units.size>1 || units.has('unknown')) warnings.push('Intensity units differ or are unstated.');
   const excitation = new Set(results.map(r => r.provenance.excitation_nm ?? null));
   if (excitation.has(null) || excitation.size>1) warnings.push('Excitation differs or is unstated.');
   const resolution = new Set(results.map(r => {

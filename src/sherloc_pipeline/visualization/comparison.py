@@ -552,7 +552,11 @@ def layout(curves, settings):
     if any(c.get("laboratory") for c in curves):
         if not all(c.get("laboratory") for c in curves):
             warnings.append("Instrument settings and processing may differ from the sample's.")
-        if len(units) > 1 or units.intersection({"other", "unknown"}):
+        # A custom unit is compared as its source states it.
+        stated = {
+            (c["y_unit"], c.get("stated_unit") if c["y_unit"] == "other" else None) for c in curves
+        }
+        if len(stated) > 1 or "unknown" in units:
             warnings.append("Intensity units differ or are unstated.")
         excitation = {c.get("excitation_nm") for c in curves}
         if None in excitation or len(excitation) > 1:
