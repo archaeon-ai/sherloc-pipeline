@@ -87,3 +87,36 @@ def test_replaying_mask_writes_repairs_a_partial_run(tmp_path):
     new_ids, second = snapshot()
     assert old_ids.isdisjoint(new_ids) and first == second
     db_engine.dispose()
+
+
+def test_retirement_only_touches_selected_r1_parents(tmp_path):
+    from sherloc_pipeline.core.hydration_mask import MASK_METHOD
+    from sherloc_pipeline.database.connection import get_engine, create_all_tables, get_session_factory
+    from sherloc_pipeline.database.models import SpectrumORM
+    from sherloc_pipeline.services.cr_masks import CRMaskService
+    from tests.unit.web.synthetic_scans import add_synthetic_scans, synthetic_id
+
+    db_engine = get_engine(tmp_path / "synthetic.db")
+    create_all_tables(db_engine)
+    factory = get_session_factory(db_engine)
+    with factory.begin() as session:
+        add_synthetic_scans(session, [("Synthetic", 1, 3, 50)])
+        pid = synthetic_id(1, 0)
+        parent = synthetic_id(1, 0, "R1")
+        active = SpectrumORM(id=str(uuid4()), scan_point_id=pid, region="R1",
+                             spectrum_type="active", processing_level="raw", intensities=b"")
+        session.add(active)
+        session.flush()
+        ids = {parent, synthetic_id(1, 1, "R1"), synthetic_id(1, 0, "R2"), active.id}
+        for sid in ids:
+            session.add(CosmicRayMaskORM(
+                id=str(uuid4()), spectrum_id=sid, method=MASK_METHOD, model_sha256="a" * 64,
+                tau=5, channel_indices=[], n_flagged=0,
+            ))
+        session.flush()
+        CRMaskService.clear_hydration_rows(session, [pid])
+        assert {row.spectrum_id for row in session.query(CosmicRayMaskORM)} == ids - {parent}
+    CosmicRayMaskORM.__table__.drop(db_engine)
+    with factory.begin() as session:
+        CRMaskService.clear_hydration_rows(session, [pid])
+    db_engine.dispose()

@@ -334,3 +334,13 @@ def test_failed_assessment_is_reported_in_the_map_log(database, monkeypatch):
     assert points[0].results["minerals"].status == "missing"
     assert points[0].results["hydration"].status == "not_assessed"
     assert any("O-H fit failed" in line for line in logs)
+
+
+def test_rejected_neighbor_cannot_displace_a_kept_band(monkeypatch):
+    y = scan_tests().arrays()["difference"][1].astype(float)
+    sharp = PeakFit(3250, 120, 50, 21, 300, 11, True, True, True, pass_sharpness=False)
+    kept = PeakFit(3450, 250, 120, 51, 400, 30, True, True, True)
+    trial = FitResult([sharp, kept], 0.95, 1, 100, [])
+    monkeypatch.setattr(fitting, "fit_hydration_spectrum", lambda *args: (trial, None, None))
+    result = _fit(y)
+    assert result.status == "measured" and [b["center_cm1"] for b in result.peaks] == [3450]
