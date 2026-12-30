@@ -646,7 +646,8 @@ export function proofComparison(body: ExportRequest, signal: AbortSignal) {
 }
 
 // The end record must close the file, its directory must name exactly these entries, and the
-// entries must fill the file one after the other, each with its own header and all its bytes.
+// entries must fill the file one after the other, each with its bytes and a header of its own that
+// states the same checksum and sizes.
 async function holdsEntries(file: Blob, names: string[]) {
   if (file.size < 22) return false;
   const read = async (from: number, size: number) => new DataView(await file.slice(from, from + size).arrayBuffer());
@@ -667,7 +668,8 @@ async function holdsEntries(file: Blob, names: string[]) {
     if (directory.getUint32(at + 42, true) !== next || next + 30 + size > start) return false;
     const local = await read(next, 30 + size);
     if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(26, true) !== size
-      || nameAt(local, 30, size) !== name) return false;
+      || nameAt(local, 30, size) !== name || !directory.getUint32(at + 20, true)
+      || [0, 4, 8].some(i => local.getUint32(14 + i, true) !== directory.getUint32(at + 16 + i, true))) return false;
     next += 30 + size + local.getUint16(28, true) + directory.getUint32(at + 20, true);
     found.push(name);
     at += 46 + size + directory.getUint16(at + 30, true) + directory.getUint16(at + 32, true);

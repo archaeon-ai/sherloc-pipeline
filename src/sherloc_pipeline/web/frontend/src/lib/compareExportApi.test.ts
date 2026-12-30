@@ -38,6 +38,7 @@ it('cancels a comparison in its retry interval without waiting or starting anoth
 
 // An archive of stored entries of four zero bytes: local headers with data, directory, end record.
 function archive(names: string[]) {
+  const crc = 0x2144df1c;
   const bytes: number[] = [];
   const put = (value: number, size: number) => {
     for (let i = 0; i < size; i += 1) bytes.push((value >>> (8 * i)) & 255);
@@ -45,13 +46,13 @@ function archive(names: string[]) {
   const text = (value: string) => bytes.push(...new TextEncoder().encode(value));
   const offsets = names.map((name) => {
     const at = bytes.length;
-    put(0x04034b50, 4); put(20, 2); put(0, 12); put(4, 4); put(4, 4); put(name.length, 2); put(0, 2); text(name);
+    put(0x04034b50, 4); put(20, 2); put(0, 8); put(crc, 4); put(4, 4); put(4, 4); put(name.length, 2); put(0, 2); text(name);
     put(0, 4);
     return at;
   });
   const start = bytes.length;
   names.forEach((name, i) => {
-    put(0x02014b50, 4); put(20, 2); put(20, 2); put(0, 12); put(4, 4); put(4, 4); put(name.length, 2); put(0, 12);
+    put(0x02014b50, 4); put(20, 2); put(20, 2); put(0, 8); put(crc, 4); put(4, 4); put(4, 4); put(name.length, 2); put(0, 12);
     put(offsets[i], 4); text(name);
   });
   const length = bytes.length - start;
@@ -94,6 +95,14 @@ it.each([
   ['a directory without any entry in the file', () => answer(damaged((data, start) => {
     const rest = data.slice(start);
     new DataView(rest.buffer).setUint32(rest.length - 6, 0, true);
+    return rest;
+  }))],
+  ['a figure without its bytes that only the directory admits', () => answer(damaged((data, start) => {
+    const rest = new Uint8Array([...data.slice(0, start - 4), ...data.slice(start)]);
+    const view = new DataView(rest.buffer);
+    view.setUint32(rest.length - 6, start - 4, true);
+    // The figure is the last entry of the directory.
+    view.setUint32(rest.length - 22 - (46 + 'figure.pdf'.length) + 20, 0, true);
     return rest;
   }))],
   ['an entry with fewer bytes than its directory states', () => answer(damaged((data, start) => {
