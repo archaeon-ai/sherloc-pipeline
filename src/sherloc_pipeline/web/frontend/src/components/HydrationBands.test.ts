@@ -25,3 +25,15 @@ it('keeps the batch decision beside the right O-H band after sorting', async () 
   expect(screen.getByText('Quality')).toBeVisible();
   expect(screen.queryByText('Would reject')).toBeNull();
 });
+
+it('limits the higher-contrast labels to O-H batch decisions', () => {
+  const peak = {
+    center_cm1: 3400, fwhm_cm1: 120, amplitude: 40, snr: 8,
+    fit_modality: 'hydration', quality: 'review', mineral_assignment: 'OH_stretch',
+  } as Peak;
+  const band = { center_cm1: 3400, kept: true, reasons: [] };
+  render(PeakTable, { props: { peaks: [peak], hydrationBands: [band] } });
+  expect(screen.getByText('Would store')).toHaveClass('batch-decision');
+  expect(screen.getByText('review')).not.toHaveClass('batch-decision');
+  expect(screen.getByText('OH_stretch')).not.toHaveClass('batch-decision');
+});

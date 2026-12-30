@@ -126,7 +126,7 @@
                   --
                 {/if}
                 {#if band}
-                  <span class="badge" class:badge-info={band.kept} class:badge-warning={!band.kept}
+                  <span class="badge batch-decision" class:badge-info={band.kept} class:badge-warning={!band.kept}
                         title={band.reasons.join('. ')}>{band.kept ? 'Would store' : 'Would reject'}</span>
                 {/if}
               </td>
@@ -139,6 +139,9 @@
 </div>
 
 <style>
+  .batch-decision.badge-info { color: #075985; }
+  .batch-decision.badge-warning { color: #92400e; }
+
   .peak-table-container {
     width: 100%;
   }
