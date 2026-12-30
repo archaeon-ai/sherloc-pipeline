@@ -215,6 +215,23 @@ async def test_cursor_crosses_empty_pages_and_binds_every_filter_release_and_pol
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "row", [{"permitted_tiers": []}, {"serving_status": "off"}, {"rights_known": False}]
+)
+async def test_a_trace_the_user_may_not_view_leaves_no_mark_on_the_pages(api, database, row):
+    data = catalog(
+        database,
+        {"row": row, "trace": {"species_name": "Synthetic alpha"}},
+        {"trace": {"species_name": "Synthetic alpha beta"}},
+    )
+    async with api() as client:
+        data.attach(client._transport.app)
+        page = (await client.get(PATH, params=query(data, q="alpha", limit=1))).json()
+    assert [v["trace_revision_id"] for v in page["items"]] == [data.ids[1]]
+    assert page["next_cursor"] is None
+
+
+@pytest.mark.asyncio
 async def test_rejections_do_not_reveal_private_fields_or_invoke_the_worker(
     api, database, monkeypatch
 ):
@@ -234,6 +251,9 @@ async def test_rejections_do_not_reveal_private_fields_or_invoke_the_worker(
         {"trace": {"citation_text": "Synthetic publication (/private/source.bin)"}},
         {"trace": {"citation_text": "Synthetic publication, see:[~/private/source.bin]"}},
         {"approval": {"institution": 'Synthetic "/private/source.bin"'}},
+        {"trace": {"citation_text": "Synthetic publication \u201c/private/source.bin\u201d"}},
+        {"trace": {"citation_text": "Synthetic publication \u2018/private/source.bin\u2019"}},
+        {"trace": {"citation_text": "Synthetic publication \u00ab/private/source.bin\u00bb"}},
         {"row": {"rights_known": False}},
         {"row": {"permitted_tiers": []}},
         {"row": {"exclusions": ["excluded"]}},

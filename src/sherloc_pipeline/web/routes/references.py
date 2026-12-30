@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import LargeBinary, String, cast, func, or_
+from sqlalchemy import LargeBinary, String, cast, func, or_, select
 
 from sherloc_pipeline.database.reference_models import (
     ReferenceFileORM,
@@ -141,6 +141,9 @@ def comparison_candidates(query, filters):
     trace = ReferenceTraceORM
     metadata = trace.metadata_json
     query = query.filter(metadata["modality"].as_string() == filters["modality"])
+    # Only traces this tier may view can take a place on a page.
+    tiers = func.json_each(trace.permitted_tiers).table_valued("value")
+    query = query.filter(select(tiers.c.value).where(tiers.c.value == "team").exists())
     if filters["role"]:
         role = func.coalesce(metadata["column_role"].as_string(), "measurement")
         query = query.filter(role == filters["role"])
