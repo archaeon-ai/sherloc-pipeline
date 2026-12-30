@@ -413,3 +413,37 @@ def test_a_failed_optimization_is_not_reported_as_no_band(monkeypatch, positions
     check = fit.response.hydration_batch_check
     assert fit.fit.status == "failed" and check.outcome == "not_assessed"
     assert check.summary == "O-H not assessed. O-H fit failed."
+
+
+def test_storage_floor_does_not_hide_a_measurement_gap():
+    """The batch records coverage after its own R² minimum, whatever the store later refuses."""
+    from sherloc_pipeline.services.map_hydration import fit_map_hydration
+
+    y = scan_tests().arrays()["difference"][0].astype(float)
+    center = int(np.argmin(abs(X - 3450)))
+    gap = list(range(center - 2, center + 3))
+    masked = np.isin(np.arange(X.size), gap)
+    cfg = load_config()
+    shipped = interactive_steps(cfg).fit(_request(y, gap)).response.hydration_batch_check
+    assert shipped.outcome == "not_measured"
+    strict = copy.deepcopy(cfg)
+    strict.fitting["posthoc_filters"] = {**(strict.fitting.get("posthoc_filters") or {}), "r2_min": 0.99}
+    check = interactive_steps(strict).fit(_request(y, gap)).response.hydration_batch_check
+    assert check.r2.passes and not check.r2_storage_floor.passes
+    assert (check.outcome, check.summary) == (shipped.outcome, shipped.summary)
+    assert [b.reasons for b in check.bands] == [b.reasons for b in shipped.bands]
+    live = fit_map_hydration(X, y, {"fitting": strict.fitting}, masked, 3.0, 0)
+    assert live["status"] == check.outcome
+    # Below the batch's own minimum it never reaches the coverage test.
+    strict.fitting["hydration_r2_min"] = 0.99
+    low = interactive_steps(strict).fit(_request(y, gap)).response.hydration_batch_check
+    assert low.outcome == "no_band" and not any("not measured" in r for b in low.bands for r in b.reasons)
+
+
+def test_storage_floor_still_refuses_a_measured_band():
+    y = scan_tests().arrays()["difference"][1].astype(float)
+    cfg = copy.deepcopy(load_config())
+    cfg.fitting["posthoc_filters"] = {**(cfg.fitting.get("posthoc_filters") or {}), "r2_min": 0.9999}
+    check = interactive_steps(cfg).fit(_request(y, [])).response.hydration_batch_check
+    assert check.outcome == "no_band" and "storage floor" in check.summary
+    assert check.bands and not any(b.kept for b in check.bands)

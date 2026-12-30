@@ -195,7 +195,6 @@ def hydration_batch_check(
     r2_gate = BatchGateDTO(name="fit R²", value=r2, threshold=r2_min, passes=r2 >= r2_min)
     r2_floor_gate = BatchGateDTO(name="fit R² storage floor", value=r2, threshold=r2_floor, comparison=">",
                                  passes=r2 > r2_floor)
-    r2_pass = r2_gate.passes and r2_floor_gate.passes
 
     # 4. Per band: the worker's center range and sharpness test, then the store's gates.
     gate = _PersistGate(
@@ -206,7 +205,10 @@ def hydration_batch_check(
         hydration_center_range=posthoc.get("hydration_center_range", [center_lo, center_hi]),
     )
     bands: List[BandBatchCheckDTO] = []
-    point_passes = rb.status != "flagged" and prefit_pass and r2_pass
+    # The batch tests coverage and height on every fit past its own R² minimum. The
+    # storage floor comes later and cannot turn a gap into an absence.
+    fit_passes = rb.status != "flagged" and prefit_pass and r2_gate.passes
+    point_passes = fit_passes and r2_floor_gate.passes
     unmeasured = []
     for index, p in enumerate(fit_result.peaks):
         reasons: List[str] = []
@@ -219,10 +221,10 @@ def hydration_batch_check(
         if checks:
             check = checks[index]
             gates = _band_gates(check, mask_cfg)
-            if not reasons and point_passes and not check.measured:
+            if not reasons and fit_passes and not check.measured:
                 reasons.append("O-H not measured (too few fitted channels)")
                 unmeasured.append(f"{center:.1f}")
-            elif not reasons and point_passes and not check.kept:
+            elif not reasons and fit_passes and not check.kept:
                 reasons.append(f"Height is less than {mask_cfg.band_height_min:g} times its standard error.")
         if p.snr is None or p.snr < gate.min_snr:
             reasons.append(f"SNR below the storage floor {_fmt(gate.min_snr)}")
@@ -262,15 +264,15 @@ def hydration_batch_check(
         outcome, summary = "no_band", (
             f"The batch would store no hydration band from this fit: R² {r2:.3f} is below the batch's "
             f"minimum {_fmt(r2_min)}.")
-    elif not r2_floor_gate.passes:
-        outcome, summary = "no_band", (
-            f"The batch would store no hydration band from this fit: R² {r2:.3f} does not exceed the "
-            f"storage floor {_fmt(r2_floor)}.")
     elif unmeasured:
         outcome = "stored" if n_kept else "not_measured"
         summary = f"O-H not measured at {', '.join(unmeasured)} cm⁻¹. Too few fitted channels."
         if n_kept:
             summary += f" The batch would store {n_kept} of {len(bands)} bands."
+    elif not r2_floor_gate.passes:
+        outcome, summary = "no_band", (
+            f"The batch would store no hydration band from this fit: R² {r2:.3f} does not exceed the "
+            f"storage floor {_fmt(r2_floor)}.")
     elif n_kept == 0:
         outcome, summary = "no_band", (
             "The batch would store no hydration band from this fit: each band fails a rule listed below."

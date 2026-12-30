@@ -795,7 +795,7 @@ the fit used a mask.
 
 `outcome` is `not_assessed`, `not_fitted`, `not_measured`, `no_band` or
 `stored`. A rising baseline or a failed optimization gives `not_assessed`. A channel shortage gives `not_measured` and the affected
-wavenumbers in `summary`. The pre-fit gate evaluates the configured batch
+wavenumbers in `summary`, also when R² is below the storage floor. The pre-fit gate evaluates the configured batch
 window. A narrower screened fit also needs ten remaining channels in
 the selected window. When another band survives, the outcome is
 `stored` and the summary still gives the unmeasured center.
