@@ -20,6 +20,7 @@
     currentStage,
     despikeStepRecord,
     fitInput,
+    fitDisplay,
   } from '../lib/processingChainRun';
   import type { ChainState } from '../lib/processingChainRun';
   import DespikeStep from './DespikeStep.svelte';
@@ -328,26 +329,16 @@
     if (d.generation !== inputGeneration) return;
     const input = fitInput(chainNow());
     if (d.inputIntensity !== input) return;
-    // The hydration fit models Gaussians plus a straight line over the fit range,
-    // as the batch does, and subtracts nothing. Draw it that way: the spectrum as
-    // posted, the fitted line as the baseline over the fit range, and line plus
-    // Gaussians as the fit. The server returns the line as `baseline` and the
-    // posted row minus the line as `corrected`, so neither is drawn subtracted.
-    const hydration = d.params.domain === 'hydration';
-    const fitRange = d.params.wavenumber_range as [number, number];
-    const fitBaseline = hydration ? { baseline: d.baseline, baselineRange: fitRange } : {};
+    const display = fitDisplay(d.params, d.inputIntensity, d.corrected, d.fitCurve, d.baseline);
     emitState(
       'raman_fitted',
-      hydration ? d.inputIntensity : d.corrected,
+      display.intensity,
       {
-        ...fitBaseline,
-        fitCurve: hydration ? d.fitCurve.map((v, i) => v + d.baseline[i]) : d.fitCurve,
+        ...display.artifacts,
         peaks: d.peaks,
         residual: d.residual,
         rSquared: d.rSquared,
         modelSelectionMethod: d.modelSelectionMethod,
-        fitRange: d.params.wavenumber_range as [number, number],
-        fitRangeUnit: d.params.domain === 'fluorescence' ? 'nm' : 'cm-1',
       },
       {
         step: 'raman_fit',

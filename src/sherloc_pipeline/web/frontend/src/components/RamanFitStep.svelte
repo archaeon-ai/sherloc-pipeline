@@ -1,5 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import { buildFitParams, domainDefaults, interactiveFitRequest, fitCurve, hydrationRefused } from '../lib/processingChainRun';
+  import type { FitDomain } from '../lib/processingChainRun';
   import { postFit } from '../lib/api';
   import { ApiError } from '../lib/api';
   import type { Peak, BaselineParams, FitParams, FitProvenance, HydrationBatchCheck } from '../lib/types';
@@ -53,24 +55,15 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     };
   }>();
 
-  // Domain presets
-  const domainDefaults: Record<string, { range: [number, number]; fwhm: [number, number]; snr: number; peaks: number; unit: string }> = {
-    minerals:      { range: [700, 1200],   fwhm: [22, 90],   snr: 3.0,  peaks: 5, unit: 'cm⁻¹' },
-    organics:      { range: [1250, 1850],  fwhm: [40, 200],  snr: 2.0,  peaks: 2, unit: 'cm⁻¹' },
-    hydration:     { range: [2800, 3900],  fwhm: [50, 300],  snr: 2.0,  peaks: 2, unit: 'cm⁻¹' },
-    fluorescence:  { range: [276, 357],    fwhm: [7, 35],    snr: 10.0, peaks: 4, unit: 'nm' },
-  };
-
   // Parameters
-  let domain: 'minerals' | 'organics' | 'hydration' | 'fluorescence' =
+  let domain: FitDomain =
     initialDomain === 'organics' || initialDomain === 'hydration' ? initialDomain : 'minerals';
-  let waveMin = 700;
-  let waveMax = 1200;
-  let maxPeaks = 5;
-  let minSnr = 3.0;
-  let fwhmMin = 22;
-  let fwhmMax = 90;
-  let modelSelection: 'f-test' | 'aicc' = 'aicc';
+  const initial = buildFitParams(domain);
+  let [waveMin, waveMax] = initial.wavenumber_range;
+  let maxPeaks = initial.max_peaks;
+  let minSnr = initial.min_snr;
+  let [fwhmMin, fwhmMax] = initial.fwhm_bounds;
+  let modelSelection = initial.model_selection;
 
   let fitting = false;
   let error = '';
@@ -117,45 +110,25 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     collapsed = !collapsed;
   }
 
-  function buildFitCurve(corrected: number[], residual: number[]): number[] {
-    return corrected.map((c, i) => c - residual[i]);
-  }
-
   async function runFit() {
     const gen = inputGeneration;
     const inputIntensity = intensity;
-    // For fluorescence, use wavelength as x-axis; for Raman domains, use wavenumber
-    const xData = isFluor && wavelength ? wavelength : wavenumber;
-    if (xData.length === 0) return;
-    const params: FitParams = {
-      domain, wavenumber_range: [waveMin, waveMax], max_peaks: maxPeaks,
-      min_snr: minSnr, fwhm_bounds: [fwhmMin, fwhmMax],
-      model_selection: isFluor || domain === 'hydration' ? 'aicc' : modelSelection,
-    };
+    const params = buildFitParams(domain, {
+      wavenumber_range: [waveMin, waveMax], max_peaks: maxPeaks,
+      min_snr: minSnr, fwhm_bounds: [fwhmMin, fwhmMax], model_selection: modelSelection,
+    });
+    const request = interactiveFitRequest(params, wavenumber, wavelength, intensity, unbaselinedIntensity);
+    if (request.wavenumber.length === 0) return;
     fitting = true;
     error = '';
     refused = '';
     batchCheck = null;
-    // The rising-baseline rule reads the row before the baseline step.
-    const unbaselined = domain === 'hydration' ? unbaselinedIntensity : null;
     try {
-      const result = await postFit({
-        wavenumber: xData,
-        intensity,
-        ...(unbaselined ? { unbaselined_intensity: unbaselined } : {}),
-        params: {
-          // Workbench is sequential: BaselineStep is the canonical baseline stage.
-          // The fit step receives intensity that has already been baseline-corrected
-          // (or intentionally not, if BaselineStep is disabled). Passing baseline=undefined
-          // tells the backend to skip baseline correction and use the input as-is.
-          baseline: undefined,
-          fitting: params,
-        },
-      });
+      const result = await postFit(request);
       if (gen !== inputGeneration || inputIntensity !== intensity) return;
       // As in the batch, a point the rising-baseline rule flags is not assessed for
       // hydration: no fit is applied and no band is reported.
-      if (domain === 'hydration' && result.hydration_batch_check?.rising_baseline.status === 'flagged') {
+      if (hydrationRefused(domain, result)) {
         refused = 'Rising baseline: hydration not assessed.';
         batchCheckGeneration = gen;
         lastNPeaks = null;
@@ -166,12 +139,11 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       lastRSquared = result.r_squared;
       batchCheck = result.hydration_batch_check ?? null;
       batchCheckGeneration = gen;
-      const fitCurve = buildFitCurve(result.corrected, result.residual);
       dispatch('apply', {
         generation: gen,
         inputIntensity,
         peaks: result.peaks,
-        fitCurve,
+        fitCurve: fitCurve(result),
         residual: result.residual,
         corrected: result.corrected,
         baseline: result.baseline,
