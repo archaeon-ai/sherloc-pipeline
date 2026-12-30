@@ -139,3 +139,55 @@ def test_settings_digest_tracks_only_the_mask_settings(tmp_path, monkeypatch):
     for key, value in SETTINGS.items():
         changed = False if key == "enabled" else (2650, 4051) if key == "window_cm1" else value + 1
         assert replace(HydrationMaskConfig(), **{key: changed}).digest() != expected
+
+
+def test_gap_closing_and_two_rounds_of_bridging():
+    from sherloc_pipeline.core.hydration_mask import _runs
+
+    assert _runs(np.array([True, False, True, False, False, True])) == [(0, 2), (5, 5)]
+    assert not _runs(np.zeros(50, bool))
+    x = np.arange(3000, 3930, 10)
+    y = np.zeros((5, x.size))
+    # The initial median hides both samples at the right end. The first
+    # bridge exposes the 15, the next exposes the 7. Include both margins.
+    y[0, 30:39] = [20, 10, 50, 50, 20, 50, 40, 15, 7]
+    masks = hydration_masks(x, y, np.zeros_like(y), HydrationMaskConfig())
+    assert np.flatnonzero(masks[0]).tolist() == list(range(29, 40))
+    assert not masks[1:].any()
+
+
+def test_hole_fallback_at_four_points_and_an_exact_threshold():
+    # Fewer than 20 channels left means the initial pass stands on its own.
+    x = np.arange(3000, 3190, 10)
+    y = np.zeros((5, x.size))
+    y[0, [4, 9, 14]] = [-5.01, -5, 5.01]
+    y[1, 8] = 5
+    cfg = HydrationMaskConfig()
+    dark = np.zeros_like(y)
+    assert np.flatnonzero(hydration_masks(x, y[:4], dark[:4], cfg)[0]).tolist() == [3, 4, 5, 13, 14, 15]
+    assert np.flatnonzero(hydration_masks(x, y, None, cfg)[0]).tolist() == [3, 4, 5, 13, 14, 15]
+    masks = hydration_masks(x, y, dark, cfg)
+    assert np.flatnonzero(masks[0]).tolist() == [13, 14, 15] and not masks[1].any()
+
+
+def test_step_uses_the_noise_of_a_difference_and_both_margins():
+    from sherloc_pipeline.core.hydration_mask import _largest_step
+
+    for at in (3, 6, 10):
+        y = np.zeros(15)
+        y[at:] = 21
+        assert _largest_step(y, 3, 4, 8) == pytest.approx(21 - 6 * np.sqrt(2))
+
+
+def test_noise_is_a_row_statistic_of_first_differences():
+    from sherloc_pipeline.core.hydration_mask import channel_noise
+
+    rng = np.random.default_rng(55)
+    y = np.vstack([rng.normal(0, scale, 170) + slope * np.arange(170)
+                   for scale, slope in [(2.0, 5.0), (10.0, -2.0), (0.0, 0.0)]])
+    y[0, 45] += 5000
+    expected = []
+    for row in y:
+        d = np.diff(row)
+        expected.append(1.4826 * np.median(abs(d - np.median(d))) / np.sqrt(2) or 1.0)
+    np.testing.assert_allclose(channel_noise(y), expected, rtol=1e-14)
