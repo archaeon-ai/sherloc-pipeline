@@ -56,8 +56,24 @@ it('uses only visible values including the model and never propagates a manual s
 
 it('takes the union only in Auto and flags a row with no samples after zoom', () => {
   const rows = [row(a),row(b,[705,706,707,708,709])];
-  expect(stack(rows)).toMatchObject({ union:true,low:700,high:709,absent:[] });
-  expect(stack(rows,[706,709])).toMatchObject({ union:false,offsets:[0,0],absent:[0] });
+  expect(stack(rows)).toMatchObject({ common:false,low:700,high:709,absent:[] });
+  expect(stack(rows,[706,709])).toMatchObject({ offsets:[0,0],absent:[0] });
+});
+
+it('states missing common coverage in any range and between segments', () => {
+  const apart = [row([1,2,1]),row([1,2,1],[706,707,708])];
+  expect(stack(apart).common).toBe(false);
+  expect(stack(apart,[700.5,707.5])).toMatchObject({ common:false,absent:[] });
+  const segments = (x: number[]) => {
+    const value = row([1,2,1,2],x);
+    value.result.axis.break_before = [2];
+    return value;
+  };
+  const alternating = [segments([700,701,706,707]),segments([703,704,710,711])];
+  expect(stack(alternating)).toMatchObject({ common:false,absent:[] });
+  expect(stack([segments([700,701,706,707]),row([1,2,1],[700,703,708])]).common).toBe(true);
+  expect(stack([row(b),row(b)],[701,703]).common).toBe(true);
+  expect(stack([row(b)]).common).toBe(true);
 });
 
 it('takes a unique unscaled chord height from the actual irregular coordinates', () => {
@@ -74,7 +90,9 @@ it.each([
   signal([1,4,3,1],[700,701,702,704],[2]),
   signal([1,2,4,1],[699,701,702,704],[1]),
   signal([1,1,1,1,1]),signal([3,2,1,2,3]),signal([0,2,2,1,0]),
-  signal([0,2,0,2,0]),signal([0,3,1,5,4]),signal([0,5,6,6.5,7]),signal([0,1,NaN,2,0]),
+  signal([0,2,0,2,0]),signal([0,3,1,5,4]),
+  signal([0,5,6,4,5]), // the greatest height above the chord is not a peak of the signal
+  signal([0,5,6,6.5,7]),signal([0,1,NaN,2,0]),
 ])('rejects a gap, ambiguity, invalid height or unsupported interval in %j', sample => {
   expect(measure(sample,interval)).toBeNull();
 });
@@ -87,6 +105,8 @@ it('keeps earlier native indices on ties, every repeated position and no reading
   expect(nearest(sample,330)).toEqual([]);
   expect(nearest(sample,351)).toEqual([]);
   expect(nearest(sample,350)).toEqual([5]);
+  expect(nearest(signal([4,5,6,7],[290,300,300,310],[2]),301)).toEqual([1,2]);
+  expect(nearest(signal([4,5,6,7],[290,300,300,310],[2]),299)).toEqual([1,2]);
 });
 
 it('cycles the overlay strokes by palette slot and advances each block of five', () => {

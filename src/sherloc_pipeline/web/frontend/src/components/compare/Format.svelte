@@ -1,11 +1,13 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { comparison, setDisplayScale } from '../../lib/compareStore';
+  import { stack } from '../../lib/compareDisplay';
   import type { ComparisonRow } from '../../lib/compareTypes';
 
   export let row: ComparisonRow;
   const dispatch = createEventDispatcher<{ close: void }>();
-  let scale = row.displayScale ?? 1;
+  const { rows, xRange, mode, match } = $comparison;
+  let scale = stack(rows, xRange, mode, match).scales[rows.indexOf(row)] ?? 1;
   let invalid = false;
   $: valid = scale > 0 && Number.isFinite(scale);
 

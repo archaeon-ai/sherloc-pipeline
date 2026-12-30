@@ -79,7 +79,13 @@ it('applies a match, protects the measured factor, then resets to manual scaling
   expect(get(comparison).match).toEqual({anchor_id:'r1',interval:[700,704]});
   await fireEvent.click(button('Format'));
   expect(screen.getByLabelText('Display scale')).toBeDisabled();
+  expect(screen.getByLabelText('Display scale')).toHaveValue(1);
   await fireEvent.click(button('Cancel'));
+  await fireEvent.click(button(/^2 /));
+  await fireEvent.click(button('Format'));
+  expect(screen.getByLabelText('Display scale')).toHaveValue(2);
+  await fireEvent.click(button('Cancel'));
+  await fireEvent.click(button(/^1 /));
   await fireEvent.click(button('Reset scale'));
   await fireEvent.click(button('Format'));
   const scale = screen.getByLabelText('Display scale');
@@ -97,6 +103,18 @@ it('applies a match, protects the measured factor, then resets to manual scaling
   await fireEvent.click(button('Stack'));
   expect(screen.getByLabelText('Offset')).toHaveValue(-4);
   expect(resolve).toHaveBeenCalledTimes(2);
+});
+
+it('says so when an offset lets the stacked spectra overlap', async () => {
+  await seed();
+  render(Compare);
+  const offset = screen.getByLabelText('Offset');
+  const automatic = stack(get(comparison).rows).offsets[0];
+  expect(screen.queryByText(/overlap or cross/)).toBeNull();
+  await fireEvent.change(offset,{target:{value:String(-automatic)}});
+  expect(await screen.findByText(/Stacked spectra overlap or cross in the current range/)).toBeVisible();
+  await fireEvent.change(offset,{target:{value:'0'}});
+  await waitFor(() => expect(screen.queryByText(/overlap or cross/)).toBeNull());
 });
 
 it('reads repeated wavelengths in native order with separate source and display values', async () => {

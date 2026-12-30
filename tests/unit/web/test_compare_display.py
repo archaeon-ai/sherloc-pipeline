@@ -102,6 +102,20 @@ def test_no_common_samples_uses_union_and_an_explicit_empty_row_blocks_export():
         stack(curves, settings(x_limits=[700, 702]))
 
 
+def test_missing_common_coverage_is_stated_in_any_range_and_between_segments():
+    apart = [curve("a", [1, 2, 1]), curve("b", [1, 2, 1], x=[706, 707, 708])]
+    for config in (settings(), settings(x_limits=[700.5, 707.5])):
+        assert "No common coverage" in stack(apart, config)[-1]
+    y, first = [1, 2, 1, 2], [700, 701, 706, 707]
+    alternating = [
+        curve("a", y, x=first, gaps=[2]),
+        curve("b", y, x=[703, 704, 710, 711], gaps=[2]),
+    ]
+    assert "No common coverage" in stack(alternating, settings())[-1]
+    shared = [curve("a", y, x=first, gaps=[2]), curve("b", [1, 2, 1], x=[700, 703, 708])]
+    assert "No common coverage" not in stack(shared, settings())[-1]
+
+
 def test_endpoint_chord_on_uneven_sampling_keeps_the_zoom_independent_height():
     curves = [
         curve("a", [1, 2, 7, 5], x=[700, 701, 702, 704]),
@@ -155,6 +169,8 @@ def test_endpoint_chord_on_uneven_sampling_keeps_the_zoom_independent_height():
         (None, [0, 2, 2, 1, 0], []),
         (None, [0, 2, 0, 2, 0], []),
         (None, [0, 3, 1, 5, 4], []),
+        # The greatest height above the chord is not a peak of the signal.
+        (None, [0, 5, 6, 4, 5], []),
         (None, [0, 5, 6, 6.5, 7], []),
         (None, [0, 1, float("nan"), 2, 0], []),
     ],

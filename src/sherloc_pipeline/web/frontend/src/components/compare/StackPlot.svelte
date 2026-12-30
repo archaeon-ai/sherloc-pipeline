@@ -220,7 +220,8 @@
 </script>
 
 {#if error}<p role="alert">{error}</p>{/if}
-{#if geometry.union}<p role="status">No common coverage</p>{/if}
+{#if !geometry.common && !geometry.absent.length}<p role="status">No common coverage</p>{/if}
+{#if geometry.overlap}<p role="status">Stacked spectra overlap or cross in the current range.</p>{/if}
 {#each geometry.absent as i}<p role="status">{rows[i].result.label} · No samples in the current range</p>{/each}
 {#if matching && geometry.valid && geometry.match}
   <div class="info"><strong>Preview</strong>{geometry.match.interval.map(v => formatValue(v,8)).join('–')} {nm ? 'nm' : 'cm⁻¹'}</div>

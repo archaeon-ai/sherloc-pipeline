@@ -149,6 +149,18 @@ def display_factors(curves, settings):
     return factors
 
 
+def common_coverage(curves, limits):
+    """Whether some stretch of the range lies within a continuous segment of every curve."""
+    shared = [tuple(limits)]
+    for c in curves:
+        x = c["x"]
+        starts = [0, *c["break_before"], len(x)]
+        segments = [(min(x[a:b]), max(x[a:b])) for a, b in zip(starts, starts[1:])]
+        shared = [(max(a, c0), min(b, c1)) for a, b in shared for c0, c1 in segments]
+        shared = [(a, b) for a, b in shared if a < b]
+    return len(curves) < 2 or bool(shared)
+
+
 def stack(curves, settings):
     """Resolve all factors from the unscaled signals, then place the visible samples."""
     x_limits = settings["x_limits"]
@@ -165,10 +177,11 @@ def stack(curves, settings):
     ):
         if x_limits:
             raise ValueError("A spectrum has no samples in the current range. Reset axes.")
-        warnings.append("No common coverage")
         limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
     if limits[0] >= limits[1]:
         raise ValueError("An axis needs at least two distinct coordinates")
+    if not common_coverage(curves, limits):
+        warnings.append("No common coverage")
     spans = []
     totals = []
     for c, factor in zip(curves, factors, strict=True):

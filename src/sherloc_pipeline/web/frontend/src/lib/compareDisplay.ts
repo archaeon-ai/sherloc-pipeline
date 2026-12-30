@@ -84,7 +84,6 @@ export function nearest({ x, axis }: Signal, query: number) {
   const starts = [0, ...axis.break_before, x.length];
   let best = Infinity;
   let position: number | undefined;
-  const indices: number[] = [];
   for (let k = 1; k < starts.length; k++) {
     const start = starts[k - 1], end = starts[k];
     let low = Infinity, high = -Infinity;
@@ -96,14 +95,12 @@ export function nearest({ x, axis }: Signal, query: number) {
     for (let i = start; i < end; i++) {
       const distance = Math.abs(query - x[i]);
       if (distance < best) {
-        indices.length = 0;
         best = distance;
         position = x[i];
       }
-      if (position === x[i]) indices.push(i);
     }
   }
-  return indices;
+  return x.flatMap((v,i) => v === position ? [i] : []);
 }
 
 function extent(values: number[]) {
@@ -115,6 +112,18 @@ function extent(values: number[]) {
   return { min, max };
 }
 
+// Whether some stretch of the range lies within a continuous segment of every row.
+function commonCoverage(rows: ComparisonRow[], low: number, high: number) {
+  let shared = [[low, high]];
+  for (const { result: { x, axis } } of rows) {
+    const starts = [0, ...axis.break_before, x.length];
+    const segments = starts.slice(1).map((end,k) => extent(x.slice(starts[k], end)));
+    shared = shared.flatMap(([a,b]) => segments.map(s => [Math.max(a, s.min), Math.min(b, s.max)]))
+      .filter(([a,b]) => a < b);
+  }
+  return rows.length < 2 || shared.length > 0;
+}
+
 export type Geometry = ReturnType<typeof stack>;
 
 export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode = 'stack', match?: Match) {
@@ -122,11 +131,11 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
   const axes = rows.map(row => extent(row.result.x));
   let low = range?.[0] ?? Math.max(nm ? 276 : 640, ...axes.map(a => a.min));
   let high = range?.[1] ?? Math.min(nm ? 357 : 4200, ...axes.map(a => a.max));
-  const union = !range && (low >= high || rows.some(r => !r.result.x.some(x => low <= x && x <= high)));
-  if (union) {
+  if (!range && (low >= high || rows.some(r => !r.result.x.some(x => low <= x && x <= high)))) {
     low = Math.min(...axes.map(a => a.min));
     high = Math.max(...axes.map(a => a.max));
   }
+  const common = commonCoverage(rows, low, high);
   const measured = match && measureAll(rows, match);
   const scales = measured?.scales ?? rows.map(r => r.displayScale ?? 1);
   let valid = (!match || !!measured?.scales) && low < high && Number.isFinite(high - low);
@@ -170,7 +179,7 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
     ? 'Relative intensity' + (mode === 'stack' ? ' (offset)' : '')
     : 'Intensity (' + yUnit + (mode === 'stack' ? ', offset)' : ')');
   return {
-    low, high, bottom: bottom - pad, top: top + pad, automatic, offsets, scales, gap, overlap, union, absent,
+    low, high, bottom: bottom - pad, top: top + pad, automatic, offsets, scales, gap, overlap, common, absent,
     mode, label, comparable, valid, measurements: measured?.measurements, match,
   };
 }
