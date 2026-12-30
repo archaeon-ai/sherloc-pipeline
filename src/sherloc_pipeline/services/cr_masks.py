@@ -26,6 +26,7 @@ Usage:
 """
 
 import logging
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from uuid import UUID
@@ -192,6 +193,16 @@ class CRMaskService:
                         if channels is None and method in HYDRATION_METHODS:
                             existing.delete()
                             continue
+
+                        # An int() conversion would silently turn fractional
+                        # indices and booleans into a different channel.
+                        if method in HYDRATION_METHODS and any(
+                            not isinstance(c, Integral) or isinstance(c, bool) for c in channels
+                        ):
+                            raise CRMaskError(
+                                f"Invalid mask for point {point_index} region {region}: expected integer channels",
+                                exit_code=1, context={"point": point_index, "region": region},
+                            )
 
                         # The pydantic domain model is the write-boundary
                         # contract: channel range/ordering and n_flagged

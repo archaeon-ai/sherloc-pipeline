@@ -453,3 +453,21 @@ def test_missing_machine_mask_does_not_delete_a_stored_mask(all_regions_db):
         with pytest.raises(CRMaskError):
             service.persist_masks(despike_metadata=metadata, **scan)
         assert _stored_masks(engine)[0] == MASKS_R1_ONLY
+
+
+def test_invalid_hydration_replacement_rolls_back_the_entire_method(all_regions_db):
+    from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
+
+    db_path, engine = all_regions_db
+    service = CRMaskService()
+    scan = dict(sol="0921", target="Test_Target", scan="detail_1", database_path=db_path)
+    for method in HYDRATION_METHODS:
+        metadata = {**_metadata(MASKS_R1_ONLY), "method": method}
+        service.persist_masks(despike_metadata=metadata, **scan)
+        for invalid in ([405, 401], [404, 404], [2148], [400.25], [False]):
+            # An unassessed point is removed first. A later invalid entry
+            # must undo the deletion as well as preserve its own old row.
+            data = {**metadata, "masks": {"0": {"R1": None}, "1": {"R1": invalid}}}
+            with pytest.raises(CRMaskError, match="Invalid mask"):
+                service.persist_masks(despike_metadata=data, **scan)
+            assert _stored_masks(engine, method)[0] == MASKS_R1_ONLY
