@@ -107,16 +107,17 @@ def layout(curves, active_id):
     numbered = len(curves) >= 3
     for i, (curve, offset) in enumerate(zip(curves, offsets, strict=True)):
         label = curve["label"]
+        slot = curve["palette_slot"]
         rows.append(
             dict(
                 id=curve["id"],
                 order=i + 1,
                 label=label,
-                color=COLORS[i % 5],
+                color=COLORS[slot % len(COLORS)],
                 color_mode="auto",
-                line=PATTERNS[(i // 5) % 4],
+                line=PATTERNS[(slot // len(COLORS)) % len(PATTERNS)],
                 line_mode="auto",
-                palette_slot=i,
+                palette_slot=slot,
                 width_pt=TRACE_PT,
                 scale=1.0,
                 scale_source="native",

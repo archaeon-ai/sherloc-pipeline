@@ -64,6 +64,7 @@ export interface RowResult {
 }
 
 export interface ComparisonRow {
+  paletteSlot: number;
   request: RowRequest;
   result: RowResult;
   scan: ComparisonScan['scan'];
@@ -72,7 +73,7 @@ export interface ComparisonRow {
 export interface ExportRequest {
   revision: number;
   rows: { request: RowRequest; result_digest: string }[];
-  display: { active_id: string };
+  display: { active_id: string; palette_slots: Record<string, number> };
   outputs: { format: 'svg' }[];
 }
 

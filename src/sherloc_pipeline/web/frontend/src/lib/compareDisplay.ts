@@ -3,6 +3,20 @@ import type { ComparisonRow } from './compareTypes';
 export const palette = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#000000'];
 export const strokes = ['solid', 'longdash', 'dashdot', 'dot'] as const;
 
+export function stroke(slot: number) {
+  return strokes[Math.floor(slot / palette.length) % strokes.length];
+}
+
+export function lineSample(slot: number) {
+  return { solid: 'none', longdash: '9,3', dashdot: '7.5,3,1.5,3', dot: '1.5,2.25' }[stroke(slot)];
+}
+
+export function median(values: number[]) {
+  const ordered = [...values].sort((a,b) => a-b);
+  const i = Math.floor(ordered.length / 2);
+  return ordered.length % 2 ? ordered[i] : (ordered[i-1] + ordered[i]) / 2;
+}
+
 export function tickInterval(span: number) {
   const raw = span / 6;
   const power = 10 ** Math.floor(Math.log10(raw));

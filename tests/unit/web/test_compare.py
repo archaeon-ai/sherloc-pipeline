@@ -463,3 +463,36 @@ async def test_export_rechecks_every_source_and_rejects_duplicates(api, database
         assert (await client.post(EXPORT, json=body)).status_code == 401
     async with api(enabled=False) as client:
         assert (await client.post(EXPORT, json=body)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_ten_points_retain_their_styles_when_moved(api, enforce_reads):
+    import csv
+    import io
+    import zipfile
+
+    from sherloc_pipeline.models.comparison import Comparison
+
+    async with api() as client:
+        requests = [
+            point_request(sol, index, row_id=f"r{i}")
+            for i, (sol, index) in enumerate(
+                (sol, point) for sol in (9000, 9010) for point in (0, 2, 4, 6, 9)
+            )
+        ]
+        body, _ = await resolved_export(client, requests)
+        body["rows"].reverse()
+        slots = {f"r{i}": i for i in range(10)}
+        body["display"]["palette_slots"] = {**slots, "r9": 0}
+        assert (await client.post(EXPORT, json=body)).status_code == 422
+        body["display"]["palette_slots"] = slots
+        proof, archive = await reviewed_download(client, body)
+        assert proof["display"]["order"] == [f"r{i}" for i in reversed(range(10))]
+        for i, style in enumerate(reversed(proof["display"]["rows"])):
+            assert style["palette_slot"] == i
+            assert style["color"] == ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#000000"][i % 5]
+            assert style["line"] == ("solid" if i < 5 else "longdash")
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            metadata = Comparison.model_validate_json(bundle.read("metadata.json"))
+            samples = list(csv.DictReader(io.StringIO(bundle.read("spectra.csv").decode())))
+            check_svg_vertices(bundle.read("figure.svg"), metadata, samples)

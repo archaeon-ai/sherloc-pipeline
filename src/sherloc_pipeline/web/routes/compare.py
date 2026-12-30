@@ -164,7 +164,9 @@ def comparison_export_file(
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)
         completed = comparison_export.utc_now()
-        proof = comparison_export.render(rows, body.display.active_id, body.revision, actor)
+        proof = comparison_export.render(
+            rows, body.display.active_id, body.revision, actor, body.display.palette_slots
+        )
         if body.mode == "proof":
             return {
                 "schema_version": API_SCHEMA_VERSION,

@@ -63,18 +63,25 @@ class Proof:
     software: Software
 
 
-def render(rows: list[ResolvedRow], active_id: str, revision: int, actor: Account) -> Proof:
+def render(
+    rows: list[ResolvedRow],
+    active_id: str,
+    revision: int,
+    actor: Account,
+    palette_slots: dict[str, int] | None = None,
+) -> Proof:
     """Isolate Matplotlib configuration and enforce a hard deadline per figure."""
     curves = [
         dict(
             id=row.node.id,
             label=row.node.label,
+            palette_slot=palette_slots[row.node.id] if palette_slots else i,
             x=row.x,
             y=row.y,
             y_unit=row.node.y_unit,
             break_before=row.node.axis.break_before,
         )
-        for row in rows
+        for i, row in enumerate(rows)
     ]
     try:
         process = subprocess.run(

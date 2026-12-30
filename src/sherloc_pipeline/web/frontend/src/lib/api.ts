@@ -196,9 +196,9 @@ function buildQuery(params: any): string {
 
 // --- Scans ---
 
-export async function getScans(params: ScanFilterParams = {}): Promise<ScanListResponse> {
+export async function getScans(params: ScanFilterParams = {}, signal?: AbortSignal): Promise<ScanListResponse> {
   const query = buildQuery(params);
-  return fetchJson<ScanListResponse>(`/scans${query}`);
+  return fetchJson<ScanListResponse>('/scans' + query, signal ? { signal } : undefined);
 }
 
 export async function getScan(scanId: string): Promise<ScanDetailResponse> {

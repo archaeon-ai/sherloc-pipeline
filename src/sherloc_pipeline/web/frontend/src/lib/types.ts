@@ -563,6 +563,7 @@ export type WsMessage =
 // --- Filter params (client-side) ---
 
 export interface ScanFilterParams {
+  literal_target?: boolean;
   sol?: number;
   scan_name?: string;
   sol_from?: number;

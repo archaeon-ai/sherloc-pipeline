@@ -76,7 +76,7 @@
       <h3>Figure</h3>
       {#if proof}
         {@const page = proof.display.page}
-        <p>{page.width_mm} × {page.height_mm} mm &nbsp; · &nbsp; {page.text_pt} pt
+        <p>{Number(page.width_mm.toFixed(2))} × {Number(page.height_mm.toFixed(2))} mm &nbsp; · &nbsp; {page.text_pt} pt
           {[page.font, ...Object.keys(page.fallback_fonts)].join(', ')}</p>
         <p>Axes {page.axes_width_pt} pt &nbsp; · &nbsp; Traces {proof.display.rows[0].width_pt} pt</p>
         <h3>Download</h3>
@@ -92,7 +92,8 @@
     </section>
     <aside>
       {#if proof}
-        <img alt="Figure proof" src={'data:image/svg+xml;base64,' + proof.preview_svg} />
+        {@const ratio = proof.display.page.width_mm / proof.display.page.height_mm}
+        <img alt="Figure proof" style:max-width={'min(100%, calc((92vh - 180px) * ' + ratio + '))'} src={'data:image/svg+xml;base64,' + proof.preview_svg} />
       {/if}
     </aside>
   </div>
