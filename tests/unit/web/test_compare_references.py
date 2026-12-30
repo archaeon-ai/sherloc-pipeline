@@ -2,13 +2,16 @@
 
 import csv
 import io
+import re
 import zipfile
 from unittest.mock import Mock
+from xml.etree import ElementTree
 
 import pytest
 
 from sherloc_pipeline.models.comparison import Comparison
 from sherloc_pipeline.services.comparison import array_sha256
+from sherloc_pipeline.visualization import comparison as drawing
 from sherloc_pipeline.web.routes import compare, references
 from tests.unit.web.test_compare import (
     EXPORT,
@@ -355,3 +358,30 @@ async def test_stated_intensity_units_are_compared_as_stated(
         body, _ = await resolved_export(client, [selection(data, i) for i in range(len(units))])
         proof = (await client.post(EXPORT, json=body)).json()
     assert ("Intensity units differ or are unstated." in proof["warnings"]) is differ
+
+
+@pytest.mark.asyncio
+async def test_a_descending_axis_is_one_drawn_segment(api, database, native_worker, tmp_path):
+    data = catalog(
+        database,
+        {"x": [900, 800, 800, 700], "y": [1, 4, 3, 2]},
+        {"x": [700, 800, 700, 800], "y": [1, 4, 2, 3]},
+    )
+    async with api() as client:
+        data.attach(client._transport.app)
+        body, rows = await resolved_export(client, [selection(data)])
+        _, raw = await reviewed_download(client, body)
+        sweeps = await result(client, selection(data, 1))
+    axis = rows[0]["axis"]
+    assert rows[0]["x"] == [900, 800, 800, 700] and rows[0]["y"] == [1, 4, 3, 2]
+    assert axis["break_before"] == [] and axis["median_spacing"] == 100
+    assert sweeps["axis"]["break_before"] == [2]
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for name in ("metadata.json", "spectra.csv"):
+            (tmp_path / name).write_bytes(z.read(name))
+        svg = ElementTree.fromstring(z.read("figure.svg"))
+    path = svg.find(".//*[@id='lab0-signal']/{http://www.w3.org/2000/svg}path")
+    assert re.findall("[ML]", path.get("d")) == ["M", "L", "L", "L"]
+    # The offline reader accepts the same axis.
+    _, curves = drawing.read_bundle(tmp_path)
+    assert curves["lab0"]["break_before"] == []

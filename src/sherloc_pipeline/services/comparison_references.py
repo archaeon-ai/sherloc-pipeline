@@ -37,8 +37,16 @@ def reference_row(row_id, selector, recipe, data, vectors):
         raise ValueError("Invalid reference samples")
     evidence = data["evidence"]
     delta = np.diff(x)
-    breaks = sorted(set(evidence["break_before"]) | set((np.flatnonzero(delta < 0) + 1).tolist()))
-    spacing = np.delete(delta, [i - 1 for i in breaks]) if breaks else delta
+    breaks = set(evidence["break_before"])
+    # Between the recorded breaks a drop starts a new segment only where the direction turns.
+    # A stretch that never rises is one descending segment.
+    bounds = [0, *sorted(breaks), len(x)]
+    for start, end in zip(bounds, bounds[1:]):
+        step = np.diff(x[start:end])
+        if (step > 0).any():
+            breaks.update((np.flatnonzero(step < 0) + start + 1).tolist())
+    breaks = sorted(breaks)
+    spacing = np.abs(np.delete(delta, [i - 1 for i in breaks]))
     axis = NativeAxis(
         quantity=data["x_quantity"],
         unit=data["x_unit"],

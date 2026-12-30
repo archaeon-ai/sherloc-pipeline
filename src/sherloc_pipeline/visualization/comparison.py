@@ -1177,7 +1177,13 @@ def read_node(reader, node, style):
         gaps == sorted(set(gaps)) and all(type(i) is int and 0 < i < count for i in gaps),
         f"{key}: invalid segment start",
     )
-    require(set(np.flatnonzero(np.diff(x) < 0) + 1) <= set(gaps), f"{key}: missing axis break")
+    if node["kind"] == "reference":
+        # A reference segment can run down in position. One that turns lacks a break.
+        steps = [np.diff(part) for part in np.split(x, gaps)]
+        complete = not any((s < 0).any() and (s > 0).any() for s in steps)
+    else:
+        complete = set(np.flatnonzero(np.diff(x) < 0) + 1) <= set(gaps)
+    require(complete, f"{key}: missing axis break")
     source = column("input_y")
     require(
         hashlib.sha256(array_bytes(source)).hexdigest() == node["input_sha256_le_f64"],

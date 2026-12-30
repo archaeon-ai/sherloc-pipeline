@@ -4,7 +4,7 @@ import { get } from 'svelte/store';
 import { tick } from 'svelte';
 import * as api from '../../lib/api';
 import { rowLabels } from '../../lib/compareFormat';
-import { stack } from '../../lib/compareDisplay';
+import { measure, nearest, stack } from '../../lib/compareDisplay';
 import { conciseWarnings, referenceRecipe, referenceSelection, referenceWarnings, sourceCredits } from '../../lib/compareReferences';
 import { pointSelection } from '../../lib/compareSelection';
 import {
@@ -357,6 +357,12 @@ it('keeps the comparison when the export misses a scan point beside an approved 
   expect(await screen.findByText('Point index 0 not found')).toBeVisible();
   expect(get(comparison).rows).toHaveLength(3);
   expect(get(canUndo)).toBe(true);
+});
+
+it('reads a continuous descending spectrum between its samples',() => {
+  const axis={break_before:[]};
+  expect(nearest({x:[900,800,700],y:[1,4,2],axis},850)).toEqual([0]);
+  expect(measure({x:[900,800,700],y:[1,4,2],axis},[700,900])).toBeNull();
 });
 
 it.each([
