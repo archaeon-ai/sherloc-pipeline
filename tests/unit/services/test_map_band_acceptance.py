@@ -159,3 +159,23 @@ def test_rejection_reasons_distinguish_fit_and_storage_limits(monkeypatch):
     messages.clear()
     assert not run(0).peaks
     assert messages[-1] == "organics 1350.0 cm⁻¹ rejected (storage R²)"
+
+
+def test_storage_gate_preserves_legacy_settings_and_run_override():
+    from sherloc_pipeline.core.mineral_id import classify_hydration_band
+    from sherloc_pipeline.services.fitting import _PersistGate
+
+    def gate(settings, override=None):
+        return _PersistGate.from_config("hydration", classify_hydration_band, settings, override)
+
+    default = gate({})
+    assert (default.min_snr, default.fwhm_min, default.r2_floor) == (3, 25, 0)
+    assert default.hydration_center_range == [3000, 3900]
+    assert not default.rejects_r2(None)
+    assert default.rejects_r2(0) and not default.rejects_r2(np.nextafter(0.0, 1.0))
+    older = {"min_snr": 4, "hydration_center_range": [3100, 3800]}
+    assert gate(older).min_snr == 4 and gate(older).hydration_center_range == [3100, 3800]
+    profile = {**older, "store_min_snr": 2.5, "posthoc_filters": {"hydration_center_range": [3200, 3600]}}
+    assert gate(profile).min_snr == 2.5
+    assert gate(profile, 1.5).min_snr == 1.5
+    assert gate(profile).hydration_center_range == [3200, 3600]
