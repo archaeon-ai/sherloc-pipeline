@@ -357,3 +357,26 @@ def test_an_automatic_interval_grows_until_unnumbered_marks_are_apart():
     request["artwork"]["axes_width_pt"] = 12
     wide = layout(sources(1), request)["axes"]["x"]
     assert wide["step"] > normal["step"]
+
+
+@pytest.mark.parametrize(
+    "options,x_limits",
+    [
+        ({"x_axis": {"minimum": 701}}, None),
+        ({"x_axis": {"maximum": 705}}, None),
+        ({"x_axis": {"minimum": 701, "maximum": 705}, "reverse_x": True}, None),
+        ({}, [701, 705]),
+    ],
+)
+def test_hand_chosen_horizontal_limits_that_drop_samples_are_reported_once(options, x_limits):
+    d = layout(sources(2), settings(options=options, x_limits=x_limits))
+    assert d["warnings"].count("Horizontal range cropped") == 1
+
+
+def test_automatic_window_and_complete_hand_limits_are_not_a_horizontal_crop():
+    curves = sources(1)
+    curves[0]["x"] = [600, 701, 702, 703, 704, 705, 706]
+    for request in (settings(), settings(x_limits=[640, 706])):
+        d = layout(curves, request)
+        assert d["axes"]["x"]["limits"][0] == 640
+        assert "Horizontal range cropped" not in d["warnings"]

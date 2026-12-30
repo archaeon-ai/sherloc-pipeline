@@ -208,20 +208,33 @@ def stack(curves, settings):
     factors = display_factors(curves, settings)
     warnings = []
     window = (276, 357) if curves[0]["x_unit"] == "nm" else (640, 4200)
-    limits = x_limits or [
+
+    def unusable(pair):
+        return pair[0] >= pair[1] or any(
+            not any(pair[0] <= x <= pair[1] for x in c["x"]) for c in curves
+        )
+
+    automatic_x = [
         max(window[0], *(min(c["x"]) for c in curves)),
         min(window[1], *(max(c["x"]) for c in curves)),
     ]
-    if limits[0] >= limits[1] or any(
-        not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves
-    ):
-        if x_limits:
-            raise ValueError("A spectrum has no samples in the current range. Reset axes.")
-        limits = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if unusable(automatic_x):
+        automatic_x = [min(min(c["x"]) for c in curves), max(max(c["x"]) for c in curves)]
+    if x_limits and unusable(x_limits):
+        raise ValueError("A spectrum has no samples in the current range. Reset axes.")
+    limits = x_limits or automatic_x
     options = settings["options"]
     limits = bounds(limits, options["x_axis"])
     if any(not any(limits[0] <= x <= limits[1] for x in c["x"]) for c in curves):
         raise ValueError("A spectrum has no samples in the current range. Reset axes.")
+    ends = (options["x_axis"]["minimum"], options["x_axis"]["maximum"])
+    by_hand = bool(x_limits) or any(v is not None for v in ends)
+    if by_hand and any(
+        automatic_x[0] <= x <= automatic_x[1] and not limits[0] <= x <= limits[1]
+        for c in curves
+        for x in c["x"]
+    ):
+        warnings.append("Horizontal range cropped")
     if not common_coverage(curves, limits):
         warnings.append("No common coverage")
     spans = []
