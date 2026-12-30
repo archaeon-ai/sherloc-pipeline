@@ -181,6 +181,7 @@
       previewing?.abort();
       addingRows?.abort();
       collecting?.abort();
+      checking?.abort();
     };
   });
 
@@ -274,7 +275,15 @@
     }
   }
 
-  // Add waits for this check. A preview of something else must not end it.
+  // The combined selection as staged now. The reactive one can be a step behind.
+  function unchecked() {
+    const group = combining
+      ? combinedSelection(groups.filter(g => g.mode === 'scan'), region, groupOption, groupAverage, cleaning) : null;
+    const key = group ? selectionKey(group) : '';
+    return key && key === lastGroup && !inspected[key] ? group : null;
+  }
+
+  // Add waits for this check. Showing something else, or nothing, must not end it.
   async function checkGroup(item: Selection) {
     checking?.abort();
     checking = new AbortController();
@@ -293,7 +302,8 @@
   function inspect(item: Selection | null, immediate = false) {
     clearTimeout(previewTimer);
     previewing?.abort();
-    if (item && item.source.kind !== 'group' && combined && !evidence) void checkGroup(combined);
+    const group = item?.source.kind === 'group' ? null : unchecked();
+    if (group) void checkGroup(group);
     previewItem = item;
     preview = null;
     previewError = '';
