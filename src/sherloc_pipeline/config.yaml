@@ -184,6 +184,27 @@ fitting:
     end_window_cm1: [2600.0, 2800.0]  # end of the rise (upper bound excluded)
     noise_from_cm1: 750.0
 
+  # Channels the hydration fit leaves out (core/hydration_mask.py): cosmic rays,
+  # and the holes that rays in the laser-off frame leave in the dark-subtracted
+  # spectrum. Every "units" below is the point's own channel noise. The masks are
+  # made with the ML despike masks, from the same raw frames, and stored beside
+  # them. The spectrum that is fitted stays the despiked one.
+  hydration_mask:
+    enabled: true                     # false = every channel is fitted and no band is tested
+    window_cm1: [2650.0, 4050.0]      # where channels are looked at and left out; the noise window stays untouched
+    outlier_min: 5.0                  # a ray stands more than this many units above the running median
+    median_channels: 15               # width of the running median
+    dark_outlier_min: 6.0             # laser-off frame: units above the scan's median frame
+    neighbor_channels: 1              # channels left out on each side of a run
+    repeat_min_points: 5              # a line repeats in at least this many points of the scan ...
+    repeat_chance: 0.05               # ... and in more than chance gives once in 1 / repeat_chance scans
+    repeat_share_min: 0.4             # its neighbors share it: second highest of three channels over the highest
+    stretch_min: 3.0                  # units above the window's median that join a shoulder to a repeated line
+    line_width_min_channels: 4.0      # a run this wide at half its height ...
+    line_step_max: 0.30               # ... with no larger step (part of its height) can be a line; a shoulder needs the small steps only
+    band_height_min: 4.0              # a band's height over its own standard error
+    band_channels_min: 3              # fitted channels inside a band's half width; fewer = not measured
+
   # Organics (D/G bands) fitting (preview)
   organics_fit_range: [1250, 1850]    # D (~1350) and G (~1580–1600) bands
   organics_plot_range: [1250, 1850]
