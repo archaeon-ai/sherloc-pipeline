@@ -291,6 +291,28 @@ class TestPipelinePersistenceWiring:
             assert row.method == despike_meta["method"]
             assert row.model_sha256 == despike_meta["model_sha256"]
 
+    def test_hydration_write_failure_keeps_despiked_inputs(
+        self, tmp_path, fixtures_path, ingested_db, stub_detector_factory, quiet_heavy_stages, monkeypatch,
+    ):
+        from sherloc_pipeline.services.preprocessing import PreprocessingService
+
+        db_path, _ = ingested_db
+        monkeypatch.setenv("SHERLOC_DB_PATH", str(db_path))
+        monkeypatch.setattr(PreprocessingService, "_build_ml_detector", lambda self: stub_detector_factory())
+        persist = CRMaskService.persist_masks
+
+        def fail_hydration(service, **kwargs):
+            if kwargs["despike_metadata"]["method"] == MASK_METHOD:
+                raise RuntimeError("failed to write hydration channels")
+            return persist(service, **kwargs)
+
+        monkeypatch.setattr(CRMaskService, "persist_masks", fail_hydration)
+        result = self._run_pipeline(tmp_path, fixtures_path)
+        assert any("failed to write hydration channels" in warning for warning in result.warnings)
+        inputs = result.metadata["fluorescence_inputs"]
+        assert inputs["rebuilt"]
+        assert inputs["despiked_rows_written"] == result.metadata["cr_masks"]["masks_inserted"] > 0
+
     def test_mineral_fit_receives_this_runs_r1_masks(
         self,
         tmp_path,
