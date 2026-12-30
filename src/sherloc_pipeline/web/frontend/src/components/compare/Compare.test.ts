@@ -136,6 +136,23 @@ it('draws both spectra on one level in Overlay and restores the stack', async ()
   await waitFor(() => expect(drawn()).toEqual([[24.2,39.2,23.2],[5,20,4]]));
 });
 
+it('previews a grid from Format and leaves the plot as it was on Cancel', async () => {
+  render(Compare);
+  await fireEvent.click(await selectPoints(0, 4));
+  const grids = () => {
+    const { xaxis, yaxis } = chart.react.mock.calls.at(-1)![2];
+    return [xaxis.showgrid, yaxis.showgrid];
+  };
+  await waitFor(() => expect(chart.react).toHaveBeenCalled());
+  const before = grids();
+  await fireEvent.click(screen.getByRole('button', { name: 'Format' }));
+  await fireEvent.change(screen.getByLabelText('Grid'), { target: { value: 'both' } });
+  await waitFor(() => expect(grids()).toEqual([true, true]));
+  expect(before).not.toEqual([true, true]);
+  await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(grids()).toEqual(before));
+});
+
 it('keeps the draft on a failed row without committing the other spectrum', async () => {
   render(Compare);
   const add = await selectPoints(0, 9);
