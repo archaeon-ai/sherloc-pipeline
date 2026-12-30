@@ -115,11 +115,10 @@ def layout(curves, active_id, x_limits):
     text_path = TextToPath()
     prop = font_manager.FontProperties(fname=str(file), size=TEXT_PT)
     numbered = len(curves) >= 3
+    key_depth = 1
     for i, (curve, offset) in enumerate(zip(curves, offsets, strict=True)):
         label = curve["label"]
         bounds = curve["baseline_bounds"]
-        if bounds and (xlim[0] < bounds[0] or xlim[1] > bounds[1]):
-            label += f" · base {bounds[0]:g}–{bounds[1]:g} cm⁻¹"
         slot = curve["palette_slot"]
         rows.append(
             dict(
@@ -142,8 +141,15 @@ def layout(curves, active_id, x_limits):
             )
         )
         text = f"{i + 1}  {label}" if numbered else label
+        if bounds and (xlim[0] < bounds[0] or xlim[1] > bounds[1]):
+            text += f"\nbase {bounds[0]:g}–{bounds[1]:g} cm⁻¹"
+            key_depth = 2
         length = (
-            text_path.get_text_width_height_descent(text, prop, False)[0] + 2.35 * TEXT_PT
+            max(
+                text_path.get_text_width_height_descent(part, prop, False)[0]
+                for part in text.splitlines()
+            )
+            + 2.35 * TEXT_PT
         ) * MM_PER_PT
         spacing = 1.25 * TEXT_PT * MM_PER_PT if used else 0
         if length > width - 5:
@@ -153,8 +159,9 @@ def layout(curves, active_id, x_limits):
             used = spacing = 0
         lines[-1].append({"artist": curve["id"] + "-signal", "text": text})
         used += length + spacing
-    pitch = 4.5 * TEXT_PT / 7
-    height = 76 + 10 * max(0, len(curves) - 5) + pitch * max(0, len(lines) - 2)
+    normal_pitch = 4.5 * TEXT_PT / 7
+    pitch = normal_pitch * key_depth
+    height = 76 + 10 * max(0, len(curves) - 5) + normal_pitch * max(0, key_depth * len(lines) - 2)
     if height > 360:
         raise ValueError("Stack exceeds 360 mm. Select fewer rows.")
     units = {c["y_unit"] for c in curves}

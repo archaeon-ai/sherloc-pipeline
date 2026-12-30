@@ -351,3 +351,18 @@ async def test_live_despike_uses_one_aggregate_and_preserves_missing_laser_evide
     assert after["path"] == ["Mixed · LN 11/12", "Trimmed mean", "modz", "base"]
     assert after["level"] == "base" and after["steps"][0]["status"] == "partial"
     assert after["selection"]["laser_normalized"] == 11
+
+
+@pytest.mark.asyncio
+async def test_resetting_zoom_keeps_the_applied_range_in_the_printed_key(api):
+    async with api() as client:
+        selected = corrected_request(average_request(), roi=[696.343, 1799.442])
+        export, _ = await resolved_export(client, [selected])
+        with_range = await client.post(EXPORT, json=export)
+        assert with_range.status_code == 200, with_range.text
+        display = with_range.json()["display"]
+        assert display["axes"]["x"]["limits"][0] < 696.343
+        assert "\nbase 696.343–1799.44 cm⁻¹" in display["legend"]["lines"][0][0]["text"]
+        export["display"]["x_limits"] = [800, 1200]
+        cropped = (await client.post(EXPORT, json=export)).json()
+        assert "\nbase" not in cropped["display"]["legend"]["lines"][0][0]["text"]
