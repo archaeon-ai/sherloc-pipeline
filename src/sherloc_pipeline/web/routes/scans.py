@@ -34,7 +34,9 @@ from sherloc_pipeline.web.r2_reader import (
 )
 from sherloc_pipeline.web.routes.images import select_served_aci
 from sherloc_pipeline.web.schemas import (
+    PointItem,
     PointsResponse,
+    ScanDetail,
     ScanDetailResponse,
     ScanListResponse,
 )
@@ -228,9 +230,8 @@ def list_scans(
     )
 
 
-@router.get("/scans/{scan_id}", response_model=ScanDetailResponse)
-def get_scan(request: Request, scan_id: str) -> ScanDetailResponse:
-    """Retrieve full metadata for a single scan."""
+def read_scan_detail(request: Request, scan_id: str) -> tuple[ScanORM, ScanDetail]:
+    """Authorize and project a scan without probing image storage."""
     session = _get_session(request)
     scan = session.query(ScanORM).filter(ScanORM.id == scan_id).first()
     if scan is None:
@@ -247,6 +248,29 @@ def get_scan(request: Request, scan_id: str) -> ScanDetailResponse:
         detail.source_scan_ids = None
         detail.processing_error = None
 
+    # Stored ML cosmic-ray mask availability signal (issue #6). The frontend
+    # despike selector enables its "ML" option only when this is > 0.
+    detail.ml_mask_count = _count_ml_masks(session, scan_id)
+
+    return scan, detail
+
+
+def ordered_points(
+    session: Session, scan_id: str, indices: list[int] | None = None,
+) -> list[PointItem]:
+    """Read an authorized scan's own point records, without display coordinates."""
+    points = session.query(ScanPointORM).filter(ScanPointORM.scan_id == scan_id)
+    if indices is not None:
+        points = points.filter(ScanPointORM.point_index.in_(indices))
+    return [point_orm_to_dto(p) for p in points.order_by(ScanPointORM.point_index)]
+
+
+@router.get("/scans/{scan_id}", response_model=ScanDetailResponse)
+def get_scan(request: Request, scan_id: str) -> ScanDetailResponse:
+    """Retrieve full metadata for a single scan."""
+    session = _get_session(request)
+    _, detail = read_scan_detail(request, scan_id)
+
     # Probe R2 for a sol_NNNN_colorized/ sibling so the Workbench AciViewer
     # can gate its "Colorized" button instead of silently falling back to
     # grayscale when the variant is missing. Mirrors routes/map.py:198
@@ -262,10 +286,6 @@ def get_scan(request: Request, scan_id: str) -> ScanDetailResponse:
     if aci_row is not None:
         detail.colorized_aci_available = colorized_variant_exists(aci_row.r2_rel_key)
 
-    # Stored ML cosmic-ray mask availability signal (issue #6). The frontend
-    # despike selector enables its "ML" option only when this is > 0.
-    detail.ml_mask_count = _count_ml_masks(session, scan_id)
-
     return ScanDetailResponse(scan=detail)
 
 
@@ -279,14 +299,7 @@ def get_scan_points(request: Request, scan_id: str) -> PointsResponse:
     data_access = _get_data_access(request)
     data_access.validate_scan_access(scan)
 
-    points = (
-        session.query(ScanPointORM)
-        .filter(ScanPointORM.scan_id == scan_id)
-        .order_by(ScanPointORM.point_index)
-        .all()
-    )
-
-    dtos = [point_orm_to_dto(p) for p in points]
+    dtos = ordered_points(session, scan_id)
 
     # Resolve ACI pixel coordinates so the Workbench overlay (issue #15) and
     # any other consumer of `/api/scans/{id}/points` sees the same coords as

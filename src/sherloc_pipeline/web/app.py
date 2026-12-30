@@ -42,8 +42,10 @@ class _RateLimiter:
         self._requests: Dict[str, list] = {}
         self._lock = threading.Lock()
 
-    def retry_after(self, ip: str) -> int:
+    def retry_after(self, ip: str, count: int = 1) -> int:
         """Record an allowed request (0), or return seconds until a slot opens."""
+        if count < 1 or count > self._max:
+            raise ValueError("Request cost is outside the rate limit")
         with self._lock:
             now = self._clock()
             # Lazy eviction of stale IPs
@@ -53,10 +55,70 @@ class _RateLimiter:
 
             times = self._requests.setdefault(ip, [])
             times[:] = [t for t in times if now - t < self._window]
-            if len(times) >= self._max:
-                return max(1, math.ceil(times[0] + self._window - now))
-            times.append(now)
+            if len(times) + count > self._max:
+                required = len(times) + count - self._max
+                return max(1, math.ceil(times[required - 1] + self._window - now))
+            times.extend([now] * count)
             return 0
+
+
+class _ComparisonBodyLimit:
+    """Limit comparison selectors before JSON decoding, including chunked requests."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] != "http" or scope["method"] != "POST"
+                or not scope["path"].startswith("/api/compare/")):
+            return await self.app(scope, receive, send)
+
+        body = bytearray()
+        async for chunk in Request(scope, receive).stream():
+            if len(body) + len(chunk) > 256 * 1024:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": "Comparison request exceeds 256 KiB"},
+                    headers={"Cache-Control": "private, no-store"},
+                )
+                return await response(scope, receive, send)
+            body.extend(chunk)
+
+        pending = True
+
+        async def buffered():
+            nonlocal pending
+            if pending:
+                pending = False
+                return {"type": "http.request", "body": bytes(body)}
+            return await receive()
+
+        return await self.app(scope, buffered, send)
+
+
+class _DisabledComparison:
+    """404 for everything below /api/compare/ while the feature is off, whatever the method.
+
+    It answers outside the size and rate guards, CORS, sign-in and routing,
+    and reads no body.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/compare/"):
+            return await self.app(scope, receive, send)
+        response = JSONResponse(
+            status_code=404,
+            content={
+                "schema_version": API_SCHEMA_VERSION,
+                "error": "not_found",
+                "detail": "Comparison is disabled",
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
+        await response(scope, receive, send)
 
 
 class _RetiredUserRoutes:
@@ -202,6 +264,7 @@ def create_app(
     app.state.access_mode = access_mode
     app.state.reference_slots = threading.BoundedSemaphore(feature_policy.references.max_concurrency)
     app.state.reference_cache = ResponseCache(capacity=4)
+    app.state.comparison_slots = threading.BoundedSemaphore(1)
     app.state.feature_policy = feature_policy
     app.state.public_release_index = public_release_index
 
@@ -222,6 +285,8 @@ def create_app(
     # runs in reverse registration order).
     if access_mode == "public":
         _rate_limiter = _RateLimiter(max_requests=PUBLIC_PROCESS_RATE_LIMIT, window_seconds=60)
+
+        app.state.processing_rate_limiter = _rate_limiter
 
         @app.middleware("http")
         async def public_guards_middleware(request: Request, call_next):
@@ -292,7 +357,7 @@ def create_app(
         logger.exception("Internal server error")
         return JSONResponse(
             status_code=500,
-            headers={"Cache-Control": "private, no-store"} if request.url.path.startswith("/api/references") else None,
+            headers={"Cache-Control": "private, no-store"} if request.url.path.startswith(("/api/references", "/api/compare/")) else None,
             content={
                 "schema_version": API_SCHEMA_VERSION,
                 "error": "internal_error",
@@ -301,16 +366,22 @@ def create_app(
         )
 
     @app.middleware("http")
-    async def reference_no_store(request: Request, call_next):
+    async def private_no_store(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/references"):
+        if request.url.path.startswith(("/api/references", "/api/compare/")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
+
+    if feature_policy.comparison_enabled:
+        app.add_middleware(_ComparisonBodyLimit)
+    else:
+        app.add_middleware(_DisabledComparison)
 
     # Outermost, so CORS preflight and routing never see /api/user.
     app.add_middleware(_RetiredUserRoutes)
 
     # Register route modules
+    from sherloc_pipeline.web.routes import compare as compare_routes
     from sherloc_pipeline.web.routes import config as config_routes
     from sherloc_pipeline.web.routes import health as health_routes
     from sherloc_pipeline.web.routes import images as images_routes
@@ -369,6 +440,9 @@ def create_app(
         raise HTTPException(status_code=404, detail="Not Found")
 
     app.include_router(scan_routes.router, dependencies=auth_dep)
+    if feature_policy.comparison_enabled:
+        app.include_router(compare_routes.router, dependencies=auth_dep)
+
     app.include_router(spectra_routes.router, dependencies=auth_dep)
     app.include_router(stored_bands_routes.router, dependencies=auth_dep)
     app.include_router(references_routes.router, dependencies=auth_dep)

@@ -36,6 +36,11 @@
   },
   "entries": [
     {
+      "path": "docs/schema/comparison-v1.json",
+      "category": "metadata",
+      "description": "Comparison download schema, generated from the comparison data models"
+    },
+    {
       "path": "tests/fixtures/PROVENANCE.json",
       "category": "metadata",
       "description": "This ledger (self-entry, so 'every tracked data file carries a category' holds exactly)"

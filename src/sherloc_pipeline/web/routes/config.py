@@ -121,6 +121,7 @@ def get_config(request: Request, response: Response) -> ConfigResponse:
         tier="public" if access_mode == "public" else "team",
         capabilities=CapabilitiesConfig(
             references=policy.references.mode != "off",
+            comparison=policy.comparison_enabled,
         ),
     )
 

@@ -1,0 +1,304 @@
+"""Portable, versioned comparison metadata and graph constraints."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+Key = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")]
+SHA = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+Color = Annotated[str, Field(pattern=r"^#[A-Fa-f0-9]{6}$")]
+Pair = Annotated[list[float], Field(min_length=2, max_length=2)]
+Pos = Annotated[float, Field(gt=0)]
+Nonnegative = Annotated[int, Field(ge=0)]
+Positive = Annotated[int, Field(ge=1)]
+Provenance = dict[str, JsonValue]
+
+
+CSV_FIELDS = (
+    "node_id,kind,trace_order,index,channel,x,x_unit,wavelength_nm,raman_shift_cm_1,"
+    "y_unit,level,input_y,despiked_y,background_scaled,after_background,baseline,y,"
+    "fit_line,fit_y,residual,scale,offset,plot_y,plot_fit_y,schema_version"
+).split(",")
+FORMAT = "sherloc-comparison/1"
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+
+
+class Account(Record):
+    provider: Annotated[str, Field(min_length=1)]
+    subject: Annotated[str, Field(min_length=1)]
+    tier: Literal["team", "public", "offline"]
+    synthetic: bool
+
+
+class Software(Record):
+    pipeline: str
+    commit: str | None
+    python: str
+    renderer: str
+    versions: dict[str, str]
+
+
+class CSV(Record):
+    filename: Literal["spectra.csv"]
+    sha256: SHA
+    columns: list[str]
+    rows: Positive
+    float_precision: str
+    delimiter: Literal[","]
+    newline: Literal["CRLF"]
+    missing: Literal[""]
+    rtol: Literal[1e-12]
+    atol: Literal[1e-12]
+
+
+class Step(Record):
+    operation: Key
+    inputs: list[str] = Field(description="Ordered parent IDs or earlier column names on this node")
+    status: Literal["applied", "not_applicable", "refused", "failed", "not_run", "partial"]
+    parameters: Provenance
+    results: Provenance
+
+
+class NativeAxis(Record):
+    quantity: Literal["raman_shift", "wavelength"]
+    unit: Literal["cm-1", "nm"]
+    x_sha256_le_f64: SHA
+    source: str
+    range: Pair
+    median_spacing: float | None
+    repeated_adjacent: Nonnegative
+    break_before: list[Positive] = Field(
+        description="Zero-based start indices of later continuous segments, in native order"
+    )
+    reported_resolution: Provenance | None
+    calibration_version: str | None
+    region: Literal["R1", "R123"] | None
+
+
+class Fit(Record):
+    schema_version: str
+    status: Literal["applied", "refused", "empty", "failed", "skipped"]
+    request: Provenance
+    provenance: Provenance | None
+    n_peaks: Nonnegative
+    peaks: list[Provenance]
+    r_squared: float | None
+    model_selection_method: Literal["aicc", "f-test"] | None
+    hydration_batch_check: Provenance | None
+    residual_column: Literal["residual"] | None
+    model_column: Literal["fit_y"] | None
+    basis: str
+    interval_indices: Annotated[list[Nonnegative], Field(min_length=2, max_length=2)] | None
+
+
+class Node(Record):
+    id: Key
+    kind: Literal["point", "subset", "scan", "group", "reference", "background"]
+    label: str
+    parents: list[Key]
+    count: Positive
+    source: Provenance = Field(
+        description="Authorized source metadata, identity and processing provenance."
+    )
+    selection: Provenance = Field(
+        description="Requested selection, actual contributors and omissions, or native reference key"
+    )
+    axis: NativeAxis
+    y_unit: Literal["counts", "au", "unknown", "other"]
+    level: Literal["norm", "base", "bkg_base", "dark", "mixed", "supplied"]
+    steps: list[Step]
+    fit: Fit | None
+    warnings: list[str]
+    curve_sha256: SHA | None = Field(
+        description="Null for inputs used only to calculate a visible row"
+    )
+    input_sha256_le_f64: SHA
+
+
+class Measurement(Record):
+    left_index: Nonnegative
+    right_index: Nonnegative
+    peak_index: Nonnegative
+    peak_x: float
+    height: Pos
+
+
+class PeakMatch(Record):
+    rule: Literal["endpoint-chord/1"]
+    interval: Pair
+    anchor_id: Key
+    participants: list[Key]
+
+
+class Stroke(Record):
+    color: Color
+    width_pt: Annotated[float, Field(ge=0.3, le=3)]
+    line: Literal["solid", "longdash", "shortdash", "dot", "dashdot"]
+
+
+class Style(Stroke):
+    id: Key
+    line_mode: Literal["auto", "manual"]
+    color_mode: Literal["auto", "manual"]
+    palette_slot: Nonnegative
+    keep_own_settings: bool
+    order: Positive
+    label: str
+    scale: Pos
+    scale_source: Literal["native", "manual", "peak"]
+    auto_offset: float
+    manual_offset: float
+    offset: float
+    measurement: Measurement | None
+
+
+class DisplayAxis(Record):
+    limits: Pair
+    mode: Literal["auto", "explicit"]
+    direction: Literal["increasing", "decreasing"]
+    label: str
+    unit: str
+    show_ticks: bool
+    show_numbers: bool
+    ticks: list[float]
+    numbers: list[str]
+    step: Pos
+
+
+class Axes(Record):
+    x: DisplayAxis
+    y: DisplayAxis
+
+
+class Grid(Record):
+    mode: Literal["off", "x", "y", "both"]
+    line: Literal["solid", "dotted"]
+    color: Color
+    width_pt: Pos
+
+
+class LegendItem(Record):
+    artist: Key
+    text: str
+
+
+class Legend(Record):
+    row_numbers: bool
+    visible: bool
+    position: Literal["below", "above", "right"]
+    content: Literal["numbers", "names", "names_and_path"]
+    lines: list[list[LegendItem]]
+    bottom_mm: float
+    line_pitch_mm: Pos
+
+
+class Page(Record):
+    height_mode: Literal["auto", "explicit"]
+    width_mm: Pos
+    height_mm: Pos
+    margins_lbrt_mm: Annotated[list[float], Field(min_length=4, max_length=4)]
+    axes_width_pt: Pos
+    tick_length_pt: Pos
+    text_pt: Pos
+    font: str
+    font_sha256: SHA
+    fallback_fonts: dict[str, SHA] = Field(default_factory=dict)
+    ink: Color
+    paper: Color
+    color_space: Literal["RGB", "CMYK"]
+
+
+class Display(Record):
+    order: list[Key]
+    active_id: Key
+    mode: Literal["stack", "overlay"]
+    rows: list[Style]
+    gap_fraction: float
+    gap: float
+    peak_match: PeakMatch | None
+    axes: Axes
+    grid: Grid
+    legend: Legend
+    fit_style: Stroke
+    page: Page
+
+
+class Output(Record):
+    filename: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+\.(png|svg|pdf|eps|tiff)$")]
+    format: Literal["png", "svg", "pdf", "eps", "tiff"]
+    width_mm: Pos
+    height_mm: Pos
+    dpi: Annotated[int, Field(ge=72, le=1200)] | None
+    pixels: Annotated[list[Positive], Field(min_length=2, max_length=2)] | None
+
+
+class Notes(Record):
+    synthetic: bool
+    caption: str
+    publications: list[str]
+    example_limits: list[str]
+    hash_definition: str
+
+
+DateUTC = Annotated[
+    str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$")
+]
+
+
+class Comparison(Record):
+    """A comparison document accompanying native samples and publication figures."""
+
+    schema_version: Literal[FORMAT]
+    export_id: Key
+    created_utc: DateUTC
+    analysis_started_utc: DateUTC
+    analysis_completed_utc: DateUTC
+    account: Account
+    software: Software
+    configuration: Provenance
+    csv: CSV
+    nodes: Annotated[list[Node], Field(min_length=1)]
+    display: Display
+    outputs: Annotated[list[Output], Field(min_length=1)]
+    notes: Notes
+
+    @model_validator(mode="after")
+    def graph(self):
+        if self.csv.columns != CSV_FIELDS:
+            raise ValueError("Unexpected comparison CSV header")
+        ids = set()
+        for n in self.nodes:
+            if n.id in ids or not set(n.parents) <= ids:
+                raise ValueError(f"Invalid graph at {n.id}")
+            if (n.curve_sha256 is not None) != (n.id in self.display.order):
+                raise ValueError("Curve digest does not match displayed membership")
+            ids.add(n.id)
+            if n.axis.break_before != sorted(set(n.axis.break_before)) or any(
+                i >= n.count for i in n.axis.break_before
+            ):
+                raise ValueError("Invalid native segment starts")
+            if n.fit and len(n.fit.peaks) != n.fit.n_peaks:
+                raise ValueError("Peak count mismatch")
+        if sum(n.count for n in self.nodes) != self.csv.rows:
+            raise ValueError("Sample count mismatch")
+        if len(set(self.display.order)) != len(self.display.order):
+            raise ValueError("Duplicate row ID")
+        if any(style.order != i for i, style in enumerate(self.display.rows, 1)):
+            raise ValueError("Invalid row order")
+        if [s.id for s in self.display.rows] != self.display.order:
+            raise ValueError("Missing or permuted style")
+        if not set(self.display.order) <= ids or self.display.active_id not in self.display.order:
+            raise ValueError("Unresolved displayed node")
+        return self
+
+
+def comparison_schema() -> dict:
+    """Return the JSON Schema for metadata.json, including the ordered CSV columns."""
+    schema = Comparison.model_json_schema()
+    schema["$defs"]["CSV"]["properties"]["columns"]["const"] = CSV_FIELDS
+    return schema

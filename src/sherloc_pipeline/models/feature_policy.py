@@ -1,4 +1,4 @@
-"""Strict, default-off reference deployment policy models."""
+"""Strict, default-off deployment policy models."""
 
 from typing import Annotated, Literal
 
@@ -28,6 +28,8 @@ class ReferencePolicy(PolicyModel):
 
 
 class FeaturePolicy(PolicyModel):
+    # Omit the disabled key from existing policy digests and reference cursors.
+    comparison_enabled: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
     public_release: PublicReleasePolicy | None = None
     references: ReferencePolicy = Field(default_factory=ReferencePolicy)
 

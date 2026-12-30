@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { navigate, parsedRoute, healthStatus, accessMode, features } from '../lib/stores';
+  import { navigate, parsedRoute, healthStatus, accessMode, features, comparisonEnabled } from '../lib/stores';
   import { getHealth } from '../lib/api';
   import { getSession } from '../lib/auth';
   import { onMount } from 'svelte';
 
   $: route = $parsedRoute;
+  $: comparing = route.page === 'compare';
 
   // Login/Logout UI is gated on auth0 mode (§13.4). cf-access and dev
   // both have showsLoginUi === false so the buttons never render.
@@ -67,15 +68,24 @@
     <div class="nav-links">
       <button
         class="nav-link"
-        class:active={isActive('browser')}
+        class:active={!comparing && isActive('browser')}
         on:click={() => navigate('#/')}
       >
         Scans
       </button>
+      {#if $comparisonEnabled}
+        <button
+          class="nav-link"
+          class:active={route.page === 'compare'}
+          on:click={() => navigate('#/compare')}
+        >
+          Compare
+        </button>
+      {/if}
       {#if $features.pds_browser}
         <button
           class="nav-link"
-          class:active={isActive('pds')}
+          class:active={!comparing && isActive('pds')}
           on:click={() => navigate('#/pds')}
         >
           PDS Browser

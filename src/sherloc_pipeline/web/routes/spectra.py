@@ -957,6 +957,14 @@ def get_point_spectrum(
     if data_access.is_public and spec_type != _resolve_spectrum_type(scan):
         raise HTTPException(status_code=403, detail="This resource is not available in public mode")
 
+    return load_point_spectrum(session, scan, idx, region, spec_type, method, request.app.state.config)
+
+
+def load_point_spectrum(
+    session: Session, scan: ScanORM, idx: int, region: str, spec_type: str, method: str, config,
+) -> PointSpectrumResponse:
+    """Read one point of an authorized scan using the resolved representation."""
+    scan_id = scan.id
     point = (
         session.query(ScanPointORM)
         .filter(ScanPointORM.scan_id == scan_id, ScanPointORM.point_index == idx)
@@ -973,7 +981,7 @@ def get_point_spectrum(
     # no-op on any other served representation (e.g. PDS laser_normalized).
     # modz runs live on the served R1 array and is handled separately below.
     do_despike = method == "ml" and spec_type == PARENT_SPECTRUM_TYPE
-    interp = _despike_interpolation_method(request.app.state.config)
+    interp = _despike_interpolation_method(config)
     despike_applied = False
     despike_method_out: Optional[str] = None
     despike_lineage = []
@@ -1064,7 +1072,7 @@ def get_point_spectrum(
     n_masked_channels = len(masked_channels)
     if method == "modz":
         if region in MODZ_REGIONS:
-            modz_params = _modz_params_from_config(request.app.state.config)
+            modz_params = _modz_params_from_config(config)
             intensity, n_masked_channels = _apply_modz_to_served_r1(
                 intensity, wavenumber[mask], modz_params
             )

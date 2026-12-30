@@ -427,6 +427,7 @@ class FeaturesConfig(BaseModel):
 
 class CapabilitiesConfig(BaseModel):
     references: bool = False
+    comparison: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
 
 
 class ConfigResponse(BaseModel):

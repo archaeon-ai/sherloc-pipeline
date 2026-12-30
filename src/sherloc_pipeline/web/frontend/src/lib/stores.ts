@@ -4,6 +4,7 @@
 
 import { writable, derived } from 'svelte/store';
 import { processingState, undoStack, pointSelection } from './processingStore';
+import { clearComparison } from './compareStore';
 import { resetMapState } from './stores/mapStore';
 import type {
   BaselineParams,
@@ -43,6 +44,7 @@ export const healthStatus = writable<HealthResponse | null>(null);
 
 // --- Config ---
 export const appConfig = writable<ConfigResponse | null>(null);
+export const comparisonEnabled = derived(appConfig, config => config?.capabilities?.comparison === true);
 
 // --- Feature flags (issue #21) ---
 // Source: /api/config `features` block. Default `pds_browser=true` so a
@@ -68,6 +70,7 @@ export function clearSessionState(): void {
   undoStack.set([]);
   pointSelection.set({ mode: 'average' });
   resetMapState();
+  clearComparison();
   sessionStorage.removeItem('sherloc.scanBrowserHash');
 }
 
@@ -79,12 +82,12 @@ export const healthIndicator = derived(healthStatus, ($h) => {
 
 // --- Route parsing ---
 export interface ParsedRoute {
-  page: 'browser' | 'open' | 'fit' | 'baseline' | 'workbench' | 'pds' | 'map';
+  page: 'browser' | 'compare' | 'open' | 'fit' | 'baseline' | 'workbench' | 'pds' | 'map';
   scanId?: string;
   queryParams?: Record<string, string>;
 }
 
-export const parsedRoute = derived(currentHash, ($hash): ParsedRoute => {
+export const parsedRoute = derived([currentHash, comparisonEnabled], ([$hash, enabled]): ParsedRoute => {
   const h = $hash.replace(/^#/, '');
 
   // Split path from query string
@@ -109,6 +112,7 @@ export const parsedRoute = derived(currentHash, ($hash): ParsedRoute => {
   if (scanBaselineMatch) return { page: 'baseline', scanId: scanBaselineMatch[1], queryParams };
 
   if (path === '/pds') return { page: 'pds', queryParams };
+  if (path === '/compare' && enabled) return { page: 'compare', queryParams };
   if (path === '/open') return { page: 'open', queryParams };
 
   return { page: 'browser', queryParams };
