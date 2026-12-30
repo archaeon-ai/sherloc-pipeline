@@ -1,6 +1,7 @@
 """Re-resolving sources must distinguish changes of data and numerical version."""
 
 import io
+import json
 import zipfile
 import zlib
 
@@ -12,6 +13,7 @@ from sherloc_pipeline.database.models import SpectrumORM
 from sherloc_pipeline.models.comparison import Comparison
 from sherloc_pipeline.services import spectrum_provenance
 from sherloc_pipeline.services.comparison import array_sha256
+from sherloc_pipeline.visualization.comparison import read_bundle
 from tests.unit.web.synthetic_scans import synthetic_id
 from tests.unit.web.test_compare import (
     api as api,
@@ -72,7 +74,9 @@ async def test_changed_contributor_changes_the_group_source_even_if_trimmed_away
 
 
 @pytest.mark.asyncio
-async def test_unscaled_output_can_be_compared_without_repeating_a_saved_fit(api, enforce_reads):
+async def test_unscaled_output_can_be_compared_without_repeating_a_saved_fit(
+    api, enforce_reads, tmp_path
+):
     body = corrected_request(point_request())
     async with api() as client:
         base = await result(client, body)
@@ -82,6 +86,14 @@ async def test_unscaled_output_can_be_compared_without_repeating_a_saved_fit(api
         _, data = await reviewed_download(client, export)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         doc = Comparison.model_validate_json(z.read("metadata.json"))
+        for name in ("metadata.json", "spectra.csv"):
+            (tmp_path / name).write_bytes(z.read(name))
+    read_bundle(tmp_path)
+    changed = doc.model_dump()
+    changed["configuration"]["signal_digests"][rows[0]["row_id"]] = "0" * 64
+    (tmp_path / "metadata.json").write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="unscaled signal digest"):
+        read_bundle(tmp_path)
     assert rows[0]["signal_digest"] == base["signal_digest"] == array_sha256(base["y"])
     assert rows[0]["result_digest"] != base["result_digest"]
     for row in rows:
