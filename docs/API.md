@@ -823,8 +823,9 @@ only `spectra.csv`, `metadata.json` and the selected `figure.*` files.
 The comparison API accepts up to 256 KiB per request, 32 plotted spectra, 64 scans
 per group, 16,384 samples per node and five million samples across the graph.
 Shared inputs count once. Each raster is limited to 64 megapixels. Uncompressed
-files are limited to 256 MiB in total. One renderer per web worker runs with a
-60-second deadline. Disconnecting cancels the active render. Responses carry
+files are limited to 256 MiB in total. One figure job per web worker runs with a
+60-second deadline over reading, processing, drawing and packing, checked between
+those steps. Disconnecting cancels the active render. Responses carry
 `private, no-store`. A changed input returns 409, a size limit 413, incompatible
 settings 422, a busy renderer 429 with `Retry-After` and an unavailable renderer 503.
 A failed format never produces a smaller, partial archive.

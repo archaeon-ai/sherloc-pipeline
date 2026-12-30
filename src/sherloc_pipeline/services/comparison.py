@@ -102,7 +102,7 @@ class ResolvedRow:
         return digest(
             {
                 "source_digest": self.source_digest,
-                "node": self.node.model_dump(exclude={"id", "label", "curve_sha256"}),
+                "node": self.node.model_dump(exclude={"id", "label", "curve_sha256", "columns_sha256"}),
                 "y": self.signal_digest,
                 "inputs": [row.result_digest for row in self.parents],
                 "fit_columns": self.fit_columns,
@@ -243,6 +243,7 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
         fit=None,
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
+        columns_sha256=None,
     )
     return ResolvedRow(node, x, y, channels, wl, wn, path, provenance["source_digest"])
 
@@ -394,6 +395,7 @@ def average_row(row_id, selector, recipe, scan, points, spectrum, parents, resol
         warnings=warnings,
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
+        columns_sha256=None,
     )
     return ResolvedRow(
         node,

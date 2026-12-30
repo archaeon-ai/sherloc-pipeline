@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from sherloc_pipeline.models.comparison import Comparison, Display
-from sherloc_pipeline.visualization.comparison import layout, measure, stack
+from sherloc_pipeline.visualization.comparison import common_coverage, layout, measure, stack
 from sherloc_pipeline.web.compare_schemas import DisplaySettings
 from tests.unit.web.test_compare import (
     EXPORT,
@@ -84,7 +84,10 @@ def test_scaled_model_and_signed_adjustment_precede_coverage_padding():
     assert rows[1]["offset"] == 10
     assert rows[0]["offset"] == pytest.approx(27.6)
     assert bounds == pytest.approx([6.2, 37])
-    assert warnings == ["Stacked spectra overlap or cross in the current range."]
+    assert warnings == [
+        "Horizontal range cropped",
+        "Stacked spectra overlap or cross in the current range.",
+    ]
     _, bounds, _, flat, _ = stack(curves, {**config, "mode": "overlay"})
     assert bounds == pytest.approx([-21.4, 9.4])
     assert [s["offset"] for s in flat] == [0, 0]
@@ -114,6 +117,14 @@ def test_missing_common_coverage_is_stated_in_any_range_and_between_segments():
     assert "No common coverage" in stack(alternating, settings())[-1]
     shared = [curve("a", y, x=first, gaps=[2]), curve("b", [1, 2, 1], x=[700, 703, 708])]
     assert "No common coverage" not in stack(shared, settings())[-1]
+
+
+def test_common_coverage_of_32_rows_with_overlapping_segments():
+    y, sweeps = [1, 2, 1, 2], [700, 710, 705, 715]
+    rows = [curve(chr(97 + i), y, x=sweeps, gaps=[2]) for i in range(32)]
+    assert common_coverage(rows, [700, 715])
+    apart = curve("z", y, x=[690, 695, 720, 725], gaps=[2])
+    assert not common_coverage([*rows[1:], apart], [690, 725])
 
 
 def test_endpoint_chord_on_uneven_sampling_keeps_the_zoom_independent_height():

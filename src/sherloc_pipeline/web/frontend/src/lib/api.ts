@@ -193,7 +193,9 @@ async function fetchJson<T>(
       }
       throw new ApiError(res.status, errorClass, detail);
     }
-    const data = responseType === 'blob' ? await res.blob() : await res.json();
+    const data = responseType === 'blob'
+      ? { status: res.status, length: res.headers.get('Content-Length'), blob: await res.blob() }
+      : await res.json();
     if (generation !== sessionGeneration) throw new AuthRequiredError();
     return data;
   }, init?.signal);
@@ -648,11 +650,36 @@ export function proofComparison(body: ExportRequest, signal: AbortSignal) {
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
+// The end record must close the file, and its directory must name exactly these entries.
+async function holdsEntries(file: Blob, names: string[]) {
+  if (file.size < 22) return false;
+  const end = new DataView(await file.slice(file.size - 22).arrayBuffer());
+  const count = end.getUint16(10, true);
+  const length = end.getUint32(12, true);
+  const start = end.getUint32(16, true);
+  if (end.getUint32(0, true) !== 0x06054b50 || start + length !== file.size - 22) return false;
+  const bytes = await file.slice(start, start + length).arrayBuffer();
+  const directory = new DataView(bytes);
+  const found: string[] = [];
+  let at = 0;
+  while (at + 46 <= length && directory.getUint32(at, true) === 0x02014b50) {
+    const size = directory.getUint16(at + 28, true);
+    found.push(new TextDecoder().decode(bytes.slice(at + 46, at + 46 + size)));
+    at += 46 + size + directory.getUint16(at + 30, true) + directory.getUint16(at + 32, true);
+  }
+  return at === length && found.length === count
+    && found.sort().join('/') === [...names].sort().join('/');
+}
+
 export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
-  const file = await comparisonRequest<Blob>('export', signal, {
-    ...body, mode: 'download', expected_proof_digest: digest,
-  }, 'blob');
-  if (file.type.split(';')[0] !== 'application/zip' || file.size < 22) {
+  const reply = await comparisonRequest<{ status: number; length: string | null; blob: Blob }>(
+    'export', signal, { ...body, mode: 'download', expected_proof_digest: digest }, 'blob',
+  );
+  const file = reply.blob;
+  const names = ['spectra.csv', 'metadata.json', ...body.outputs.map(o => 'figure.' + o.format)];
+  if (reply.status !== 200 || file.type.split(';')[0] !== 'application/zip'
+    || (reply.length !== null && Number(reply.length) !== file.size)
+    || !await holdsEntries(file, names)) {
     throw new ApiError(502,'incomplete_export','Incomplete comparison download.');
   }
   return file;

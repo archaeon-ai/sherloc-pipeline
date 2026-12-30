@@ -23,6 +23,11 @@ export interface RowReview {
 type Selection = Pick<ComparisonRow,'scan'|'memberScans'> & { source:RowRequest['source'] };
 class Missing extends Error {}
 
+// Acknowledging incomplete membership is recorded in the selection, and so in the result digest.
+function coverage(result: RowResult) {
+  return JSON.stringify({ ...result.selection, membership_reviewed:undefined });
+}
+
 function sameScan(a: ScanIdentity, b: Record<string,unknown>) {
   return a.scan_name === b.scan_name && a.sol === b.sol;
 }
@@ -101,11 +106,10 @@ function scanResolver(choices: Map<string,string>, signal: AbortSignal) {
 }
 
 function statusFor(saved: SavedRow, result: RowResult): NonNullable<ComparisonRow['opened']> {
-  const same = saved.native != null ? result.native_digest === saved.native
-    : result.input_digest === saved.input && result.axis.x_sha256_le_f64 === saved.axis;
-  const resultChanged = same && (saved.signal != null ? result.signal_digest !== saved.signal
-    : saved.prepared === result.source_digest && result.result_digest !== saved.result);
-  return { status:same ? 'Unchanged' : 'Changed', resultChanged, fitNotRestored:saved.fitted };
+  return {
+    status:result.native_digest === saved.native ? 'Unchanged' : 'Changed',
+    resultChanged:result.signal_digest !== saved.signal, fitNotRestored:saved.fitted,
+  };
 }
 
 export async function reviewComparison(
@@ -133,7 +137,9 @@ export async function reviewComparison(
           previous.result.native_digest !== result.native_digest ||
           previous.result.source_digest !== result.source_digest ||
           previous.result.signal_digest !== result.signal_digest ||
-          !!previous.result.selection.membership_incomplete !== !!result.selection.membership_incomplete
+          coverage(previous.result) !== coverage(result) ||
+          (!previous.result.selection.membership_incomplete &&
+            previous.result.result_digest !== result.result_digest)
         ))) throw new Error('Source changed. Refresh the selection.');
       const opened = statusFor(entry,result);
       return { saved:entry, status:opened.status, row:{...entry.presentation, ...scans, request, result, opened} };

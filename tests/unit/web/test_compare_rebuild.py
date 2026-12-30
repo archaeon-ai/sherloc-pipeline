@@ -1,6 +1,7 @@
 """Verify drawing a comparison from its two data files in isolation."""
 
 import copy
+import dataclasses
 import csv
 import hashlib
 import io
@@ -120,6 +121,7 @@ def synthetic_reference():
         warnings=[],
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
+        columns_sha256=None,
     )
     return SyntheticMeasurement(
         node=node,
@@ -147,6 +149,21 @@ def store_group(database):
                 )
                 sp = db.get(SpectrumORM, synthetic_id(sol, point.point_index, "R1"))
                 store_axis(sp, shift, scan.shots_per_point * signal)
+
+
+def export_reference(folder, *formats, row=None, **settings):
+    """Write the two data files of one invented measurement, without a server."""
+    actor = Account(provider="dev", subject="synthetic-author", tier="team", synthetic=True)
+    rows = [row or synthetic_reference()]
+    display = DisplaySettings(active_id=rows[0].node.id, **settings).model_dump()
+    outputs = [{"format": f, "dpi": 150} if f == "png" else {"format": f} for f in formats]
+    proof = export.render(rows, 1, actor, display, outputs, True)
+    archive = export.bundle(rows, proof, actor, export.utc_now(), export.utc_now())
+    folder.mkdir(exist_ok=True)
+    with archive, zipfile.ZipFile(archive) as z:
+        for name in ("metadata.json", "spectra.csv"):
+            (folder / name).write_bytes(z.read(name))
+    return folder
 
 
 def run_local(folder):
@@ -306,3 +323,87 @@ async def test_independent_columns_and_graph_detect_changed_values_and_metadata(
         json_path.write_text(json.dumps(changed))
         with pytest.raises((ValueError, KeyError)):
             drawing.read_bundle(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "removed",
+    [("preview_sha256",), ("font_metrics",), ("preview_sha256", "font_metrics")],
+)
+def test_proof_and_graph_digests_are_checked_without_the_optional_looking_fields(
+    tmp_path, removed
+):
+    folder = export_reference(tmp_path, "png", "svg")
+    drawing.read_bundle(folder)
+    doc = json.loads((folder / "metadata.json").read_text())
+    if "preview_sha256" in removed:
+        del doc["configuration"]["preview_sha256"]
+    if "font_metrics" in removed:
+        del doc["display"]["page"]["font_metrics"]
+    doc["account"]["subject"] = "synthetic-other"
+    (folder / "metadata.json").write_text(json.dumps(doc))
+    with pytest.raises((ValueError, KeyError)):
+        drawing.read_bundle(folder)
+
+
+def test_columns_without_a_digest_of_their_own_are_bound_to_the_document(tmp_path):
+    row = synthetic_reference()
+    n = len(row.x)
+    # Binary fractions, so that a consistent change of several steps is exact.
+    y = [i % 5 / 4 for i in range(n)]
+    steps = {"input_y": 3.0, "despiked_y": 3.0, "after_background": 2.0}
+    columns = {name: [v + shift for v in y] for name, shift in steps.items()}
+    columns.update(background_scaled=[1.0] * n, baseline=[2.0] * n)
+    node = row.node.model_copy(update={"input_sha256_le_f64": array_sha256(columns["input_y"])})
+    row = dataclasses.replace(
+        row, node=node, y=y, columns=columns, wavelength=[250.0 + i for i in range(n)]
+    )
+    folder = export_reference(tmp_path, "svg", row=row)
+    drawing.read_bundle(folder)
+    source = (folder / "spectra.csv").read_bytes()
+    doc = json.loads((folder / "metadata.json").read_text())
+    edits = {
+        "blank channels filled": [(i, "channel", "99") for i in range(n)],
+        "one channel filled": [(3, "channel", "99")],
+        "one secondary coordinate": [(3, "wavelength_nm", "300")],
+        "secondary coordinates removed": [(i, "wavelength_nm", "") for i in range(n)],
+        "background and baseline traded": [
+            (3, "background_scaled", "2"),
+            (3, "after_background", str(columns["after_background"][3] - 1)),
+            (3, "baseline", "1"),
+        ],
+        "despiking and background traded": [
+            (3, "despiked_y", str(columns["despiked_y"][3] + 1)),
+            (3, "background_scaled", "2"),
+        ],
+    }
+    for name, changes in edits.items():
+        samples = list(csv.DictReader(io.StringIO(source.decode("utf-8"))))
+        for index, column, value in changes:
+            assert samples[index][column] != value
+            samples[index][column] = value
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS, lineterminator="\r\n")
+        writer.writeheader()
+        writer.writerows(samples)
+        raw = stream.getvalue().encode()
+        doc["csv"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        (folder / "spectra.csv").write_bytes(raw)
+        (folder / "metadata.json").write_text(json.dumps(doc))
+        with pytest.raises(ValueError):
+            drawing.read_bundle(folder)
+            pytest.fail(f"accepted: {name}", pytrace=False)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"x_limits": [700.0000001, 1250.0]},
+        {"x_limits": [700.0, 1249.9999999]},
+        {"options": {"y_axis": {"minimum": 0.1000000001}}},
+        {"options": {"y_axis": {"maximum": 0.2499999999}}},
+    ],
+    ids=["left", "right", "bottom", "top"],
+)
+def test_svg_rebuilds_with_a_sample_just_outside_an_axis_edge(tmp_path, capsys, settings):
+    drawing.rebuild(export_reference(tmp_path, "svg", **settings))
+    assert "Verified SVG coordinates" in capsys.readouterr().out

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { get } from 'svelte/store';
 import * as api from '../../lib/api';
 import { readComparisonFile } from '../../lib/compareArchive';
@@ -243,8 +243,9 @@ it.each(['all_points','scan_averages'] as const)('reconstructs %s groups by orde
     ...detail(id),scan:{...scan,id,sol_number:Number(id.split('-')[1])},
   }));
   vi.mocked(api.resolveComparisonRow).mockImplementation(async r=>({
-    ...response(r),identity:{members},selection:{membership_incomplete:true},
-  }));
+    ...response(r),identity:{members},result_digest:r.membership_reviewed ? native : other,
+    selection:{membership_incomplete:true,membership_reviewed:!!r.membership_reviewed},
+  } as unknown as RowResult));
   const reviewed = await reviewComparison(saved,new Map(),new AbortController().signal);
   expect(needsConfirmation(reviewed[0])).toBe(true);
   expect(reviewed[0].row?.memberScans?.map(s => s.id)).toEqual(ids);
@@ -281,18 +282,135 @@ it('remeasures an unchanged match and clears it if any participating source chan
   expect(next.pipelineChange).toBeUndefined();
 });
 
-it('recognizes the numerical input of an early starting row independently of record revisions', async () => {
-  const node = dataset.nodes[0];
-  const earlier = parseComparison({
-    ...dataset,
-    configuration:{source_digests:{r1:source},result_digests:{r1:other}},
-    nodes:[{...node,fit:null,input_sha256_le_f64:signal,
-      selection:{...node.selection,recipe:{region:'R1',level:'norm',despike_method:'none'}}}],
+it('gives every opened row a fresh local id and never sends an identifier of the file', async () => {
+  const two = JSON.parse(JSON.stringify(dataset).replaceAll('r1','ArchiveMarkerA'));
+  const second = JSON.parse(JSON.stringify(two).replaceAll('ArchiveMarkerA','ArchiveMarkerB'));
+  two.csv.rows = 10;
+  two.nodes.push(second.nodes[0]);
+  for (const name of Object.keys(two.configuration)) {
+    Object.assign(two.configuration[name],second.configuration[name]);
+  }
+  two.display.order.push('ArchiveMarkerB');
+  two.display.active_id = 'ArchiveMarkerB';
+  two.display.rows.push({...second.display.rows[0],order:2,palette_slot:1,
+    scale_source:'peak',scale:1});
+  Object.assign(two.display.rows[0],{scale_source:'peak',scale:1});
+  Object.assign(two.display.options.styles,second.display.options.styles);
+  two.display.options.styles.ArchiveMarkerB.name = 'Synthetic second';
+  two.display.peak_match = {rule:'endpoint-chord/1',participants:['ArchiveMarkerA','ArchiveMarkerB'],
+    anchor_id:'ArchiveMarkerB',interval:[700,730]};
+  render(OpenFile);
+  await read(two);
+  await waitFor(() => expect(button('Open')).toBeEnabled());
+  await fireEvent.click(button('Open'));
+  await waitFor(() => expect(live.mock.calls.length).toBeGreaterThanOrEqual(4));
+  expect(JSON.stringify(live.mock.calls.map(c => c[0]))).not.toContain('ArchiveMarker');
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(2));
+  const state = get(comparison);
+  expect(state.rows.map(r => r.request.row_id)).toEqual(['r1','r2']);
+  expect(state.activeId).toBe('r2');
+  expect(state.match).toEqual({anchor_id:'r2',interval:[700,730]});
+  await addSelections([pointSelection(scan,6)],new AbortController().signal,live);
+  expect(get(comparison).rows.map(r => r.request.row_id)).toEqual(['r1','r2','r3']);
+});
+
+it('reports a changed result together with a changed source', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({...response(r),native_digest:other,signal_digest:other}));
+  render(OpenFile);
+  await read();
+  expect(await screen.findByText('Changed')).toBeVisible();
+  expect(screen.getByText('Result changed')).toBeVisible();
+  await fireEvent.click(screen.getByRole('checkbox'));
+  await fireEvent.click(button('Open'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+  expect(get(comparison).rows[0].opened).toMatchObject({status:'Changed',resultChanged:true});
+});
+
+it('leaves a row unchanged when only the records around the same input and signal differ', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({...response(r),input_digest:other,source_digest:other,result_digest:native}));
+  render(OpenFile);
+  await read({...dataset,nodes:[{...dataset.nodes[0],fit:null}]});
+  expect(await screen.findByText('Unchanged')).toBeVisible();
+  expect(screen.queryByText('Result changed')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(button('Open')).toBeEnabled();
+});
+
+it.each(['native_digests','signal_digests'])('refuses a file without %s', async name => {
+  render(OpenFile);
+  await read({...dataset,configuration:{...dataset.configuration,[name]:undefined}});
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(button('Open')).toBeDisabled();
+  expect(api.getScans).not.toHaveBeenCalled();
+});
+
+it('refuses to open if the averaged membership changed after review with the same signal', async () => {
+  await addSelections([pointSelection(scan,2)],new AbortController().signal,live);
+  const before = get(comparison);
+  const covered = (n_used:number, n_requested:number, result_digest:string) => async (r:RowRequest) =>
+    ({...response(r),result_digest,selection:{n_requested,n_used,omitted_indices:n_used<n_requested?[6]:[]}} as
+      unknown as RowResult);
+  vi.mocked(api.resolveComparisonRow).mockImplementationOnce(covered(2,2,other))
+    .mockImplementationOnce(covered(2,3,native));
+  render(OpenFile);
+  await read();
+  await screen.findByText('Unchanged');
+  await fireEvent.click(button('Open'));
+  expect(await screen.findByText('Unavailable')).toBeVisible();
+  expect(button('Open')).toBeDisabled();
+  expect(get(comparison)).toBe(before);
+});
+
+it.each(['result_digest','selection'] as const)('refuses a change of the %s alone between review and opening',
+  async field => {
+    vi.mocked(api.resolveComparisonRow).mockImplementationOnce(live).mockImplementationOnce(async r =>
+      ({...response(r),[field]:field==='selection'?{n_requested:3}:native} as RowResult));
+    render(OpenFile);
+    await read();
+    await screen.findByText('Unchanged');
+    await fireEvent.click(button('Open'));
+    expect(await screen.findByText('Unavailable')).toBeVisible();
+    expect(get(comparison).rows).toHaveLength(0);
   });
-  vi.mocked(api.resolveComparisonRow).mockImplementation(async r=>({
-    ...response(r),input_digest:signal,result_digest:native,
-  }));
-  const reviews=await reviewComparison(earlier,new Map(),new AbortController().signal);
-  expect(reviews[0].status).toBe('Unchanged');
-  expect(needsConfirmation(reviews[0])).toBe(false);
+
+it('looks up no source for an archive whose metadata fails its checksum', async () => {
+  const name = 'metadata.json';
+  const data = new Uint8Array(new TextEncoder().encode(JSON.stringify(dataset)));
+  const names = [name,'spectra.csv','figure.svg'];
+  const le = (size:number, ...fields:[number,number,number][]) => {
+    const view = new DataView(new ArrayBuffer(size));
+    for (const [at,width,value] of fields) width === 2 ? view.setUint16(at,value,true) : view.setUint32(at,value,true);
+    return new Uint8Array(view.buffer);
+  };
+  const text = (value:string) => new Uint8Array(new TextEncoder().encode(value));
+  // Stored entries with a CRC of 1, which matches none of them.
+  const locals = names.map(n => [le(30,[0,4,0x04034b50],[14,4,1],[18,4,data.length],[22,4,data.length],
+    [26,2,n.length]),text(n),data]);
+  const size = (n:number) => 30 + names[n].length + data.length;
+  const central = names.map((n,i) => [le(46,[0,4,0x02014b50],[16,4,1],[20,4,data.length],[24,4,data.length],
+    [28,2,n.length],[42,4,names.slice(0,i).reduce((sum,_,j) => sum+size(j),0)]),text(n)]);
+  const start = names.reduce((sum,_,i) => sum+size(i),0);
+  const length = names.reduce((sum,n) => sum+46+n.length,0);
+  const end = le(22,[0,4,0x06054b50],[8,2,3],[10,2,3],[12,4,length],[16,4,start]);
+  const file = new File([...locals.flat(),...central.flat(),end],'comparison.zip');
+  // The test document's Blob has no stream(); the browser's has.
+  Object.defineProperty(Blob.prototype,'stream',{configurable:true,value(this:Blob) {
+    const blob = this;
+    return new ReadableStream<Uint8Array>({ start: controller => new Promise<void>(done => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        controller.enqueue(new Uint8Array(reader.result as ArrayBuffer));
+        controller.close();
+        done();
+      };
+      reader.readAsArrayBuffer(blob);
+    }) });
+  } });
+  onTestFinished(() => { delete (Blob.prototype as { stream?: unknown }).stream; });
+  render(OpenFile);
+  await fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),{target:{files:[file]}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose metadata.json or the original comparison ZIP.');
+  expect(api.getScans).not.toHaveBeenCalled();
 });
