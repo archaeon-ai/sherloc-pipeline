@@ -104,7 +104,7 @@ function statusFor(saved: SavedRow, result: RowResult): NonNullable<ComparisonRo
   const same = saved.native != null ? result.native_digest === saved.native
     : result.input_digest === saved.input && result.axis.x_sha256_le_f64 === saved.axis;
   const resultChanged = saved.signal != null ? result.signal_digest !== saved.signal
-    : same && saved.prepared === result.source_digest && result.result_digest !== saved.result;
+    : !(saved.prepared === result.source_digest && saved.result === result.result_digest);
   return { status:same ? 'Unchanged' : 'Changed', resultChanged, fitNotRestored:saved.fitted };
 }
 

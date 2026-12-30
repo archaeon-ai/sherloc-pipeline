@@ -341,3 +341,23 @@ it('reports a changed result together with a changed source', async () => {
   await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
   expect(get(comparison).rows[0].opened).toMatchObject({status:'Changed',resultChanged:true});
 });
+
+it.each([
+  ['changed',other,native,true],
+  ['equal',source,other,false],
+] as const)('judges a processed row of an earlier document with a %s prepared source and result',
+  async (_, prepared, result, changed) => {
+    // No signal digest, no fit and a baseline: nothing numerical proves the signal.
+    const node = {...dataset.nodes[0],fit:null};
+    const earlier = {...dataset,
+      configuration:{native_digests:{r1:native},source_digests:{r1:source},result_digests:{r1:other}},
+      nodes:[node]};
+    vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+      ({...response(r),source_digest:prepared,result_digest:result}));
+    render(OpenFile);
+    await read(earlier);
+    expect(await screen.findByText('Unchanged')).toBeVisible();
+    expect(screen.queryByText('Result changed') !== null).toBe(changed);
+    expect(screen.queryByRole('checkbox') !== null).toBe(changed);
+    expect((button('Open') as HTMLButtonElement).disabled).toBe(changed);
+  });
