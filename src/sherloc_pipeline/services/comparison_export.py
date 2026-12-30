@@ -65,14 +65,13 @@ class Proof:
 
 def render(
     rows: list[ResolvedRow],
-    active_id: str,
     revision: int,
     actor: Account,
-    palette_slots: dict[str, int] | None = None,
-    keep_own: list[str] | None = None,
-    x_limits: list[float] | None = None,
+    settings: dict,
 ) -> Proof:
     """Isolate Matplotlib configuration and enforce a hard deadline per figure."""
+    palette_slots = settings["palette_slots"]
+    keep_own = settings["keep_own_settings"]
     curves = [
         dict(
             id=row.node.id,
@@ -95,9 +94,7 @@ def render(
     try:
         process = subprocess.run(
             [sys.executable, "-I", str(RENDERER)],
-            input=json.dumps(
-                {"curves": curves, "active_id": active_id, "x_limits": x_limits}, allow_nan=False
-            ).encode(),
+            input=json.dumps({"curves": curves, "settings": settings}, allow_nan=False).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=60,
@@ -288,7 +285,11 @@ def download(rows, proof, actor, started, completed):
                 n.source.get("synthetic", False) or n.source.get("scan", {}).get("synthetic", False)
                 for n in nodes
             ),
-            caption="Stacked spectra. Offsets apply only to the displayed values.",
+            caption=(
+                "Overlaid spectra. Display factors apply only to the plotted values."
+                if proof.display.mode == "overlay"
+                else "Stacked spectra. Factors and offsets apply only to the plotted values."
+            ),
             publications=[],
             example_limits=[],
             hash_definition=HASH_DEFINITION,

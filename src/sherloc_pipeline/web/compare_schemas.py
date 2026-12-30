@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from sherloc_pipeline.models.comparison import SHA, Key, Record
+from sherloc_pipeline.models.comparison import SHA, Key, PeakMatch, Pos, Record
 from sherloc_pipeline.models.interactive import (
     BaselineParamsSchema,
     DespikeParamsSchema,
@@ -181,6 +181,10 @@ class VerifiedRow(Record):
 
 
 class DisplaySettings(Record):
+    mode: Literal["stack", "overlay"] = "stack"
+    manual_offsets: dict[RowKey, float] = Field(default_factory=dict, max_length=32)
+    manual_scales: dict[RowKey, Pos] = Field(default_factory=dict, max_length=32)
+    peak_match: PeakMatch | None = None
     active_id: RowKey
     keep_own_settings: list[RowKey] = Field(default_factory=list, max_length=32)
     x_limits: list[float] | None = Field(default=None, min_length=2, max_length=2)
@@ -206,6 +210,16 @@ class ExportRequest(Record):
             raise ValueError("Each row must have a unique ID and the active ID must be present")
         if len({row.request.recipe.region for row in self.rows}) != 1:
             raise ValueError("Choose one spectral quantity")
+        if (self.display.manual_offsets.keys() | self.display.manual_scales.keys()) - set(ids):
+            raise ValueError("Unknown display row")
+        match = self.display.peak_match
+        if match:
+            if self.display.manual_scales:
+                raise ValueError("Reset scale before using a manual factor")
+            if len(ids) < 2 or match.anchor_id not in ids or match.participants != ids:
+                raise ValueError("Include every row in the peak comparison")
+            if match.interval[0] >= match.interval[1]:
+                raise ValueError("Order the peak interval from minimum to maximum")
         protected = self.display.keep_own_settings
         if len(set(protected)) != len(protected) or not set(protected) <= set(ids):
             raise ValueError("Unknown or repeated protected row")

@@ -450,15 +450,7 @@ def comparison_export_file(
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)
         completed = comparison_export.utc_now()
-        proof = comparison_export.render(
-            rows,
-            body.display.active_id,
-            body.revision,
-            actor,
-            body.display.palette_slots,
-            body.display.keep_own_settings,
-            body.display.x_limits,
-        )
+        proof = comparison_export.render(rows, body.revision, actor, body.display.model_dump())
         if body.mode == "proof":
             return {
                 "schema_version": API_SCHEMA_VERSION,
@@ -467,7 +459,7 @@ def comparison_export_file(
                 "account": actor,
                 "display": proof.display,
                 "preview_svg": proof.svg,
-                "warnings": [w for row in rows for w in row.node.warnings],
+                "warnings": [w for row in rows for w in row.node.warnings] + proof.display.warnings,
             }
         if proof.digest != body.expected_proof_digest:
             raise HTTPException(409, "Figure or account changed. Review the proof again.")
