@@ -61,7 +61,7 @@ function archive(names: string[]) {
 
 const names = ['spectra.csv', 'metadata.json', 'figure.pdf'];
 
-function answer(data: Uint8Array, status = 200, headers: Record<string, string> = {}) {
+function answer(data: Uint8Array<ArrayBuffer>, status = 200, headers: Record<string, string> = {}) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(data, {
     status, headers: { 'Content-Type': 'application/zip', ...headers },
   })));
