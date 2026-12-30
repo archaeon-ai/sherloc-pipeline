@@ -1,9 +1,9 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from '../../lib/api';
-  import { addSelections, clearComparison, takeInitialFilters } from '../../lib/compareStore';
+  import { addSelections, clearComparison, comparison, takeInitialFilters } from '../../lib/compareStore';
   import {
-    pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
+    maxRows, pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
     type Filters, type Mode, type Pending, type Selection,
   } from '../../lib/compareSelection';
@@ -265,6 +265,11 @@
           staged.push({ scan, indices: [], mode: 'scan', average: within, bulk: true });
         }
       }
+      const keys = new Set([
+        ...$comparison.rows.map(row => selectionKey(row.request)),
+        ...selections([...groups, ...staged]).map(selectionKey),
+      ]);
+      if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {
         bulk = { ids, filters: query };
         groups = [...groups, ...staged];

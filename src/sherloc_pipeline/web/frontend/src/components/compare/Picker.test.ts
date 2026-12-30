@@ -296,19 +296,47 @@ it('requires a review when Auto resolves to zero percent', async () => {
   expect(get(comparison).rows).toHaveLength(0);
 });
 
+function matching(total: number) {
+  vi.mocked(api.getScans).mockImplementation(async params => {
+    const offset = params?.offset ?? 0;
+    return { ...scanPage(offset), scans: scans.slice(offset, Math.min(offset + 20, total)), total };
+  });
+}
+
 it('stages whole scans across pages without consuming selected points and clears only bulk rows', async () => {
+  matching(31);
   await first();
   await fireEvent.click(buttons('Point 0'));
-  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
-  await waitFor(() => expect(screen.getByText('Add 52')).toBeEnabled());
-  expect(api.getComparisonScan).toHaveBeenCalledTimes(52);
-  expect(api.getScans).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }), expect.any(AbortSignal));
-  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
+  await fireEvent.click(screen.getByLabelText('Select 31 scans'));
+  await waitFor(() => expect(screen.getByText('Add 32')).toBeEnabled());
+  expect(api.getComparisonScan).toHaveBeenCalledTimes(32);
+  expect(api.getScans).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 }), expect.any(AbortSignal));
+  await fireEvent.click(screen.getByLabelText('Select 31 scans'));
   expect(buttons('Add 1')).toBeEnabled();
   await fireEvent.click(buttons('Add 1'));
   await waitFor(() => expect(get(comparison).rows[0].request.source).toMatchObject({
     kind: 'point', id: 's0', point_index: 0,
   }));
+});
+
+it('refuses a bulk selection that Add could not accept', async () => {
+  await first();
+  await fireEvent.click(buttons('Point 0'));
+  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Select at most 32 spectra.');
+  expect(buttons('Add 1')).toBeEnabled();
+});
+
+it('counts the rows already present in the bulk selection limit', async () => {
+  matching(32);
+  await first();
+  await fireEvent.click(buttons('Point 0'));
+  await fireEvent.click(buttons('Add 1'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+  await fireEvent.click(buttons('Add spectra'));
+  await fireEvent.click(await screen.findByLabelText('Select 32 scans'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Select at most 32 spectra.');
+  expect(buttons('Add 0')).toBeDisabled();
 });
 
 it('rechecks the matching IDs before Add even if the total stayed unchanged', async () => {

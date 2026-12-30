@@ -149,7 +149,7 @@ export async function matchingIds(
   do {
     const page = await read(searchParams(filters, ids.length), signal);
     signal.throwIfAborted();
-    if (page.total > 64) throw new Error('Select at most 64 scans. Narrow the search.');
+    if (page.total > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
     if ((total !== undefined && page.total !== total) || page.offset !== ids.length ||
       (!page.scans.length && ids.length < page.total)) throw new Error('Matching scans changed. Review the selection.');
     total = page.total;
