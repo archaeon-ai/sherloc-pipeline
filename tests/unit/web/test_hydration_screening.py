@@ -397,3 +397,19 @@ def test_positions_belong_to_the_actual_r1_constituent(database, region, method)
         point = load_point_spectrum(session, session.get(ScanORM, SCAN), 0, region,
                                     original.spectrum_type, method, load_config())
         assert point.hydration_masked_positions == [point.channel_indices.index(expected)]
+
+
+@pytest.mark.parametrize("positions", [None, []], ids=["unscreened", "screened"])
+def test_a_failed_optimization_is_not_reported_as_no_band(monkeypatch, positions):
+    from sherloc_pipeline.core import fitting
+
+    y = scan_tests().arrays()["difference"][1].astype(float)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no convergence")
+
+    monkeypatch.setattr(fitting, "least_squares", fail)
+    fit = interactive_steps(load_config()).fit(_request(y, positions))
+    check = fit.response.hydration_batch_check
+    assert fit.fit.status == "failed" and check.outcome == "not_assessed"
+    assert check.summary == "O-H not assessed. O-H fit failed."

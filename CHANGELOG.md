@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distinguishes measurement gaps and lists weak bands. Averages and
   Compare fits remain unscreened. Existing stored peaks do not change
   until a new fit is stored.
+- **A failed O-H optimization is no longer reported as "no band."** The batch summary, the live map
+  and the Workbench say that the point was not assessed, with or without screening.
 
 - **The Scan Browser's "HDR" filter finds HDR scans.** The page asked for `hdr`, but the stored scan type
   is `HDR`, so the list was always empty. Links saved with the old value work too.

@@ -738,7 +738,7 @@ or `wavenumber[position]` for its shift.
 
 A null or absent field means no such row is available. An empty list
 means the row exists with no channels flagged. The second list can be
-absent on a rising baseline. It describes the stored fit and does not
+absent on a rising baseline or after a failed fit. It describes the stored fit and does not
 select channels for a new fit. Average and subset responses carry neither
 list. ML replacement positions remain in `masked_positions`.
 
@@ -794,7 +794,7 @@ unscreened fit. `hydration_batch_check.screening_note` states whether
 the fit used a mask.
 
 `outcome` is `not_assessed`, `not_fitted`, `not_measured`, `no_band` or
-`stored`. A channel shortage gives `not_measured` and the affected
+`stored`. A rising baseline or a failed optimization gives `not_assessed`. A channel shortage gives `not_measured` and the affected
 wavenumbers in `summary`. The pre-fit gate evaluates the configured batch
 window. A narrower screened fit also needs ten remaining channels in
 the selected window. When another band survives, the outcome is
@@ -816,7 +816,7 @@ signal directly. Only the separate O-H mask enables the two band tests.
 |---|---|
 | `measured` | At least one stored-strength band reaches SNR 3 |
 | `below_threshold` | A nonempty `peaks` list gives weaker retained bands. An empty list means no band passed. |
-| `not_assessed` | The point could not be assessed, for example because its baseline rises |
+| `not_assessed` | The point could not be assessed: its baseline rises, or the fit failed (`reason`) |
 | `not_measured` | Too few channels remained for the fit window or a candidate, with no other retained band |
 
 The optional boolean `screened` indicates whether the O-H mask was used.

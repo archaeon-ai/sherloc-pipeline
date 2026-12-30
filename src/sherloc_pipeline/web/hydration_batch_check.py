@@ -13,7 +13,8 @@ The rules, in the batch's order:
    before any baseline subtraction; a flagged point is not assessed;
 2. the pre-fit gate: at least 10 channels in the hydration fit range, then a
    signal-to-noise ratio of at least ``hydration_prefit_min_snr``; a point
-   that fails either is not fitted;
+   that fails either is not fitted, and one where the optimizer fails is not
+   assessed;
 3. the point R2 gate (R2 at least ``hydration_r2_min``) and the store's R2 floor
    (R2 must exceed ``posthoc_filters.r2_min``);
 4. per band: the center range and the sharpness test of the batch worker,
@@ -34,6 +35,7 @@ from typing import Any, List, Optional, Sequence
 import numpy as np
 
 from sherloc_pipeline.core.fitting import hydration_noise, hydration_seed_signal
+from sherloc_pipeline.core.hydration import hydration_fit_failed
 from sherloc_pipeline.core.hydration_mask import BandCheck, HydrationMaskConfig, check_bands
 from sherloc_pipeline.core.mineral_id import classify_hydration_band
 from sherloc_pipeline.core.rising_baseline import RisingBaselineConfig, rising_baseline_stats
@@ -254,6 +256,8 @@ def hydration_batch_check(
         reason = prefit_note if prefit_value is None else (
             f"the pre-fit signal-to-noise ratio {prefit_value:.2f} is below {_fmt(prefit_min)}")
         outcome, summary = "not_fitted", f"The batch would not fit hydration at this point: {reason}."
+    elif hydration_fit_failed(fit_result):
+        outcome, summary = "not_assessed", "O-H not assessed. O-H fit failed."
     elif not r2_gate.passes:
         outcome, summary = "no_band", (
             f"The batch would store no hydration band from this fit: R² {r2:.3f} is below the batch's "

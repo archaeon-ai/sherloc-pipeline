@@ -687,6 +687,9 @@ confined above 2800 cm⁻¹ can escape the test. The summary records
 `b_lowA` is the slope of *B* on the same median interval per 1000 cm⁻¹
 in noise units, for reporting only. A flagged row has `oh_assessed` false,
 the note `skipped_rising_baseline` and blank detection, R² and count fields.
+A point where the optimizer fails and leaves no model is not assessed either,
+with or without screening. Its row has `oh_assessed` false and the same blank
+fields, `rising_baseline_flagged` stays false, and the run reports a warning.
 
 After this test, remove masked samples from seeding, the pre-fit gate,
 optimization, model selection, R² and sharpness. Require at least 10
@@ -752,7 +755,7 @@ absolute detector indices. `hydration_mask_v1` holds excluded channels
 for every screened point. `hydration_not_measured_v1` holds the union of
 the lost half-width intervals, the entire fit window if necessary, or
 an empty list for an assessed point with no missing intervals. A rising
-baseline removes the latter row. Each method replaces its own rows over
+baseline or a failed fit removes the latter row. Each method replaces its own rows over
 the whole scan in a separate transaction, so a rerun with fewer points
 leaves no row at the points it omits. A stopped run can leave rows from different runs
 until a complete rerun. The methods record `outlier_min` and

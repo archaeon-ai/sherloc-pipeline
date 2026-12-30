@@ -53,9 +53,24 @@ def hydration_settings(x: np.ndarray, cfg) -> dict[str, Any]:
     )
 
 
+def hydration_fit_failed(result) -> bool:
+    """True when no model was obtained and an optimization raised.
+
+    The fitter's ``fit_failed`` also covers sizes that were fitted and then set
+    aside. That point was assessed: it has no acceptable band.
+    """
+    if "fit_failed" not in (getattr(result, "warnings", None) or ()):
+        return False
+    selection = getattr(result, "selection", None)
+    return selection is None or any(size["failed"] for size in selection["sizes"])
+
+
 @dataclass
 class HydrationDecision:
-    """The summary and accepted peaks, with the arrays needed for a batch plot."""
+    """The summary and accepted peaks, with the arrays needed for a batch plot.
+
+    ``not_measured`` is None at a point that was not assessed, and ``reason`` says why.
+    """
 
     summary_row: dict[str, Any]
     not_measured: list[int] | None = field(default_factory=list)
@@ -65,6 +80,7 @@ class HydrationDecision:
     line: np.ndarray | None = None
     use: np.ndarray | None = None
     screening: HydrationMaskConfig | None = None
+    reason: str | None = None
 
 
 def decide_hydration(
@@ -99,7 +115,7 @@ def decide_hydration(
         })
         if rb_flagged:
             summary.update(oh_detected="", oh_r2="", oh_n_accepted="")
-            return HydrationDecision(summary, not_measured=None)
+            return HydrationDecision(summary, not_measured=None, reason="Rising baseline")
 
     hydration_mask = hydration_mask or HydrationMaskConfig()
     masked = point_data.get("hydration_masked") if hydration_mask.enabled else None
@@ -123,6 +139,9 @@ def decide_hydration(
         return HydrationDecision(summary)
 
     result, model, line = fit_hydration_spectrum(x[use], y_full[use], fit_cfg_oh, oh_roi, noise_std)
+    if hydration_fit_failed(result):
+        summary.update(oh_assessed=False, oh_detected="", oh_r2="", oh_n_accepted="")
+        return HydrationDecision(summary, not_measured=None, reason="O-H fit failed")
     summary["oh_r2"] = result.r2
     if result.r2 < r2_min:
         return HydrationDecision(summary)

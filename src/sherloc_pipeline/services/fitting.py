@@ -854,6 +854,9 @@ def _fit_point_hydration(
     }
     if decision.not_measured is not None:
         result['not_measured'] = decision.not_measured
+    elif not decision.summary_row.get('rising_baseline_flagged'):
+        # Rising baselines are expected and counted in the console. A failure is not.
+        result['warnings'].append(f"Point {point_idx}: O-H not assessed. {decision.reason}.")
     return result
 
 
@@ -1849,9 +1852,10 @@ class FittingService:
                     "masks": {str(p): {"R1": None if rows is None else channels[rows].tolist()}
                               for p, rows in rows_of.items()},
                 }
-            if settings["rising_baseline"].enabled:
+            n_not_assessed = sum(row.get('oh_assessed') is False for row in summary)
+            if settings["rising_baseline"].enabled or n_not_assessed:
                 # points_fitted counts every input point; these were not assessed.
-                metadata["points_not_assessed"] = n_rising
+                metadata["points_not_assessed"] = n_not_assessed
 
             return ServiceResult(
                 summary=f"Fitted hydration for {len(point_cols)} points, {len(accepted_rows)} accepted peaks",

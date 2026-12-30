@@ -99,7 +99,7 @@ def fit_map_hydration(x, y, config, masked, threshold, point_index):
     lost = decision.summary_row.get("oh_not_measured")
     reason = None
     if decision.not_measured is None:
-        status, reason = "not_assessed", "Rising baseline"
+        status, reason = "not_assessed", decision.reason
     else:
         status = "measured" if any(p["snr"] >= threshold for p in peaks) else "below_threshold"
         if lost:

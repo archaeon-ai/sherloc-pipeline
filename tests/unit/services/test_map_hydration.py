@@ -413,3 +413,17 @@ def test_map_reads_the_r1_row_that_carries_the_stored_masks(database, monkeypatc
     assert np.array_equal(seen[0]["y"], expected)
     # The other domains read the row they read before.
     assert np.array_equal(inputs[0], (others[points[0]] * (1033 / 1000))[52:575])
+
+
+def test_a_failure_inside_the_optimizer_is_not_a_non_detection(monkeypatch):
+    y = scan_tests().arrays()["difference"][1].astype(float)
+    assert _fit(y).status == "measured"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no convergence")
+
+    monkeypatch.setattr(fitting, "least_squares", fail)
+    for masked in (None, np.zeros(X.size, bool)):
+        failed = _fit(y, masked)
+        assert (failed.status, failed.reason, failed.peaks) == ("not_assessed", "O-H fit failed", [])
+        assert failed.screened is (masked is not None)

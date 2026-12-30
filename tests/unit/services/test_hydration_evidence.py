@@ -158,3 +158,21 @@ def test_padding_outside_the_fit_range_does_not_count_as_a_fitted_gap():
     point = {"point_idx": 9, "y": y, "hydration_masked": masked}
     answer = decide_hydration(point, **hydration_settings(X, cfg))
     assert masked.any() and answer.summary_row["oh_channels_masked"] == 0
+
+
+def test_failed_fits_are_counted_as_not_assessed(tmp_path, monkeypatch):
+    from sherloc_pipeline.core import fitting
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no convergence")
+
+    cfg = _config()
+    masks, frame = _masks(scan_tests(), cfg)
+    monkeypatch.setattr(fitting, "least_squares", fail)
+    result, _, summary = _fit(tmp_path, frame, cfg, masks)
+    failed = summary.index[~summary["oh_assessed"].astype(bool)]
+    assert len(failed) and not summary["rising_baseline_flagged"].any()
+    assert summary.loc[failed, "oh_detected"].isna().all()
+    assert result.metadata["points_not_assessed"] == len(failed)
+    assert {p for p, m in result.metadata["not_measured"]["masks"].items() if m["R1"] is None} == set(map(str, failed))
+    assert sum("O-H fit failed" in w for w in result.warnings) == len(failed)

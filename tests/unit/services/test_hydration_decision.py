@@ -167,3 +167,43 @@ def test_size_log_applies_both_checks_to_the_comparison_model(tmp_path, monkeypa
     log = json.loads(next(tmp_path.glob("*_sizes.json")).read_text())
     assert log["aicc_size"] == 1 and log["ftest_size"] == 2
     assert [p["center_cm1"] for p in log["ftest_peaks"]] == expected
+
+
+def _no_convergence(*args, **kwargs):
+    raise RuntimeError("no convergence")
+
+
+@pytest.mark.parametrize("masked", [None, np.zeros(X.size, bool)], ids=["unscreened", "screened"])
+def test_a_failed_optimization_is_not_assessed(tmp_path, monkeypatch, masked):
+    """No model was obtained, so the row must not say that no O-H band was found."""
+    from sherloc_pipeline.core import fitting
+
+    kwargs = hydration_settings(X, load_config())
+    point = {"point_idx": 1, "y": scan_tests().arrays()["difference"][1].astype(float), "hydration_masked": masked}
+    assert decide_hydration(point, **kwargs).summary_row["oh_detected"] is True
+    monkeypatch.setattr(fitting, "least_squares", _no_convergence)
+    summary = decide_hydration(point, **kwargs).summary_row
+    assert summary["oh_assessed"] is False and summary["rising_baseline_flagged"] is False
+    assert [summary[k] for k in ("oh_detected", "oh_r2", "oh_n_accepted")] == ["", "", ""]
+
+    old = tmp_path / "0001_Synthetic_scan_R1_point1_hydration_peaks.csv"
+    old.write_text("center_cm1\n3400\n")
+    result = _fit_point_hydration(
+        point, **kwargs, sol="0001", target="Synthetic", scan="scan", out_dir=str(tmp_path),
+        oh_plot=(2600, 4000), plot_mask_oh=(X >= 2600) & (X <= 4000),
+    )
+    assert "not_measured" not in result and not result["accepted_peaks"] and not old.exists()
+    assert result["warnings"] == ["Point 1: O-H not assessed. O-H fit failed."]
+
+
+def test_a_fit_without_an_acceptable_model_is_assessed(monkeypatch):
+    """Every size was fitted and set aside as merged or too weak: no band, not a failure."""
+    from sherloc_pipeline.core import fitting
+
+    kwargs = hydration_settings(X, load_config())
+    assert kwargs["fit_cfg_oh"]["parsimony"]["reject_merged_candidates"]
+    point = {"point_idx": 1, "y": scan_tests().arrays()["difference"][1].astype(float)}
+    monkeypatch.setattr(fitting, "_merge_would_drop", lambda *args: True)
+    decision = decide_hydration(point, **kwargs)
+    assert decision.not_measured == [] and decision.summary_row["oh_assessed"] is True
+    assert decision.summary_row["oh_detected"] is False
