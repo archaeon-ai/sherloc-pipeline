@@ -2,6 +2,7 @@
 
 import os
 from contextlib import contextmanager
+from dataclasses import replace
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -9,11 +10,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sherloc_pipeline.models.comparison import Account
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
-from sherloc_pipeline.services.comparison import ResolvedRow, point_row
+from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
 from sherloc_pipeline.web.auth import TokenClaims, require_authenticated_request
 from sherloc_pipeline.web.compare_schemas import ExportRequest, RowRequest
 from sherloc_pipeline.web.routes.scans import ordered_points, read_scan_detail
-from sherloc_pipeline.web.routes.spectra import load_point_spectrum
+from sherloc_pipeline.web.routes.spectra import (
+    average_contributors,
+    average_spectrum,
+    collect_average_inputs,
+    load_point_spectrum,
+    resolve_trim_fraction,
+)
 from sherloc_pipeline.web.schemas import API_SCHEMA_VERSION
 
 
@@ -25,7 +32,7 @@ def require_comparison(request: Request) -> None:
 router = APIRouter(
     prefix="/api/compare", tags=["compare"], dependencies=[Depends(require_comparison)]
 )
-UNREADABLE = "Invalid native samples or metadata for this point"
+UNREADABLE = "Invalid native samples or metadata for this selection"
 OMITTED_SCAN_FIELDS = {"colorized_aci_available", "processing_error"}
 DISPLAY_FIELDS = {"x_aci_pixel", "y_aci_pixel", "x_aci_pixel_colorized", "y_aci_pixel_colorized"}
 
@@ -84,36 +91,110 @@ def admit(request: Request, count: int):
             )
 
 
-def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
-    scan, detail = read_scan_detail(request, str(body.source.id))
+def identify_by_evidence(row: ResolvedRow) -> ResolvedRow:
+    # The same samples processed differently must remain separate export nodes.
+    node = row.node.model_copy(update={"id": "P" + row.result_digest})
+    return replace(row, node=node)
+
+
+def resolve_average(request: Request, body: RowRequest, scan, metadata):
+    source = body.source
+    subset = source.point_indices if source.kind == "subset" else None
+    records = ordered_points(request.state.db, scan.id, subset)
+    points = {p.point_index: p.model_dump(exclude=DISPLAY_FIELDS) for p in records}
+    if len(points) != len(records):
+        raise HTTPException(422, "Duplicate point indices in this scan")
+    if len(points) * scan.n_channels > 5_000_000:
+        raise HTTPException(413, "Selection exceeds 5 million contributor samples")
+    config = request.app.state.config
+    cleaning = body.recipe.despike_method
+    inputs = collect_average_inputs(
+        request.state.db,
+        scan,
+        body.recipe.region,
+        cleaning,
+        config,
+        subset,
+    )
+    keys = [(idx, sp.region) for sp, idx in inputs.axis_rows]
+    if len(keys) != len(set(keys)):
+        raise HTTPException(422, "Duplicate spectra for a contributor")
+    spectrum = average_spectrum(
+        scan,
+        inputs,
+        cleaning,
+        source.average.method,
+        source.average.trim_pct,
+        config,
+    ).model_dump()
+    recipe = body.recipe.model_dump()
+    parents = tuple(
+        identify_by_evidence(
+            point_row(
+                "P",
+                {"kind": "point", "id": scan.id, "point_index": idx},
+                recipe,
+                metadata,
+                points[idx],
+                data,
+            )
+        )
+        for idx, data in average_contributors(scan, inputs, spectrum)
+    )
+    return average_row(
+        body.row_id,
+        source.model_dump(mode="json", exclude_none=True),
+        recipe,
+        metadata,
+        points,
+        spectrum,
+        parents,
+        resolve_trim_fraction(source.average.trim_pct, config)
+        if source.average.method == "trim_mean"
+        else None,
+    )
+
+
+def resolve_point(request: Request, body: RowRequest, scan, metadata):
     idx = body.source.point_index
     points = ordered_points(request.state.db, scan.id, [idx])
     if len(points) > 1:
         raise HTTPException(422, "Duplicate point indices in this scan")
     if not points:
         raise HTTPException(404, f"Point index {idx} not found")
+    spectrum = load_point_spectrum(
+        request.state.db,
+        scan,
+        idx,
+        body.recipe.region,
+        resolve_spectrum_type(scan),
+        body.recipe.despike_method,
+        request.app.state.config,
+    )
+    return point_row(
+        body.row_id,
+        body.source.model_dump(mode="json"),
+        body.recipe.model_dump(),
+        metadata,
+        points[0].model_dump(exclude=DISPLAY_FIELDS),
+        spectrum.model_dump(),
+    )
+
+
+def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
+    scan, detail = read_scan_detail(request, str(body.source.id))
+    metadata = scan_metadata(scan, detail)
     try:
-        spectrum = load_point_spectrum(
-            request.state.db,
-            scan,
-            idx,
-            body.recipe.region,
-            resolve_spectrum_type(scan),
-            body.recipe.despike_method,
-            request.app.state.config,
-        )
-        result = point_row(
-            body.row_id,
-            body.source.model_dump(mode="json"),
-            body.recipe.model_dump(),
-            scan_metadata(scan, detail),
-            points[0].model_dump(exclude=DISPLAY_FIELDS),
-            spectrum.model_dump(),
-        )
+        if body.source.kind == "point":
+            result = resolve_point(request, body, scan, metadata)
+        else:
+            result = resolve_average(request, body, scan, metadata)
     except HTTPException as exc:
         # The shared loader answers 422 with the text of the underlying library error.
-        if exc.status_code == 422:
+        if exc.status_code == 422 and exc.__cause__ is not None:
             raise HTTPException(422, UNREADABLE) from exc
+        if exc.status_code == 400:
+            raise HTTPException(422, exc.detail) from exc
         raise
     except ValueError as exc:
         raise HTTPException(422, UNREADABLE) from exc

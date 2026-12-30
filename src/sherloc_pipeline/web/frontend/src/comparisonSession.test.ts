@@ -17,6 +17,8 @@ const scan = {
   n_points: 2, scan_type: 'detail', scan_class: 'primary', target_type: 'mars_target',
 };
 let denied = false;
+// Every test loads the whole application anew, which takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 function reply(url: string, init?: RequestInit) {
   if (denied) return Response.json({}, { status: 401 });

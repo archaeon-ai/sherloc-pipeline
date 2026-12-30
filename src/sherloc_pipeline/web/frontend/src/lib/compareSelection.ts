@@ -1,5 +1,5 @@
-import type { ComparisonScan, RowRequest } from './compareTypes';
-import type { ScanFilterParams } from './types';
+import type { Average, ComparisonScan, RowRequest, RowResult } from './compareTypes';
+import type { ScanFilterParams, ScanListResponse } from './types';
 
 export const pageSize = 50;
 export const maxRows = 32;
@@ -66,7 +66,13 @@ export function parsePoints(text: string, available: Set<number>): number[] {
   return [...indices];
 }
 
+export type Mode = 'each' | 'subset' | 'scan';
+export const defaultAverage: Average = { method: 'trim_mean' };
+
 export interface Pending {
+  mode: Mode;
+  average: Average;
+  bulk?: boolean;
   scan: ComparisonScan['scan'];
   indices: number[];
 }
@@ -78,26 +84,79 @@ export interface Selection {
   expectedSourceDigest?: string;
 }
 
+function initialRecipe(scan: Pending['scan']): RowRequest['recipe'] {
+  return { region: 'R1', level: 'norm', despike_method: scan.ml_mask_count ? 'ml' : 'none' };
+}
+
 export function pointSelection(scan: Pending['scan'], index: number): Selection {
-  return {
-    scan, source: { kind: 'point', id: scan.id, point_index: index },
-    recipe: { region: 'R1', level: 'norm', despike_method: scan.ml_mask_count ? 'ml' : 'none' },
-  };
+  return { scan, source: { kind: 'point', id: scan.id, point_index: index }, recipe: initialRecipe(scan) };
+}
+
+export function groupSelections(group: Pending): Selection[] {
+  const { scan, indices, mode, average } = group;
+  if (mode === 'each') return indices.map(i => pointSelection(scan, i));
+  if (mode === 'subset' && !indices.length) return [];
+  return [{
+    scan, recipe: initialRecipe(scan),
+    source: mode === 'scan' ? { kind: 'scan', id: scan.id, average }
+      : { kind: 'subset', id: scan.id, point_indices: indices, average },
+  }];
 }
 
 export function selections(groups: Pending[]) {
-  return groups.flatMap(group => group.indices.map(i => pointSelection(group.scan, i)));
+  const byKey = new Map<string, Selection>();
+  for (const group of groups) {
+    for (const item of groupSelections(group)) byKey.set(selectionKey(item), item);
+  }
+  return [...byKey.values()];
 }
 
 export function updateGroup(groups: Pending[], selection: Pending): Pending[] {
-  const others = groups.filter(group => group.scan.id !== selection.scan.id);
-  if (!selection.indices.length) return others;
-  if (others.length === groups.length) return [...groups, selection];
-  return groups.map(group => group.scan.id === selection.scan.id ? selection : group);
+  const matches = (group: Pending) => !group.bulk && group.scan.id === selection.scan.id;
+  if (selection.mode !== 'scan' && !selection.indices.length) {
+    return groups.filter(group => !matches(group));
+  }
+  if (!groups.some(matches)) return [...groups, selection];
+  return groups.map(group => matches(group) ? selection : group);
 }
 
 export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
   const { source, recipe } = item;
-  return JSON.stringify([source.kind, source.id, source.point_index,
-    recipe.region, recipe.level, recipe.despike_method]);
+  const average = source.kind === 'point' ? null : source.average;
+  return JSON.stringify([source.kind, source.id,
+    source.kind === 'subset' ? source.point_indices : source.point_index,
+    average?.method, average?.trim_pct, recipe.region, recipe.level, recipe.despike_method]);
+}
+
+export function validAverage(average: Average) {
+  const p = average.trim_pct;
+  return p === undefined || (average.method === 'trim_mean' && p >= 0 && p <= 0.49
+    && Math.abs(p * 100 - Math.round(p * 100)) < 1e-9);
+}
+
+export function needsReview(result: RowResult) {
+  const info = result.selection;
+  return !!info?.average && (info.n_requested !== info.n_used ||
+    (info.average.resolved_trim_pct === 0 && info.average.cut_per_tail > 0));
+}
+
+export async function matchingIds(
+  filters: Filters, signal: AbortSignal,
+  read: (params: ScanFilterParams, signal: AbortSignal) => Promise<ScanListResponse>,
+): Promise<string[]> {
+  const ids: string[] = [];
+  let total: number | undefined;
+  do {
+    const page = await read(searchParams(filters, ids.length), signal);
+    signal.throwIfAborted();
+    if (page.total > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
+    if ((total !== undefined && page.total !== total) || page.offset !== ids.length ||
+      (!page.scans.length && ids.length < page.total)) throw new Error('Matching scans changed. Review the selection.');
+    total = page.total;
+    ids.push(...page.scans.map(scan => scan.id));
+  } while (ids.length < total);
+  if (ids.length !== total || new Set(ids).size !== total) {
+    throw new Error('Matching scans changed. Review the selection.');
+  }
+  return ids;
 }

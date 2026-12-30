@@ -124,12 +124,15 @@ async def test_unreadable_stored_samples_give_no_processing_error(api, archive_s
         body, _ = await resolved_export(client, [point_request()])
         with get_session_factory(database).begin() as session:
             session.get(SpectrumORM, synthetic_id(9000, 0, "R1")).wavelengths = b"corrupt"
+        average = {**point_request(), "source": {
+            "kind": "scan", "id": SCAN, "average": {"method": "mean"}}}
         for response in (
             await client.post(ROW, json=point_request()),
+            await client.post(ROW, json=average),
             await client.post(EXPORT, json=body),
         ):
             assert response.status_code == 422
-            assert response.json()["detail"] == "Invalid native samples or metadata for this point"
+            assert response.json()["detail"] == "Invalid native samples or metadata for this selection"
 
 
 @pytest.mark.asyncio

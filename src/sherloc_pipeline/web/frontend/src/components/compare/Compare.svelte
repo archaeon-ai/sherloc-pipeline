@@ -3,6 +3,7 @@
   import { ApiError, resolveComparisonRow } from '../../lib/api';
   import { canUndo, comparison, clearComparison, moveRow, removeRow, undoComparison } from '../../lib/compareStore';
   import { lineSample, palette } from '../../lib/compareDisplay';
+  import AverageSummary from './AverageSummary.svelte';
   import Picker from './Picker.svelte';
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
@@ -87,12 +88,18 @@
                       <line x1="0" x2="22" y1="4" y2="4" stroke={palette[row.paletteSlot % palette.length]}
                         stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot)} />
                     </svg>
-                    {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp; Point {row.request.source.point_index}
+                    {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
+                    {#if row.request.source.kind === 'point'}Point {row.request.source.point_index}
+                    {:else if row.request.source.kind === 'scan'}Scan average
+                    {:else}Point average{/if}
                   </strong>
                   <span class="meta">
                     <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
                     <span class="level">{row.result.path.join(' → ')} <span>{row.result.y_unit}</span></span>
                   </span>
+                  {#if row.result.selection?.average}
+                    <span>{row.result.selection.n_used} of {row.result.selection.n_requested} points</span>
+                  {/if}
                   {#each row.result.warnings as warning}<span class="warning">{warning}</span>{/each}
                 </span>
               </button>
@@ -114,8 +121,15 @@
           <dl class="card-body">
             <dt>Source</dt><dd>{selected.scan.target || 'Unnamed target'}</dd>
             <dt>Scan</dt><dd>{selected.scan.scan_name}</dd>
-            <dt>Point</dt><dd>{selected.request.source.point_index}</dd>
+            {#if selected.request.source.kind === 'point'}
+              <dt>Point</dt><dd>{selected.request.source.point_index}</dd>
+            {:else if selected.request.source.kind === 'subset'}
+              <dt>Points</dt><dd>{selected.request.source.point_indices.join(', ')}</dd>
+            {/if}
             <dt>Level</dt><dd>{selected.result.path.join(' → ')}</dd>
+            {#if selected.result.selection?.average}
+              <dt>Average</dt><dd><AverageSummary result={selected.result} /></dd>
+            {/if}
           </dl>
         </section>
       {/if}

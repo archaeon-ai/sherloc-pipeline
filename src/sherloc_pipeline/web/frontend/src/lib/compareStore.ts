@@ -89,7 +89,10 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
   return results;
 }
 
-export async function addSelections(items: Selection[], signal: AbortSignal, resolve: Resolver) {
+export async function addSelections(
+  items: Selection[], signal: AbortSignal, resolve: Resolver,
+  review?: (pending: { item: Selection; result: RowResult }[]) => boolean,
+) {
   const before = get(comparison);
   const generation = session;
   const keys = new Set(before.rows.map(row => selectionKey(row.request)));
@@ -118,10 +121,16 @@ export async function addSelections(items: Selection[], signal: AbortSignal, res
     return results[i].source_digest !== digest || (inspected !== undefined && inspected !== digest);
   });
   if (changed) throw new Error('Source changed. Refresh the selection.');
+  // An average can change its omissions while its source digest stays the same.
+  if (kept.some((row, i) => results[i].result_digest !== row.result.result_digest)) {
+    throw new Error('Result changed. Refresh the selection.');
+  }
+  const added = results.slice(checks.length);
+  if (review && !review(added.map((result, i) => ({ item: additions[i], result })))) return false;
   const current = get(comparison);
   const rows = current.rows.slice();
   const taken = new Set(rows.map(r => r.paletteSlot));
-  for (const [i, result] of results.slice(checks.length).entries()) {
+  for (const [i, result] of added.entries()) {
     const request = requests[i];
     if (rows.some(r => selectionKey(r.request) === selectionKey(request))) continue;
     if (rows.length >= maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');

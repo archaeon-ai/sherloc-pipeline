@@ -17,6 +17,36 @@ class PointSource(Record):
     point_index: Index
 
 
+class Average(Record):
+    method: Literal["mean", "median", "trim_mean"]
+    trim_pct: float | None = Field(default=None, ge=0, le=0.49)
+
+    @model_validator(mode="after")
+    def check_trim(self):
+        if self.method != "trim_mean" and self.trim_pct is not None:
+            raise ValueError("Only a trimmed mean accepts a trim fraction")
+        return self
+
+
+class ScanSource(Record):
+    kind: Literal["scan"]
+    id: UUID = Field(strict=False)
+    average: Average
+
+
+class SubsetSource(Record):
+    kind: Literal["subset"]
+    id: UUID = Field(strict=False)
+    point_indices: list[Index] = Field(min_length=1, max_length=16_384)
+    average: Average
+
+    @model_validator(mode="after")
+    def unique_indices(self):
+        if len(set(self.point_indices)) != len(self.point_indices):
+            raise ValueError("Point indices must be unique")
+        return self
+
+
 class Recipe(Record):
     region: Literal["R1"]
     despike_method: Literal["none", "ml"]
@@ -26,7 +56,7 @@ class Recipe(Record):
 class RowRequest(Record):
     row_id: RowKey
     revision: Index
-    source: PointSource
+    source: PointSource | ScanSource | SubsetSource = Field(discriminator="kind")
     recipe: Recipe
     expected_source_digest: SHA | None = None
 

@@ -123,22 +123,60 @@ def curve_sha256(x, y):
     return hasher.hexdigest()
 
 
+def ordered_nodes(rows):
+    """Emit each input once before its children, sharing a displayed point when identical."""
+    visible = {
+        row.result_digest: row for row in rows if row.node.kind == "point" and not row.parents
+    }
+    emitted = {}
+
+    def visit(row):
+        if row.node.id in emitted:
+            return row.node.id
+        parents = {
+            parent.node.id: visit(visible.get(parent.result_digest, parent))
+            for parent in row.parents
+        }
+        node = row.node
+        if parents:
+            node = node.model_copy(
+                update={
+                    "parents": [parents[key] for key in node.parents],
+                    "steps": [
+                        step.model_copy(
+                            update={"inputs": [parents.get(key, key) for key in step.inputs]}
+                        )
+                        for step in node.steps
+                    ],
+                }
+            )
+        emitted[node.id] = (row, node)
+        return node.id
+
+    for row in rows:
+        visit(row)
+    return list(emitted.values())
+
+
 def spectra_csv(rows, display):
     """Native samples and independently computed displayed values, keyed by node and index."""
     data = io.StringIO(newline="")
     writer = csv.writer(data, lineterminator="\r\n")
     writer.writerow(CSV_FIELDS)
     nodes = []
-    for row, style in zip(rows, display.rows, strict=True):
-        n = row.node
-        plotted = [y * style.scale + style.offset for y in row.y]
-        nodes.append(n.model_copy(update={"curve_sha256": curve_sha256(row.x, plotted)}))
+    styles = {style.id: style for style in display.rows}
+    for row, n in ordered_nodes(rows):
+        style = styles.get(n.id)
+        if style:
+            plotted = [y * style.scale + style.offset for y in row.y]
+            n = n.model_copy(update={"curve_sha256": curve_sha256(row.x, plotted)})
+        nodes.append(n)
         for j, y in enumerate(row.y):
             writer.writerow(
                 [
                     n.id,
                     n.kind,
-                    style.order,
+                    style.order if style else "",
                     j,
                     row.channel_indices[j],
                     decimal(row.x[j]),
@@ -156,9 +194,9 @@ def spectra_csv(rows, display):
                     "",
                     "",
                     "",
-                    decimal(style.scale),
-                    decimal(style.offset),
-                    decimal(plotted[j]),
+                    decimal(style.scale) if style else "",
+                    decimal(style.offset) if style else "",
+                    decimal(plotted[j]) if style else "",
                     "",
                     FORMAT,
                 ]
