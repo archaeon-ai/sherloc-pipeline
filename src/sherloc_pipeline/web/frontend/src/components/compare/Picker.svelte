@@ -37,7 +37,7 @@
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
-  let editing: number | undefined; // linkIndex of the group in the open editor
+  let editedLink: number | undefined; // linkIndex of the group in the open editor
   let total = 0;
   let offset = 0;
   let loading = false;
@@ -54,7 +54,7 @@
   let previewError = '';
   let previewRevision = 0;
 
-  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id && g.linkIndex === editing);
+  $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id && g.linkIndex === editedLink);
   $: points = active?.indices ?? [];
   $: disabled = adding || !!collecting || resolving;
   $: invalid = blocked || !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
@@ -77,7 +77,7 @@
   }
 
   function edit(group?: Pending) {
-    editing = group?.linkIndex;
+    editedLink = group?.linkIndex;
     mode = group?.mode ?? 'each';
     pointField = group?.indices.join(', ') ?? '';
     pointError = '';
@@ -234,7 +234,7 @@
     resetError();
     pointError = '';
     if (!keepText) pointField = indices.join(', ');
-    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editing };
+    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editedLink };
     groups = updateGroup(groups, draft);
     inspect(groupSelections(draft, region).at(-1) ?? null);
   }
