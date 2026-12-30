@@ -88,3 +88,13 @@ def test_laser_off_cut_is_on_the_standardized_difference():
     x = np.arange(3000, 3310, 10)
     masks = hydration_masks(x, -dark, dark, HydrationMaskConfig())
     assert masks[-1, 15] == (dark[-1, 15] / scale > 6)
+
+
+def test_half_height_interpolation_has_a_minimum_denominator():
+    from sherloc_pipeline.core.hydration_mask import _line_shaped
+
+    y = np.zeros(31)
+    y[11:21] = [0.1, 0.3, 0.49, 0.75, 1.0, 0.9, 0.75, 0.49, 0.3, 0.1]
+    assert _line_shaped(y, 0.01, 13, 18, HydrationMaskConfig())
+    # Three whole intervals and two fractions of 0.025, below four.
+    assert not _line_shaped(y * 1e-10, 1e-12, 13, 18, HydrationMaskConfig())

@@ -17,7 +17,7 @@ struck. Rays are upward runs above a running median. A run is left alone when it
 ``check_bands`` then asks of each fitted band whether it is measured (enough channels left inside its half width) and
 whether its height stands clear of its own standard error.
 
-All thresholds are in units of the point's own noise, so a factor on a point's spectrum changes nothing.
+Use the noise of the difference for upward runs, and the scan's laser-off scatter for holes.
 """
 
 from __future__ import annotations
@@ -152,7 +152,10 @@ def _line_shaped(y: np.ndarray, noise: float, first: int, last: int, cfg: Hydrat
         b += 1
     if a == 0 or b == n - 1:
         return False
-    width = b - a + (y[a] - half) / (y[a] - y[a - 1]) + (y[b] - half) / (y[b] - y[b + 1])
+    # Bound each fraction by one channel and guard nearly flat crossings.
+    left = min((y[a] - half) / max(y[a] - y[a - 1], 1e-9), 1)
+    right = min((y[b] - half) / max(y[b] - y[b + 1], 1e-9), 1)
+    width = b - a + left + right
     return width >= cfg.line_width_min_channels and _largest_step(y, noise, a, b) <= cfg.line_step_max * height
 
 
