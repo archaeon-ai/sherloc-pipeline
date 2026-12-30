@@ -9,8 +9,9 @@ import { conciseWarnings, referenceRecipe, referenceSelection, sourceCredits } f
 import { pointSelection } from '../../lib/compareSelection';
 import {
   addSelections, applyRecipe, canUndo, clearComparison, comparison,
-  exportRequest, processTargets, setKeepOwn,
+  exportRequest, processTargets, removeRow, setKeepOwn, undoComparison,
 } from '../../lib/compareStore';
+import OpenFile from './OpenFile.svelte';
 import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
 import type { ComparisonReference, ConfigResponse, ScanListItem } from '../../lib/types';
 import { appConfig, clearSessionState } from '../../lib/stores';
@@ -238,4 +239,88 @@ it('groups shared credits only when both the citation and permission match',() =
   expect(credits[0].labels[1]).toContain('replica:0');
   expect(conciseWarnings(['Excitation unit unstated.','Excitation differs or is unstated.',
     'Resolution unstated.','Resolution differs or is unstated.'])).toEqual(['Excitation unit unstated.','Resolution unstated.']);
+});
+
+const signal = () => new AbortController().signal;
+const refused = (detail='Reference trace unavailable') => new api.ApiError(404,'not_found',detail);
+const withdrawn = async (r:RowRequest) => {
+  if (r.source.kind==='reference') throw refused();
+  return result(r);
+};
+const noArrays = () => {
+  expect(get(comparison).rows).toHaveLength(0);
+  expect(get(comparison).referenceUnavailable).toBe(true);
+  expect(get(canUndo)).toBe(false);
+};
+
+it.each([
+  'References are disabled','Reference release unavailable','Reference trace unavailable',
+  'Reference file unavailable','Comparison references unavailable',
+])('drops the held copy when adding it again is refused: %s',async detail => {
+  await addSelections([ref(0)],signal(),resolve);
+  await expect(addSelections([ref(0)],signal(),async () => { throw refused(detail); })).rejects.toThrow();
+  noArrays();
+});
+
+it('drops the held copies when undoing a removal is refused',async () => {
+  await addSelections([ref(0),ref(1)],signal(),resolve);
+  removeRow('r1');
+  await expect(undoComparison(signal(),withdrawn)).rejects.toThrow();
+  noArrays();
+});
+
+it('keeps the comparison when a reference held nowhere is refused',async () => {
+  await addSelections([pointSelection(scan,0),ref(0)],signal(),resolve);
+  const before=get(comparison);
+  await expect(addSelections([ref(1)],signal(),withdrawn)).rejects.toThrow();
+  expect(get(comparison)).toBe(before);
+});
+
+const hex = (c:string) => c.repeat(64);
+const identity = {scan_name:scan.scan_name,sol:scan.sol_number,point_index:0};
+function savedFile(withPoint=false) {
+  const source={release_id:release,trace_revision_id:entries[0].trace_revision_id};
+  const reference={
+    id:'r1',kind:'reference',source:{identity:source,reference:source},
+    selection:{recipe:{region:'R1',level:'supplied',despike_method:'none'}},
+  };
+  const point={
+    id:'r2',kind:'point',source:{identity},
+    selection:{selector:{kind:'point',id:'old',point_index:0},recipe:{region:'R1',level:'norm',despike_method:'none'}},
+  };
+  const nodes=(withPoint ? [reference,point] : [reference]).map(n => ({
+    ...n,count:4,parents:[],input_sha256_le_f64:hex('a'),axis:{x_sha256_le_f64:hex('b')},curve_sha256:hex('b'),fit:null,
+  }));
+  const ids=nodes.map(n => n.id);
+  const digests=Object.fromEntries(ids.map(id => [id,hex('c')]));
+  const stamp='2026-01-01T00:00:00Z';
+  return new File([JSON.stringify({
+    schema_version:'sherloc-comparison/1',software:{pipeline:'synthetic'},
+    account:{subject:'synthetic',provider:'test'},created_utc:stamp,analysis_started_utc:stamp,
+    analysis_completed_utc:stamp,csv:{filename:'spectra.csv',rows:4*nodes.length,sha256:hex('d')},
+    configuration:{source_digests:digests,result_digests:digests},nodes,
+    display:{
+      order:ids,active_id:'r1',mode:'stack',axes:{x:{mode:'automatic'}},peak_match:null,
+      rows:ids.map((id,i) => ({id,order:i+1,palette_slot:i,label:'Saved '+id,scale_source:'native',scale:1,
+        manual_offset:0,keep_own_settings:false})),
+    },
+    outputs:[{format:'svg',filename:'figure.svg'}],
+  })],'metadata.json',{type:'application/json'});
+}
+const saved = (r:RowRequest):RowResult => ({
+  ...result(r),identity:r.source.kind==='reference'
+    ? {release_id:r.source.release_id,trace_revision_id:r.source.trace_revision_id} : identity,
+  input_digest:hex('a'),signal_digest:hex('a'),axis:{...result(r).axis,x_sha256_le_f64:hex('b')},
+} as unknown as RowResult);
+const open = (withPoint=false) => fireEvent.change(screen.getByLabelText(/metadata.json or comparison.zip/),
+  {target:{files:[savedFile(withPoint)]}});
+
+it('drops a displayed reference that the review of a file finds withdrawn',async () => {
+  await addSelections([ref(0)],signal(),resolve);
+  vi.mocked(api.resolveComparisonRow).mockImplementation(withdrawn);
+  render(OpenFile);
+  await open();
+  expect(await screen.findByText('No longer available')).toBeVisible();
+  noArrays();
+  expect(button('Open')).toBeDisabled();
 });

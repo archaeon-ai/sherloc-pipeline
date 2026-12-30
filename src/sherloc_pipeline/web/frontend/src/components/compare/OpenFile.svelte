@@ -31,7 +31,9 @@
   onDestroy(() => controller?.abort());
 
   function active(signal: AbortSignal) {
-    return !signal.aborted && sessionGeneration === generation && $comparison.revision === revision;
+    // A review that finds a held reference withdrawn empties the comparison and goes on.
+    return !signal.aborted && sessionGeneration === generation
+      && ($comparison.revision === revision || !!$comparison.referenceUnavailable);
   }
 
   function start() {

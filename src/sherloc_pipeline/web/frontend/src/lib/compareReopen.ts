@@ -2,7 +2,7 @@ import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from './a
 import { stack } from './compareDisplay';
 import { verifyReference } from './compareReferences';
 import type { SavedComparison, SavedRow, SavedSource, ScanIdentity } from './compareDocument';
-import type { Comparison } from './compareStore';
+import { discardRefusedReference, type Comparison } from './compareStore';
 import type { ComparisonRow, ComparisonScan, RowRequest, RowResult } from './compareTypes';
 import { exactScans } from './scanLink';
 import type { ScanListItem } from './types';
@@ -144,6 +144,7 @@ export async function reviewComparison(
     } catch (e) {
       signal.throwIfAborted();
       if (e instanceof ApiError && e.status === 401) throw e;
+      discardRefusedReference(entry.source as RowRequest['source'],e);
       if (e instanceof Missing || (e instanceof ApiError && [403,404].includes(e.status))) {
         return { saved:entry, status:'No longer available' };
       }

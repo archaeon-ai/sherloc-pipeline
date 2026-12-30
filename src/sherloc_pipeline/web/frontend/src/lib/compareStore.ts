@@ -1,4 +1,5 @@
 import { get, writable } from 'svelte/store';
+import { isReferenceRefusal } from './api';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
 import { batchSize, verifyReference } from './compareReferences';
@@ -58,6 +59,15 @@ export function clearComparison() {
 export function discardUnavailableReference() {
   clearComparison();
   comparison.set({ ...empty(), referenceUnavailable:true });
+}
+
+// A refused reference takes away every copy this tab holds, undo entries included.
+// One that is held nowhere fails only the attempted step.
+export function discardRefusedReference(source: RowRequest['source'], cause: unknown) {
+  if (source.kind !== 'reference' || !isReferenceRefusal(cause)) return;
+  const held = [get(comparison), ...history].some(state => state.rows.some(r =>
+    r.request.source.kind === 'reference' && r.request.source.trace_revision_id === source.trace_revision_id));
+  if (held) discardUnavailableReference();
 }
 
 export function checkReferenceRelease(release: string | null) {
@@ -144,6 +154,9 @@ async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: 
       return result;
     }));
     signal.throwIfAborted();
+    batch.forEach((reply,j) => {
+      if (reply.status === 'rejected') discardRefusedReference(requests[i+j].source, reply.reason);
+    });
     for (const reply of batch) {
       if (reply.status === 'rejected') throw reply.reason;
       results.push(reply.value);
@@ -455,10 +468,6 @@ export async function applyRecipe(
   } catch (e) {
     if (job.signal.aborted || calculation !== job) return false;
     const status = (e as { status?: number }).status;
-    if (status === 404 && selected?.result.reference) {
-      discardUnavailableReference();
-      return false;
-    }
     if (status === 401 || status === 403) {
       clearComparison();
       return false;

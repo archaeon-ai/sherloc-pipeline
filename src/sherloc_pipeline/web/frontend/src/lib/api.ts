@@ -52,6 +52,18 @@ export class ApiError extends Error {
   }
 }
 
+// The fixed texts of a refused reference: the server's, and the library's own release check.
+const referenceRefusals = [
+  'References are disabled','Reference release unavailable','Reference trace unavailable',
+  'Reference file unavailable','Comparison references unavailable','Library unavailable',
+];
+
+/** A 404 about a reference, as opposed to a missing scan or point. */
+export function isReferenceRefusal(cause: unknown) {
+  return cause instanceof ApiError && cause.status === 404
+    && referenceRefusals.includes((cause.detail ?? '').replace(/\.$/,''));
+}
+
 /**
  * Thrown by protected helpers (fetchAciImage, getMapLayers) when no
  * authenticated session exists at request time. Distinct from ApiError
