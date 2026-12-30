@@ -14,6 +14,7 @@ export interface Comparison {
   outputs?: FigureOutput[];
   match?: Match;
   matchCleared?: boolean;
+  pipelineChange?: { previous: string; current: string };
 }
 
 type Resolver = (request: RowRequest, signal: AbortSignal) => Promise<RowResult>;
@@ -50,6 +51,18 @@ export function clearComparison() {
   comparison.set(empty());
 }
 
+// A file replaces the current comparison only after review and fresh reads.
+// Its contents cannot contribute to this tab's pending requests or undo history.
+export function replaceComparison(value: Omit<Comparison,'revision'>) {
+  const revision = get(comparison).revision + 1;
+  cancelProcessing();
+  session++;
+  history = [];
+  nextId = 1;
+  canUndo.set(false);
+  comparison.set({ ...value, revision });
+}
+
 function commit(
   rows: ComparisonRow[], activeId: string, changes: Partial<Comparison> = {}, undoState?: Comparison,
 ) {
@@ -67,7 +80,7 @@ function commit(
   comparison.set({
     ...previous, matchCleared: invalidated,
     ...(invalidated ? { match: undefined } : {}),
-    ...(!rows.length ? { mode: 'stack' as const, options: undefined } : {}),
+    ...(!rows.length ? { mode: 'stack' as const, options: undefined, pipelineChange: undefined } : {}),
     xRange: rows.length ? previous.xRange : undefined, ...changes,
     revision: previous.revision + 1, rows, activeId,
   });
@@ -137,8 +150,12 @@ export async function addSelections(
   const checks = kept.map(({ request, result }): RowRequest => ({
     ...request, revision: before.revision + 1, expected_source_digest: result.source_digest,
   }));
+  const uniqueId = () => {
+    while (before.rows.some(r => r.request.row_id === 'r'+nextId)) nextId++;
+    return 'r' + nextId++;
+  };
   const requests = additions.map((item): RowRequest => ({
-    row_id: 'r' + nextId++, revision: before.revision + 1,
+    row_id: uniqueId(), revision: before.revision + 1,
     source: item.source, recipe: item.recipe, expected_source_digest: item.expectedSourceDigest,
     membership_reviewed: item.membershipReviewed,
   }));
@@ -446,6 +463,6 @@ export async function editGroup(
     throw new Error('This selection is already included.');
   }
   const rows = state.rows.slice();
-  rows[index] = { ...rows[index], request, result, beforeFit: undefined, scan: group.scan, memberScans: group.memberScans };
+  rows[index] = { ...rows[index], request, result, beforeFit: undefined, opened: undefined, scan: group.scan, memberScans: group.memberScans };
   commit(rows, original.row_id);
 }

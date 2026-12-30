@@ -31,7 +31,7 @@
   let resolving = !!launch;
   let blocked = !!launch;
   let initialized = false;
-  const dispatch = createEventDispatcher<{ close: void }>();
+  const dispatch = createEventDispatcher<{ close: void; openFile: void }>();
   const generation = sessionGeneration;
   let region: Region = $comparison.rows[0]?.request.recipe.region ?? 'R1';
   let filters = takeInitialFilters();
@@ -682,6 +682,9 @@
   </div>
   <svelte:fragment slot="footer">
     <div class="status" aria-live="polite">
+      {#if !editing && !launch && !items.length && !disabled && !error}
+        <button class="open-file" on:click={() => dispatch('openFile')}>Open a comparison file</button>
+      {/if}
       {#if error}
         <span role="alert">{error}</span>
         {#if retry}<button class="btn-secondary btn-sm" on:click={retry}>Retry</button>{/if}
@@ -703,6 +706,7 @@
 </Dialog>
 
 <style>
+  .open-file { background: none; color: #1d4ed8; font-size: 0.86rem; padding: 5px 0; }
   .picker { display: grid; grid-template-columns: minmax(0, 2.04fr) minmax(300px, 1fr); min-height: min(72vh, 660px); }
   .tab { background: var(--color-primary); color: white; padding: 5px 19px; border-radius: 5px; font-weight: 600; font-size: 0.85rem; }
   .quantity { margin-left: auto; margin-right: 10px; color: #475569; font-size: 0.9rem; }

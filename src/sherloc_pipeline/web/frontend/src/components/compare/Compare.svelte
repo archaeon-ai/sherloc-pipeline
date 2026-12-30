@@ -8,6 +8,7 @@
   } from '../../lib/compareStore';
   import type { Bounds, FormatDraft, Match } from '../../lib/compareTypes';
   import { styleOf } from '../../lib/compareFormat';
+  import OpenFile from './OpenFile.svelte';
   import Format from './Format.svelte';
   import MatchPeak from './MatchPeak.svelte';
   import { formatValue, stack } from '../../lib/compareDisplay';
@@ -20,7 +21,7 @@
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
 
-  let panel: 'picker' | 'edit' | 'export' | 'process' | 'match' | 'format' | null = $comparison.rows.length ? null : 'picker';
+  let panel: 'picker' | 'edit' | 'export' | 'process' | 'match' | 'format' | 'file' | null = $comparison.rows.length ? null : 'picker';
   let launch = '';
   let launchRevision = 0;
 
@@ -37,6 +38,7 @@
   let add: HTMLButtonElement;
   let exportButton: HTMLButtonElement;
   let processButton: HTMLButtonElement;
+  let fileButton: HTMLButtonElement;
   let matchButton: HTMLButtonElement;
   let formatButton: HTMLButtonElement;
   let anchor = '';
@@ -134,11 +136,11 @@
 
   async function close() {
     const closing = panel;
-    panel = null;
+    panel = closing === 'file' && !$comparison.rows.length ? 'picker' : null;
     formatDraft = undefined;
     launch = '';
     await tick();
-    const opener = closing === 'match' ? matchButton : closing === 'format' ? formatButton : closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
+    const opener = closing === 'file' ? fileButton : closing === 'match' ? matchButton : closing === 'format' ? formatButton : closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
     opener?.focus();
   }
 
@@ -151,6 +153,10 @@
     <h1 class="page-title">Compare</h1>
     <span aria-live="polite">{wavelength ? 'Fluorescence' : 'Raman'} &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
     {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
+    {#if panel !== 'picker'}
+      <button class="file" bind:this={fileButton} disabled={restoring || !!$processing || matching || formatting}
+        on:click={() => panel = 'file'}>Open a comparison file</button>
+    {/if}
     <button class="undo" disabled={!$canUndo || restoring || matching || panel === 'format'} on:click={undo}>↶ &nbsp; Undo</button>
     <button class="btn-secondary format-link" bind:this={formatButton}
       disabled={!rows.length || restoring || !!$processing || matching || formatting} on:click={() => panel = 'format'}>Format</button>
@@ -158,6 +164,9 @@
       disabled={!rows.length || restoring || !!$processing || matching || panel === 'format' || !placement.valid || placement.hidden || !!placement.absent.length}
       on:click={() => panel = 'export'}>Export</button>
   </header>
+  {#if $comparison.pipelineChange}
+    <p role="status">Pipeline version changed · {$comparison.pipelineChange.previous} → {$comparison.pipelineChange.current}</p>
+  {/if}
   {#if $comparison.matchCleared}<p role="status">Peak match cleared.</p>{/if}
   {#if undoError}<p role="alert">{undoError}</p>{/if}
   <div class="workspace">
@@ -209,6 +218,12 @@
                   </span>
                   {#if row.result.selection?.average}
                     <span>{row.result.selection.n_used} of {row.result.selection.n_requested} points</span>
+                  {/if}
+                  {#if row.opened}
+                    <span class:warning={row.opened.status === 'Changed' || row.opened.resultChanged}>
+                      Source · {row.opened.status}{#if row.opened.resultChanged} · Result changed{/if}
+                      {#if row.opened.fitNotRestored && !row.request.recipe.fitting} · Fit not restored{/if}
+                    </span>
                   {/if}
                   {#each row.result.warnings as warning}
                     <span class="warning">{warning === row.result.selection?.exposure?.warning
@@ -305,7 +320,9 @@
 </div>
 
 {#if panel === 'picker'}
-  {#key launchRevision}<Picker {launch} on:close={close} />{/key}
+  {#key launchRevision}<Picker {launch} on:openFile={() => panel = 'file'} on:close={close} />{/key}
+{:else if panel === 'file'}
+  <OpenFile on:close={close} />
 {:else if panel === 'edit' && selected}
   <Picker editing={selected} on:close={close} />
 {:else if panel === 'export'}<Export on:close={close} />{/if}
@@ -329,7 +346,8 @@
   .offset label { margin: 0; }
   output { color: var(--color-text); font-family: var(--font-mono); }
   p[role] { padding: 8px 18px; color: #92400e; font-size: 0.9rem; }
-  .undo { background: transparent; color: #475569; margin-left: auto; padding-inline: 4px; }
+  .file { background: transparent; margin-left: auto; color: #1d4ed8; font-size: 0.88rem; padding-inline: 4px; }
+  .undo { background: transparent; color: #475569; padding-inline: 4px; }
   .export { min-width: 105px; }
   .workspace { display: grid; grid-template-columns: minmax(300px, 26%) minmax(0, 1fr); gap: 16px; align-items: start; }
   .sidebar, .identity { display: grid; min-width: 0; gap: 16px; }
@@ -381,6 +399,7 @@
     header > span:first-of-type { grid-row: 2; grid-column: 1; font-size: 0.8rem; }
     header .badge { grid-row: 1; grid-column: 2; justify-self: start; white-space: normal; line-height: 1.3; }
     .export { grid-row: 1; grid-column: 3; }
+    .file { grid-row: 3; grid-column: 1/-1; padding: 4px 0; margin-right: auto; margin-left: 0; }
     .undo { grid-row: 2; grid-column: 2; }
     .format-link { grid-row: 2; grid-column: 3; }
     header button { padding: 7px 10px; }
