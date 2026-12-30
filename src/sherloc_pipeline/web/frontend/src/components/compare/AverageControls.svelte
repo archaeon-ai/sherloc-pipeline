@@ -15,7 +15,7 @@
 
   function trim(field: HTMLInputElement) {
     if (!field.value && !field.validity.badInput) dispatch('change', { method: 'trim_mean' });
-    else dispatch('change', { method: 'trim_mean', trim_pct: field.valueAsNumber / 100 });
+    else dispatch('change', { method: 'trim_mean', trim_pct: field.validity.stepMismatch ? NaN : field.valueAsNumber / 100 });
   }
 </script>
 

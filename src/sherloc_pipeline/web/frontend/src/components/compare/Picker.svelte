@@ -10,11 +10,16 @@
   import type { Average, ComparisonScan, RowResult } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
   import type { ScanListItem } from '../../lib/types';
+  import LinkedSelections from './LinkedSelections.svelte';
   import Dialog from './Dialog.svelte';
   import AverageControls from './AverageControls.svelte';
   import AverageSummary from './AverageSummary.svelte';
   import Preview from './Preview.svelte';
 
+  export let launch = '';
+  let resolving = !!launch;
+  let blocked = !!launch;
+  let initialized = false;
   const dispatch = createEventDispatcher<{ close: void }>();
   const generation = sessionGeneration;
   let filters = takeInitialFilters();
@@ -26,7 +31,7 @@
   let within = defaultAverage;
   let bulk: { ids: string[]; filters: Filters } | null = null;
   let collecting: AbortController | null = null;
-  let inspected: Record<string, Pick<RowResult, 'source_digest' | 'selection' | 'warnings'>> = {};
+  let inspected: Record<string, Pick<RowResult, 'source_digest' | 'selection' | 'warnings' | 'path'>> = {};
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
@@ -48,15 +53,38 @@
 
   $: active = groups.find(g => !g.bulk && g.scan.id === expanded?.scan.id);
   $: points = active?.indices ?? [];
-  $: disabled = adding || !!collecting;
-  $: invalid = !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
+  $: disabled = adding || !!collecting || resolving;
+  $: invalid = blocked || !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
   $: selectedScans = groups.filter(g => g.mode === 'scan');
   $: pointCount = groups.reduce((sum, g) => sum + (g.mode === 'scan' ? g.scan.n_points : g.indices.length), 0);
   $: items = selections(groups);
 
-  onMount(() => {
+  function initialize() {
+    if (initialized) return;
+    initialized = true;
     void list(0);
     void tick().then(() => targetField?.focus());
+  }
+
+  function linkedStatus(change: { busy: boolean; blocked: boolean; ready: boolean }) {
+    resolving = change.busy;
+    blocked = change.blocked;
+    if (change.ready) initialize();
+  }
+
+  function stage(group: Pending) {
+    const incoming = groupSelections(group);
+    const keys = new Set(selections(groups).map(selectionKey));
+    if (incoming.every(item => keys.has(selectionKey(item)))) return;
+    if (group.mode === 'each') {
+      group.indices = group.indices.filter(i => !keys.has(selectionKey(pointSelection(group.scan, i))));
+    }
+    groups = [...groups, group].sort((a, b) => (a.linkIndex ?? Infinity) - (b.linkIndex ?? Infinity));
+    inspect(groupSelections(group).at(-1) ?? null);
+  }
+
+  onMount(() => {
+    if (!launch) initialize();
     return () => {
       clearTimeout(filterTimer);
       clearTimeout(previewTimer);
@@ -186,7 +214,7 @@
     resetError();
     pointError = '';
     if (!keepText) pointField = indices.join(', ');
-    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage };
+    const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: active?.linkIndex };
     groups = updateGroup(groups, draft);
     inspect(groupSelections(draft).at(-1) ?? null);
   }
@@ -281,8 +309,8 @@
   }
 
   function remember(item: Selection, result: RowResult) {
-    const { source_digest, selection, warnings } = result;
-    inspected = { ...inspected, [selectionKey(item)]: { source_digest, selection, warnings } };
+    const { source_digest, selection, warnings, path } = result;
+    inspected = { ...inspected, [selectionKey(item)]: { source_digest, selection, warnings, path } };
   }
 
   function review(pending: { item: Selection; result: RowResult }[]) {
@@ -345,6 +373,9 @@
   </svelte:fragment>
   <div class="picker">
     <section aria-label="Scans">
+      {#if launch}
+        <LinkedSelections {launch} on:stage={e => stage(e.detail)} on:status={e => linkedStatus(e.detail)} />
+      {/if}
       <form class="filters" on:submit|preventDefault={() => list(0)} on:input={scheduleSearch}>
         <label>Target<input placeholder="All targets" type="search" bind:this={targetField}
             bind:value={filters.target} {disabled} /></label>
@@ -432,13 +463,16 @@
     </section>
     <aside aria-label="Selected">
       <h3>Selected <span class="badge" aria-live="polite">{items.length} {items.length === 1 ? 'spectrum' : 'spectra'}</span></h3>
-      {#each groups as group (group.scan.id + (group.bulk ? '-bulk' : ''))}
+      {#each groups as group (group.scan.id + (group.bulk ? '-bulk' : '') + (group.linkIndex ?? ''))}
         {@const item = groupSelections(group)[0]}
-        <div class="card card-body" class:bulk={group.bulk}>
+        <div class="card card-body" class:bulk={group.bulk} class:linked={group.linkIndex !== undefined}>
           <button class="remove" {disabled} aria-label={'Remove selection for sol ' + group.scan.sol_number}
             on:click={() => remove(group)}>×</button>
           <strong>{group.scan.target || 'Unnamed target'}</strong>
           <p>Sol {group.scan.sol_number} &nbsp; / &nbsp; {group.scan.scan_name}</p>
+          {#if group.linkIndex !== undefined && inspected[selectionKey(item)]?.path}
+            <p>Starting level · {inspected[selectionKey(item)].path.join(' → ')}</p>
+          {/if}
           {#if group.mode === 'each'}
           <div class="chosen">Points
             {#each group.indices as index}
@@ -459,7 +493,8 @@
           {/if}
         </div>
       {/each}
-      {#if items.length && groups.every(g => g.mode === 'each')}<p>Each point will be a separate curve.</p>{/if}
+      {#if groups.some(g => g.linkIndex !== undefined)}<p>No fit or display settings are transferred.</p>
+      {:else if items.length && groups.every(g => g.mode === 'each')}<p>Each point will be a separate curve.</p>{/if}
       {#if previewItem}
         {@const previewName = previewItem.source.kind === 'point' ? 'Point preview' : 'Average preview'}
         <section class="card preview" aria-label={previewName} aria-live="polite">
@@ -539,6 +574,7 @@
   .mode label { display: flex; gap: 10px; align-items: center; }
   .mode input { width: 160px; margin-top: 0; font-family: var(--font-mono); }
   .details { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; color: #52637a; font-size: 0.79rem; margin-top: 10px; overflow-wrap: anywhere; }
+  .linked { background: #eff6ff; border-color: #bfdbfe; }
   .bulk { padding-block: 10px; }
   .bulk p, .bulk .inspect { margin-top: 4px; }
   .card + .card { margin-top: 10px; }

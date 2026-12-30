@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { accessMode, navigate } from '../../lib/stores';
+  import { comparisonHref, mapSelection } from '../../lib/compareLink';
+  import { accessMode, navigate, comparisonEnabled, comparisonLaunch } from '../../lib/stores';
   import MapCanvas from './MapCanvas.svelte';
   import FitControls from './FitControls.svelte';
   import MapControls from './MapControls.svelte';
@@ -107,6 +108,13 @@
 
   // Store subscriptions
   let pointSet: PointSet | null = null;
+  $: if ($comparisonEnabled) {
+    const point = pointSet?.points.some(p => p.index === spectrumPointIndex)
+      ? spectrumPointIndex : null;
+    comparisonLaunch.set({
+      page: 'map', scanId, busy: false, href: comparisonHref(mapSelection(scanId, spectrumMode, point)),
+    });
+  }
   // Colorized-variant point set (issue #8), mirroring colorizedAciImage's
   // lifecycle: fetched alongside it in the layers fetch and cleared on each
   // scan load. MapCanvas selects it while the colorized image is active so
@@ -280,6 +288,7 @@
   });
 
   onDestroy(() => {
+    comparisonLaunch.set(null);
     destroyed = true;
     mapLoadGeneration += 1;
     sourceGeneration += 1;

@@ -73,6 +73,7 @@ export interface Pending {
   mode: Mode;
   average: Average;
   bulk?: boolean;
+  linkIndex?: number;
   scan: ComparisonScan['scan'];
   indices: number[];
 }
@@ -112,7 +113,7 @@ export function selections(groups: Pending[]) {
 }
 
 export function updateGroup(groups: Pending[], selection: Pending): Pending[] {
-  const matches = (group: Pending) => !group.bulk && group.scan.id === selection.scan.id;
+  const matches = (group: Pending) => !group.bulk && group.linkIndex === selection.linkIndex && group.scan.id === selection.scan.id;
   if (selection.mode !== 'scan' && !selection.indices.length) {
     return groups.filter(group => !matches(group));
   }
@@ -130,8 +131,7 @@ export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
 
 export function validAverage(average: Average) {
   const p = average.trim_pct;
-  return p === undefined || (average.method === 'trim_mean' && p >= 0 && p <= 0.49
-    && Math.abs(p * 100 - Math.round(p * 100)) < 1e-9);
+  return p === undefined || (average.method === 'trim_mean' && p >= 0 && p <= 0.49);
 }
 
 export function needsReview(result: RowResult) {
