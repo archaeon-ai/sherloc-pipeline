@@ -97,6 +97,20 @@ it('previews only the last unique selection, supports refocusing and cancels the
   expect(screen.getAllByRole('button', { name: 'Add spectra' })[0]).toHaveFocus();
 });
 
+it.each(['collapsing the scan', 'opening another scan', 'searching again', 'turning the page'])(
+  'adds no part of malformed point input after %s', async way => {
+    const field = await first();
+    for (const value of ['0', '0-', '0-2']) await fireEvent.input(field, { target: { value } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/);
+    if (way === 'collapsing the scan') await fireEvent.click(screen.getByText('synthetic_detail_0'));
+    else if (way === 'opening another scan') await fireEvent.click(screen.getByText('synthetic_detail_1'));
+    else if (way === 'searching again') await fireEvent.submit(screen.getByLabelText('Target').closest('form')!);
+    else await fireEvent.click(buttons('Next'));
+    await tick();
+    expect(buttons('Add 0')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Preview point 0 on sol 9000' })).toBeNull();
+  });
+
 it('discards a late success after deselection and aborts the earlier request', async () => {
   let answer!: () => void;
   let signal!: AbortSignal;
@@ -181,7 +195,7 @@ it('drops a late success from the previous page and clears all pending rows on d
   expect(get(comparison).rows).toHaveLength(0);
 });
 
-function averageResponse(r: RowRequest, omitted: number[] = []): RowResult {
+function averageResponse(r: RowRequest, omitted: number[] = [], autoTrim = 0.02): RowResult {
   if (r.source.kind === 'point') return result(r);
   const n = r.source.kind === 'subset' ? r.source.point_indices.length : 6;
   const used = n - omitted.length;
@@ -193,7 +207,7 @@ function averageResponse(r: RowRequest, omitted: number[] = []): RowResult {
       n_requested: n, n_used: used, omitted_indices: omitted, laser_normalized: used,
       ml_covered: null, stored_normalization: false,
       average: {
-        method: r.source.average.method, requested_trim_pct: trim ?? null,
+        method: r.source.average.method, requested_trim_pct: trim ?? null, resolved_trim_pct: trim ?? autoTrim,
         effective_trim_pct_per_tail: cut / used, cut_per_tail: cut,
         plain_mean_fallback: !cut && r.source.average.method === 'trim_mean',
       },
@@ -269,19 +283,74 @@ it('requires an explicit review when a contributor was omitted before the previe
   expect(vi.mocked(api.resolveComparisonRow).mock.calls.at(-1)![0].expected_source_digest).toBeTruthy();
 });
 
+it('requires a new review when omissions change under an unchanged source digest', async () => {
+  let omitted: number[] = [];
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r =>
+    ({ ...averageResponse(r, omitted), result_digest: 'd' + omitted.join() }));
+  await first();
+  await fireEvent.click(buttons('Scan average'));
+  await screen.findByRole('img', { name: 'Synthetic average' });
+  omitted = [4];
+  await fireEvent.click(buttons('Add 1'));
+  await screen.findByText(/Review the contributing/);
+  expect(screen.getByText('Omitted points 4')).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
+  await fireEvent.click(buttons('Add 1'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+});
+
+it('requires a review when Auto resolves to zero percent', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r => averageResponse(r, [], 0));
+  const field = await first();
+  await fireEvent.input(field, { target: { value: '0, 4, 9' } });
+  await fireEvent.click(buttons('Point average'));
+  await fireEvent.click(buttons('Add 1'));
+  await screen.findByText(/only the median of 3/);
+  expect(screen.getByText(/Review the contributing/)).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
+});
+
+function matching(total: number) {
+  vi.mocked(api.getScans).mockImplementation(async params => {
+    const offset = params?.offset ?? 0;
+    return { ...scanPage(offset), scans: scans.slice(offset, Math.min(offset + 20, total)), total };
+  });
+}
+
 it('stages whole scans across pages without consuming selected points and clears only bulk rows', async () => {
+  matching(31);
   await first();
   await fireEvent.click(buttons('Point 0'));
-  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
-  await waitFor(() => expect(screen.getByText('Add 52')).toBeEnabled());
-  expect(api.getComparisonScan).toHaveBeenCalledTimes(52);
-  expect(api.getScans).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }), expect.any(AbortSignal));
-  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
+  await fireEvent.click(screen.getByLabelText('Select 31 scans'));
+  await waitFor(() => expect(screen.getByText('Add 32')).toBeEnabled());
+  expect(api.getComparisonScan).toHaveBeenCalledTimes(32);
+  expect(api.getScans).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 }), expect.any(AbortSignal));
+  await fireEvent.click(screen.getByLabelText('Select 31 scans'));
   expect(buttons('Add 1')).toBeEnabled();
   await fireEvent.click(buttons('Add 1'));
   await waitFor(() => expect(get(comparison).rows[0].request.source).toMatchObject({
     kind: 'point', id: 's0', point_index: 0,
   }));
+});
+
+it('refuses a bulk selection that Add could not accept', async () => {
+  await first();
+  await fireEvent.click(buttons('Point 0'));
+  await fireEvent.click(screen.getByLabelText('Select 51 scans'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Select at most 32 spectra.');
+  expect(buttons('Add 1')).toBeEnabled();
+});
+
+it('counts the rows already present in the bulk selection limit', async () => {
+  matching(32);
+  await first();
+  await fireEvent.click(buttons('Point 0'));
+  await fireEvent.click(buttons('Add 1'));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+  await fireEvent.click(buttons('Add spectra'));
+  await fireEvent.click(await screen.findByLabelText('Select 32 scans'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Select at most 32 spectra.');
+  expect(buttons('Add 0')).toBeDisabled();
 });
 
 it('rechecks the matching IDs before Add even if the total stayed unchanged', async () => {

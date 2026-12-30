@@ -8,7 +8,7 @@
   $: count = selection?.n_used;
   $: cut = average?.cut_per_tail ?? 0;
   $: auto = average?.resolved_trim_pct == null ? 'Auto' : 'Auto (' + Number((average.resolved_trim_pct * 100).toFixed(4)) + '%)';
-  $: zero = average?.requested_trim_pct === 0 && cut > 0;
+  $: zero = average?.resolved_trim_pct === 0 && cut > 0;
 </script>
 
 {#if average && count}

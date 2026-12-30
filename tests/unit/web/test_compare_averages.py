@@ -131,6 +131,17 @@ async def test_trim_guard_reports_plain_mean_for_excessive_configured_cut(api, f
 
 
 @pytest.mark.asyncio
+async def test_auto_that_resolves_to_zero_trim_carries_the_zero_warning(api, fake_config):
+    fake_config.preprocessing["trim_mean_baseline_pct"] = 0.0
+    async with api() as client:
+        row = await compare_workbench(client, average_request())
+        info = row["selection"]["average"]
+        assert info["requested_trim_pct"] is None and info["resolved_trim_pct"] == 0
+        assert info["cut_per_tail"] == 1
+        assert any("Zero percent" in warning for warning in row["warnings"])
+
+
+@pytest.mark.asyncio
 async def test_exact_mixed_laser_and_stored_empty_mask_coverage(api, database):
     with get_session_factory(database).begin() as session:
         session.get(ScanPointORM, synthetic_id(9000, 4)).photodiode_mean = None
@@ -257,6 +268,40 @@ async def test_export_has_only_actual_contributors_and_shares_identical_points(a
     np.testing.assert_array_equal(values["subset"], expected)
     for key, row in zip(metadata.display.order, results, strict=True):
         assert values[key] == row["y"]
+
+
+@pytest.mark.asyncio
+async def test_export_keeps_each_recipe_of_shared_samples_in_either_order(api, database):
+    wl, _ = calculate_loupe_wavelength_wavenumber(2148)
+    with get_session_factory(database).begin() as session:
+        scan = session.get(ScanORM, SCAN)
+        scan.data_source = "pds4"
+        scan.shots_per_point = None
+        scan.processing_applied = "laser_normalized"
+        for point in scan.scan_points:
+            for sp in point.spectra:
+                sp.spectrum_type = "laser_normalized"
+                sp.processing_level = "laser_normalized"
+                sp.wavelength_source = "pds_embedded"
+                sp.wavelengths = zlib.compress(wl.astype("f4").tobytes())
+    requests = [
+        average_request([0, 1], cleaning="ml", row_id="cleaned"),
+        average_request([0, 2], row_id="plain"),
+    ]
+    exports = []
+    async with api() as client:
+        for ordered in (requests, requests[::-1]):
+            body, _ = await resolved_export(client, ordered)
+            _, data = await reviewed_download(client, body)
+            with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+                metadata = Comparison.model_validate_json(bundle.read("metadata.json"))
+            exports.append({n.id: n.model_dump(exclude={"curve_sha256"}) for n in metadata.nodes})
+    nodes = exports[0]
+    assert exports[1] == nodes
+    for row_id, method in (("cleaned", "ml"), ("plain", "none")):
+        parents = [nodes[key] for key in nodes[row_id]["parents"]]
+        assert [p["selection"]["recipe"]["despike_method"] for p in parents] == [method] * 2
+        assert all(("Stored mask unavailable" in p["warnings"]) == (method == "ml") for p in parents)
 
 
 @pytest.mark.asyncio

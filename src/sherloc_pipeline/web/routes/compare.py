@@ -2,6 +2,7 @@
 
 import os
 from contextlib import contextmanager
+from dataclasses import replace
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -89,6 +90,12 @@ def admit(request: Request, count: int):
             )
 
 
+def identify_by_evidence(row: ResolvedRow) -> ResolvedRow:
+    # The same samples processed differently must remain separate export nodes.
+    node = row.node.model_copy(update={"id": "P" + row.result_digest})
+    return replace(row, node=node)
+
+
 def resolve_average(request: Request, body: RowRequest, scan, metadata):
     source = body.source
     subset = source.point_indices if source.kind == "subset" else None
@@ -121,13 +128,15 @@ def resolve_average(request: Request, body: RowRequest, scan, metadata):
     ).model_dump()
     recipe = body.recipe.model_dump()
     parents = tuple(
-        point_row(
-            "P" + data["provenance"]["source_digest"],
-            {"kind": "point", "id": scan.id, "point_index": idx},
-            recipe,
-            metadata,
-            points[idx],
-            data,
+        identify_by_evidence(
+            point_row(
+                "P",
+                {"kind": "point", "id": scan.id, "point_index": idx},
+                recipe,
+                metadata,
+                points[idx],
+                data,
+            )
         )
         for idx, data in average_contributors(scan, inputs, spectrum)
     )

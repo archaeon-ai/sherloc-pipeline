@@ -261,7 +261,7 @@ def average_row(row_id, selector, recipe, scan, points, spectrum, parents, resol
     path.append("Mean" if info["plain_mean_fallback"] else method)
     if info["plain_mean_fallback"]:
         warnings.append("No values removed. Mean used.")
-    elif info["method"] == "trim_mean" and info["requested_trim_pct"] == 0:
+    elif info["method"] == "trim_mean" and info["resolved_trim_pct"] == 0:
         warnings.append(
             "Zero percent still trims at least one value per tail. For no trimming use Mean."
         )

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { ApiError, getComparisonScan, getScans, resolveComparisonRow } from '../../lib/api';
-  import { addSelections, clearComparison, takeInitialFilters } from '../../lib/compareStore';
+  import { addSelections, clearComparison, comparison, takeInitialFilters } from '../../lib/compareStore';
   import {
-    pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
+    maxRows, pageSize, parsePoints, pointSelection, searchParams, selectionKey, selections, updateGroup,
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
     type Filters, type Mode, type Pending, type Selection,
   } from '../../lib/compareSelection';
@@ -31,7 +31,8 @@
   let within = defaultAverage;
   let bulk: { ids: string[]; filters: Filters } | null = null;
   let collecting: AbortController | null = null;
-  let inspected: Record<string, Pick<RowResult, 'source_digest' | 'selection' | 'warnings' | 'path'>> = {};
+  let inspected: Record<string, Pick<RowResult,
+    'result_digest' | 'source_digest' | 'selection' | 'warnings' | 'path'>> = {};
   let reviewNeeded = false;
   let pointField = '';
   let pointError = '';
@@ -128,11 +129,17 @@
     error = '';
   }
 
+  // Leaving a scan whose point input is malformed drops the selection being edited.
+  function leaveScan() {
+    if (pointError && active) remove(active);
+    pointError = '';
+  }
+
   function scheduleSearch() {
     clearTimeout(filterTimer);
     browsing?.abort();
+    leaveScan();
     expanded = null;
-    pointError = '';
     scans = [];
     loading = true;
     resetError();
@@ -146,8 +153,8 @@
     const { signal } = browsing;
     resetError();
     loading = true;
+    leaveScan();
     expanded = null;
-    pointError = '';
     scans = [];
     try {
       const params = searchParams(filters, next);
@@ -171,8 +178,8 @@
     browsing = new AbortController();
     const { signal } = browsing;
     const close = expanded?.scan.id === id;
+    leaveScan();
     expanded = null;
-    pointError = '';
     resetError();
     if (close) return;
     loading = true;
@@ -298,6 +305,11 @@
           staged.push({ scan, indices: [], mode: 'scan', average: within, bulk: true });
         }
       }
+      const keys = new Set([
+        ...$comparison.rows.map(row => selectionKey(row.request)),
+        ...selections([...groups, ...staged]).map(selectionKey),
+      ]);
+      if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {
         bulk = { ids, filters: query };
         groups = [...groups, ...staged];
@@ -314,13 +326,16 @@
   }
 
   function remember(item: Selection, result: RowResult) {
-    const { source_digest, selection, warnings, path } = result;
-    inspected = { ...inspected, [selectionKey(item)]: { source_digest, selection, warnings, path } };
+    const { result_digest, source_digest, selection, warnings, path } = result;
+    inspected = {
+      ...inspected,
+      [selectionKey(item)]: { result_digest, source_digest, selection, warnings, path },
+    };
   }
 
   function review(pending: { item: Selection; result: RowResult }[]) {
     for (const { item, result } of pending) {
-      if (needsReview(result) && inspected[selectionKey(item)]?.source_digest !== result.source_digest) {
+      if (needsReview(result) && inspected[selectionKey(item)]?.result_digest !== result.result_digest) {
         reviewNeeded = true;
         remember(item, result);
       }
