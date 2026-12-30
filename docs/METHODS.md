@@ -726,6 +726,9 @@ the signed height divided by its error to be at least 4. A singular
 system gives zero ratios. Also require **at least three fitted channels**
 with `abs(x − center) ≤ FWHM / 2`. These tests select among the original
 fit's components. They never replace fitted amplitudes or change SNR.
+The F-test comparison uses its own centers and widths on the same
+channels. Its output rows must pass both checks before they can count
+toward `kept_by`. Neither model's size selection changes.
 
 **Reporting and limits.** If fewer than ten samples remain in the fit
 window, or a candidate fails the channel count, the result is

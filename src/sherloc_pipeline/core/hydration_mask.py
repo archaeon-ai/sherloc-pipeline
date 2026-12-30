@@ -34,7 +34,7 @@ from scipy.ndimage import median_filter
 #: Names under which the masks and the not-measured channels are stored in ``cosmic_ray_masks``.
 MASK_METHOD = "hydration_mask_v1"
 NOT_MEASURED_METHOD = "hydration_not_measured_v1"
-#: Rows of these methods are no despike masks: whoever reads "the" mask of a spectrum must not get one.
+#: Default despike reads must exclude both hydration methods.
 HYDRATION_METHODS = (MASK_METHOD, NOT_MEASURED_METHOD)
 
 
@@ -237,8 +237,8 @@ def check_bands(
     """Check the height of every peak of one hydration fit.
 
     With the fit's centers and widths held, all heights and a straight line are solved together by linear least
-    squares on the channels that were fitted. A band is kept when its height is ``band_height_min`` times its standard
-    error, and is measured when ``band_channels_min`` fitted channels lie inside its half width.
+    squares on the channels that were fitted. A measured band has at least ``band_channels_min`` fitted channels
+    inside its half width. Keeping it also requires a height of at least ``band_height_min`` standard errors.
 
     Args:
         x, y: The fit's input spectrum, all channels.

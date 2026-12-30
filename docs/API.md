@@ -662,8 +662,7 @@ These two `ml`-only fields describe the **same** replaced channels in
 `GET /api/scans/{scan_id}` carries an additive field `ml_mask_count`
 (`int`). This counts despike rows in `cosmic_ray_masks` for the scan.
 The two O-H methods are excluded from this count and from all default
-despike reads. The
-frontend gates the despike selector's **ML** option on `ml_mask_count > 0`.
+despike reads. The frontend gates the despike selector's **ML** option on `ml_mask_count > 0`.
 It is `0` for a mask-less scan, and `0` (never a 500) against a pre-migration
 database with no `cosmic_ray_masks` table — mirroring the tolerance of the
 stored-mask read path.
@@ -764,8 +763,8 @@ quality of the displayed fit.
 
 The hydration fit models Gaussians plus a straight line over the fit range. `baseline` carries that
 line, and `corrected` is the posted row minus it. `residual` and `r_squared` describe the line plus
-the bands returned in `peaks`: a component the fit dropped (below the amplitude floor or the display
-signal-to-noise `fitting.min_display_snr`, or merged into a neighbor) is not in the model. With no
+the bands returned in `peaks`. The model omits components merged into a neighbor
+or below the amplitude or display SNR floor (`fitting.min_display_snr`). With no
 band returned, `r_squared` is null. Each band's `fit_quality` is the same `r_squared`, and its
 `quality` is judged on it. The fit's own R² over all its components, which the batch's gates use, is
 `hydration_batch_check.r2.value`.
@@ -796,7 +795,9 @@ the fit used a mask.
 
 `outcome` is `not_assessed`, `not_fitted`, `not_measured`, `no_band` or
 `stored`. A channel shortage gives `not_measured` and the affected
-wavenumbers in `summary`. When another band survives, the outcome is
+wavenumbers in `summary`. The pre-fit gate evaluates the configured batch
+window. A narrower screened fit also needs ten remaining channels in
+the selected window. When another band survives, the outcome is
 `stored` and the summary still gives the unmeasured center.
 `setting_differences` lists the fit settings (range, FWHM bounds, max peaks) that differ from the
 batch's. The outcome is for the posted row and settings: the batch fits the photodiode-normalized,

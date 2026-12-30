@@ -184,17 +184,16 @@ fitting:
     end_window_cm1: [2600.0, 2800.0]  # end of the rise (upper bound excluded)
     noise_from_cm1: 750.0
 
-  # Channels the hydration fit leaves out (core/hydration_mask.py): cosmic rays,
-  # and the holes that rays in the laser-off frame leave in the dark-subtracted
-  # spectrum. Every "units" below is the point's own channel noise. The masks are
-  # made with the ML despike masks, from the same raw frames, and stored beside
-  # them. The spectrum that is fitted stays the despiked one.
+  # The O-H fit excludes cosmic rays and holes left by laser-off strikes.
+  # The difference uses each point's channel noise. The laser-off test
+  # uses each channel's scatter across the scan. Compute the mask before
+  # ML replacement, then fit the despiked spectrum on retained channels.
   hydration_mask:
     enabled: true                     # false = every channel is fitted and no band is tested
     window_cm1: [2650.0, 4050.0]      # where channels are looked at and left out; the noise window stays untouched
     outlier_min: 5.0                  # a ray stands more than this many units above the running median
     median_channels: 15               # width of the running median
-    dark_outlier_min: 6.0             # laser-off frame: units above the scan's median frame
+    dark_outlier_min: 6.0             # positive laser-off residual in units of laser-off scatter
     neighbor_channels: 1              # channels left out on each side of a run
     repeat_min_points: 5              # a line repeats in at least this many points of the scan ...
     repeat_chance: 0.05               # ... and in more than chance gives once in 1 / repeat_chance scans
