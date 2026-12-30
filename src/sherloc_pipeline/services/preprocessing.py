@@ -37,6 +37,8 @@ import pandas as pd
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
+from sherloc_pipeline.core.hydration_mask import MASK_METHOD, HydrationMaskConfig, hydration_masks
+
 from .base import ServiceResult
 from .errors import PreprocessingError, enrich
 from .paths import resolve_scan_context
@@ -130,6 +132,31 @@ def resolve_default_background(path: Path) -> Path:
     if (repo_root / path).exists():
         return (repo_root / path).resolve()
     return path
+
+
+def _hydration_mask_metadata(
+    r1_df: pd.DataFrame, dark: np.ndarray, r1_channels: np.ndarray, config
+) -> Optional[Dict[str, Any]]:
+    """The channels the hydration fit leaves out, per point, in the form ``persist_masks`` stores.
+
+    ``r1_df`` is the normalized R1 frame before despiking; ``dark`` holds the raw laser-off planes.
+    Channel indices only.
+    """
+    cfg = HydrationMaskConfig.from_config(config)
+    if not cfg.enabled:
+        return None
+    points = [c for c in r1_df.columns if isinstance(c, (int, np.integer))]
+    masks = hydration_masks(
+        r1_df['raman_shift'].to_numpy(float), r1_df[points].to_numpy(float).T, dark[points][:, r1_channels], cfg
+    )
+    channels = np.flatnonzero(r1_channels)
+    return {
+        "method": MASK_METHOD,
+        "model_sha256": cfg.digest(),
+        "tau": {"R1": cfg.outlier_min},
+        "holes_from": "laser_off_frames" if len(points) >= cfg.repeat_min_points else "difference",
+        "masks": {str(p): {"R1": channels[m].tolist()} for p, m in zip(points, masks)},
+    }
 
 
 class PreprocessingService:
@@ -845,6 +872,7 @@ class PreprocessingService:
             config, manifest.n_channels
         )
 
+        hydration_mask = None
         if 'R1' in normalized_spectra:
             r1_df = normalized_spectra['R1']
             # Export restructured raw normalized R1 (same artifact set as
@@ -856,6 +884,9 @@ class PreprocessingService:
                 scan=scan,
                 spectral_region="R1",
                 processing_level="normalized",
+            )
+            hydration_mask = _hydration_mask_metadata(
+                r1_df, planes['dark']['R1'], channel_masks['R1'], config
             )
             r1_despiked, spike_mask_df = apply_masks_to_r1_frame(
                 r1_df, masks, channel_masks['R1'], windows, interpolation_method
@@ -932,6 +963,9 @@ class PreprocessingService:
                 for point in range(n_points)
             },
         }
+
+        if hydration_mask is not None:
+            despike_metadata["hydration_mask"] = hydration_mask
 
         results_dir = ingestion.get_results_path(target=target, sol=sol, scan=scan)
         results_dir.mkdir(parents=True, exist_ok=True)

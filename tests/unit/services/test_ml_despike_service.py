@@ -111,11 +111,13 @@ class TestProvenanceMetadata:
         )
         assert set(meta) == {
             "method", "model_sha256", "tau", "ort_version", "n_flagged",
-            "masks",
+            "masks", "hydration_mask",
         }
-        for region_masks in meta["masks"].values():
-            for channels in region_masks.values():
-                assert all(isinstance(c, int) for c in channels)
+        assert set(meta["hydration_mask"]) == {"method", "model_sha256", "tau", "holes_from", "masks"}
+        for masks in (meta["masks"], meta["hydration_mask"]["masks"]):
+            for region_masks in masks.values():
+                for channels in region_masks.values():
+                    assert all(isinstance(c, int) for c in channels)
 
 
 class TestDetectionInputs:

@@ -147,7 +147,7 @@ def test_point_hydration_records_the_despiked_input(tmp_path):
     assert result.metadata["hydration_input"] == name
     assert result.metadata["hydration_input_despiked"] is True
     assert not any("No despiked" in w for w in result.warnings)
-    assert _marker_input(base) == {"file": name, "despiked": True}
+    assert _marker_input(base) == {"file": name, "despiked": True, "hydration_mask": None}
 
 
 def test_point_hydration_without_despiked_branch_says_so(tmp_path):
@@ -161,7 +161,7 @@ def test_point_hydration_without_despiked_branch_says_so(tmp_path):
     assert result.metadata["hydration_input"] == name
     assert result.metadata["hydration_input_despiked"] is False
     assert any("No despiked R1 branch found" in w for w in result.warnings)
-    assert _marker_input(base) == {"file": name, "despiked": False}
+    assert _marker_input(base) == {"file": name, "despiked": False, "hydration_mask": None}
 
 
 def test_point_hydration_refuses_mismatched_axes(tmp_path):

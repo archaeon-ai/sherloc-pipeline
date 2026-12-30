@@ -14,6 +14,7 @@ import json
 
 import pytest
 
+from sherloc_pipeline.core.hydration_mask import MASK_METHOD, NOT_MEASURED_METHOD
 from sherloc_pipeline.database.connection import get_session
 from sherloc_pipeline.database.models import (
     CosmicRayMaskORM,
@@ -279,10 +280,14 @@ class TestPipelinePersistenceWiring:
         assert cr_meta["regions_skipped"] == 0
 
         with get_session(engine) as session:
-            assert (
-                session.query(CosmicRayMaskORM).count() == 3 * n_points
-            )
-            row = session.query(CosmicRayMaskORM).first()
+            masks = session.query(CosmicRayMaskORM)
+            machine = masks.filter_by(method=despike_meta["method"])
+            assert machine.count() == 3 * n_points
+            assert masks.filter_by(method=MASK_METHOD).count() == n_points
+            # The fit is stubbed, so it assessed no points.
+            assert masks.filter_by(method=NOT_MEASURED_METHOD).count() == 0
+            assert masks.count() == 4 * n_points
+            row = machine.first()
             assert row.method == despike_meta["method"]
             assert row.model_sha256 == despike_meta["model_sha256"]
 

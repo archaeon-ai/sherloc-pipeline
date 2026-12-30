@@ -57,6 +57,7 @@ import pandas as pd
 from rich.console import Console
 from rich.progress import Progress, BarColumn, TextColumn, MofNCompleteColumn, TimeElapsedColumn
 
+from sherloc_pipeline.core.hydration_mask import NOT_MEASURED_METHOD, HydrationMaskConfig, check_bands
 from sherloc_pipeline.core.rising_baseline import (
     RisingBaselineConfig, RisingBaselineResult, rising_baseline_stats,
 )
@@ -706,6 +707,23 @@ def _attach_cr_mask_wavenumbers(
     return None
 
 
+def _attach_hydration_masks(
+    point_inputs: List[Dict[str, Any]],
+    hydration_masks: Mapping[int, Sequence[int]],
+    n_rows: int,
+    cfg,
+) -> np.ndarray:
+    """Give each point input its left-out channels as frame rows (``hydration_masked``); returns the rows' channels."""
+    from sherloc_pipeline.core.mask_application import derive_region_channel_masks
+
+    channels = np.flatnonzero(derive_region_channel_masks(cfg)[1]["R1"])
+    if channels.size != n_rows:
+        raise ValueError(f"the R1 frame has {n_rows} rows, the hydration mask {channels.size} channels")
+    for inp in point_inputs:
+        inp['hydration_masked'] = np.isin(channels, hydration_masks[inp['point_idx']])
+    return channels
+
+
 def _fit_point_hydration(
     point_data: Dict[str, Any],
     *,
@@ -726,6 +744,7 @@ def _fit_point_hydration(
     scan: str,
     rising_baseline: Optional[RisingBaselineConfig] = None,
     rising_baseline_skip: str = "",
+    hydration_mask: Optional[HydrationMaskConfig] = None,
 ) -> Dict[str, Any]:
     """Fit hydration for a single point (picklable worker).
 
@@ -734,6 +753,13 @@ def _fit_point_hydration(
     ``core.rising_baseline``) is not fitted.
     ``rising_baseline_skip`` names why the statistic is not computed for this
     input (it is already baseline-subtracted).
+
+    ``point_data['hydration_masked']`` (one bool per channel) names the channels
+    that ``core.hydration_mask`` leaves out: they have no weight in the seed
+    signal, the pre-fit gate and the fit, and each band's height is then tested.
+    Without that key every channel is fitted and no band is tested. The result's
+    ``not_measured`` lists the frame rows of bands that had too few channels left;
+    a point that was not assessed has no such key.
     """
     from sherloc_pipeline.core.fitting import (
         fit_hydration_spectrum, fwhm_at_cap, hydration_noise, hydration_seed_signal, save_peak_table,
@@ -780,24 +806,36 @@ def _fit_point_hydration(
                 'warnings': [],
             }
 
+    # Channels left out as cosmic rays or the holes they leave. extra_cols goes into every row below.
+    masked = point_data.get('hydration_masked')
+    use = np.ones(x.size, bool) if masked is None else ~masked
+    extra_cols = dict(rb_cols)
+    not_measured: List[int] = []
+    if masked is not None:
+        extra_cols.update(oh_channels_masked=int((masked & oh_mask).sum()), oh_not_measured='', oh_low_height='')
+
     # Extract hydration window
-    x_oh = x[oh_mask]
-    y_oh = y_full[oh_mask]
+    x_oh = x[oh_mask & use]
+    y_oh = y_full[oh_mask & use]
 
     if len(x_oh) < 10:
+        if masked is not None:
+            extra_cols['oh_not_measured'] = 'window'
+            not_measured = np.flatnonzero(oh_mask).tolist()
         _remove_stale_artifacts(owned_artifacts)
         return {
             'point_idx': point_idx,
-            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
+            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **extra_cols},
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
+            'not_measured': not_measured,
         }
 
     y_bl = hydration_seed_signal(y_oh, n_edge)
 
     window = fit_cfg_oh.get('hydration_noise_window', (2000.0, 2100.0))
-    noise_std = hydration_noise(x, y_full, window, x_oh, y_bl)
+    noise_std = hydration_noise(x[use], y_full[use], window, x_oh, y_bl)
 
     # Pre-fit SNR gate (hydration_prefit_min_snr): the point is not fitted below it.
     y_max = float(np.max(y_bl))
@@ -805,13 +843,14 @@ def _fit_point_hydration(
         _remove_stale_artifacts(owned_artifacts)
         return {
             'point_idx': point_idx,
-            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **rb_cols},
+            'summary_row': {'point': point_idx, 'oh_detected': False, 'oh_r2': '', 'oh_n_accepted': 0, **extra_cols},
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
+            'not_measured': not_measured,
         }
 
-    oh_result, oh_model, line = fit_hydration_spectrum(x, y_full, fit_cfg_oh, oh_roi, noise_std)
+    oh_result, oh_model, line = fit_hydration_spectrum(x[use], y_full[use], fit_cfg_oh, oh_roi, noise_std)
 
     # R² quality gate
     if oh_result.r2 < r2_min:
@@ -819,11 +858,12 @@ def _fit_point_hydration(
         return {
             'point_idx': point_idx,
             'summary_row': {
-                'point': point_idx, 'oh_detected': False, 'oh_r2': oh_result.r2, 'oh_n_accepted': 0, **rb_cols,
+                'point': point_idx, 'oh_detected': False, 'oh_r2': oh_result.r2, 'oh_n_accepted': 0, **extra_cols,
             },
             'accepted_peaks': [],
             'artifacts': [],
             'warnings': [],
+            'not_measured': not_measured,
         }
 
     # Accept peaks passing center range + sharpness filter
@@ -834,6 +874,17 @@ def _fit_point_hydration(
         if not p.pass_sharpness:
             continue
         accepted_peaks.append(p)
+
+    if masked is not None and accepted_peaks:
+        checks = {id(p): c for p, c in zip(
+            oh_result.peaks, check_bands(x, y_full, use, oh_result.peaks, oh_roi, hydration_mask))}
+        lost = [p for p in accepted_peaks if not checks[id(p)].measured]
+        low = [p for p in accepted_peaks if checks[id(p)].measured and not checks[id(p)].kept]
+        extra_cols['oh_not_measured'] = ';'.join(f"{p.m_cm1:.1f}" for p in lost)
+        extra_cols['oh_low_height'] = ';'.join(f"{p.m_cm1:.1f}" for p in low)
+        for p in lost:
+            not_measured.extend(np.flatnonzero(np.abs(x - p.m_cm1) <= 0.5 * p.fwhm).tolist())
+        accepted_peaks = [p for p in accepted_peaks if checks[id(p)].kept]
 
     oh_pass = len(accepted_peaks) > 0
 
@@ -855,9 +906,12 @@ def _fit_point_hydration(
         artifacts.append(peaks_csv)
 
         y_for_fit = np.zeros_like(y_full)
-        y_for_fit[oh_mask] = y_oh - line[oh_mask]
+        y_for_fit[oh_mask] = np.nan  # a channel left out is a gap in the drawn spectrum
+        y_for_fit[oh_mask & use] = y_oh - line[oh_mask[use]]
+        model_all = np.zeros_like(y_full)
+        model_all[use] = oh_model
         plot_fit_overlay(
-            x, y_for_fit, plot_mask_oh, oh_result, oh_model,
+            x, y_for_fit, plot_mask_oh, oh_result, model_all,
             str(png_path),
             sol=sol, target=target, scan=scan, point=point_idx,
             xlim=oh_plot, roi=oh_roi,
@@ -888,7 +942,7 @@ def _fit_point_hydration(
         'oh_detected': bool(oh_pass),
         'oh_r2': oh_result.r2,
         'oh_n_accepted': len(accepted_peaks),
-        **rb_cols,
+        **extra_cols,
     }
 
     return {
@@ -897,6 +951,7 @@ def _fit_point_hydration(
         'accepted_peaks': accepted_rows,
         'artifacts': artifacts,
         'warnings': [],
+        'not_measured': sorted(set(not_measured)),
     }
 
 
@@ -1604,6 +1659,7 @@ class FittingService:
         data_dir: Optional[Path] = None,
         results_dir: Optional[Path] = None,
         verbose: bool = False,
+        hydration_masks: Optional[Mapping[int, Sequence[int]]] = None,
     ) -> ServiceResult:
         """Fit O-H stretch per point using pre-baseline Gaussian fitting.
 
@@ -1633,6 +1689,8 @@ class FittingService:
             data_dir: Base data directory. If None, uses config default.
             results_dir: Results directory. If None, uses config default.
             verbose: Enable verbose logging
+            hydration_masks: This run's left-out channels, ``{point: absolute R1 channels}`` (``core.hydration_mask``).
+                Without them every channel is fitted and no band's height is tested; the run marker says so.
 
         Returns:
             ServiceResult with summary, artifacts, warnings, and metadata
@@ -1803,6 +1861,11 @@ class FittingService:
                 for col in point_cols
             ]
 
+            mask_cfg = HydrationMaskConfig.from_config(cfg)
+            masked = hydration_masks is not None and mask_cfg.enabled
+            channels = _attach_hydration_masks(point_inputs, hydration_masks, x.size, cfg) if masked else None
+            hydration_input["hydration_mask"] = mask_cfg.digest() if masked else None
+
             # --- Phase 2: Parallel fitting + plotting + CSV writes ---
             from sherloc_pipeline.core.utils import resolve_parallel_workers
             n_workers = resolve_parallel_workers(
@@ -1817,6 +1880,7 @@ class FittingService:
                 center_hi=center_hi, out_dir=str(multifits_dir),
                 sol=sol, target=target, scan=scan,
                 rising_baseline=rising_baseline, rising_baseline_skip=rising_baseline_skip,
+                hydration_mask=mask_cfg,
             )
 
             results = self._run_parallel(
@@ -1905,6 +1969,16 @@ class FittingService:
                 "hydration_input": hydration_input["file"],
                 "hydration_input_despiked": hydration_input["despiked"],
             }
+            if masked:
+                # Stored beside the masks: [] = measured everywhere, None = the point was not assessed.
+                rows_of = {r['point_idx']: r.get('not_measured') for r in results}
+                metadata["not_measured"] = {
+                    "method": NOT_MEASURED_METHOD,
+                    "model_sha256": mask_cfg.digest(),
+                    "tau": {"R1": float(mask_cfg.band_channels_min)},
+                    "masks": {str(p): {"R1": None if rows is None else channels[rows].tolist()}
+                              for p, rows in rows_of.items()},
+                }
             if rising_baseline.enabled:
                 # points_fitted counts every input point; these were not assessed.
                 metadata["points_not_assessed"] = n_rising
