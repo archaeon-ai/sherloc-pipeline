@@ -376,3 +376,13 @@ it.each([
   }) as unknown as RowResult);
   expect(referenceWarnings(rows).includes('Intensity units differ or are unstated.')).toBe(differ);
 });
+
+it('finds the common coverage of 32 overlapping reference sweeps',async () => {
+  await addSelections([ref(0)],signal(),resolve);
+  const [row]=get(comparison).rows;
+  const sweep={...row.result,x:[700,800,700,800],y:[1,4,2,3],axis:{...row.result.axis,break_before:[2]}};
+  const rows=Array.from({length:32},(_,i) => ({
+    ...row,paletteSlot:i,request:{...row.request,row_id:'r'+i},result:sweep,
+  }));
+  expect(stack(rows).common).toBe(true);
+});

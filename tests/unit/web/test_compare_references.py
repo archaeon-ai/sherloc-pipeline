@@ -385,3 +385,16 @@ async def test_a_descending_axis_is_one_drawn_segment(api, database, native_work
     # The offline reader accepts the same axis.
     _, curves = drawing.read_bundle(tmp_path)
     assert curves["lab0"]["break_before"] == []
+
+
+@pytest.mark.asyncio
+async def test_32_overlapping_reference_sweeps_reach_a_proof(api, database, native_worker):
+    data = catalog(database, *[{"x": [700, 800, 700, 800], "y": [1, 4, 2, 3]}] * 32)
+    async with api() as client:
+        data.attach(client._transport.app)
+        body, rows = await resolved_export(client, [selection(data, i) for i in range(32)])
+        body["display"]["options"] = {"legend_position": "off"}  # 32 rows fit no key
+        proof = await client.post(EXPORT, json=body)
+    assert all(r["axis"]["break_before"] == [2] for r in rows)
+    assert proof.status_code == 200, proof.text
+    assert "No common coverage" not in proof.json()["warnings"]
