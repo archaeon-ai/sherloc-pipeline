@@ -43,7 +43,8 @@ export interface ScalarLayer {
 
 export interface LayerValue {
   value: number | null;
-  status: 'measured' | 'below_threshold' | 'missing' | 'masked';
+  status: 'measured' | 'below_threshold' | 'missing' | 'masked' | 'not_measured' | 'not_assessed';
+  hydration?: MapDomainResult;
   uncertainty: number | null;
   metadata: Record<string, unknown>;
 }
@@ -87,13 +88,20 @@ export interface WSJobStarted {
   voronoi: VoronoiGeometry | null;
 }
 
+export interface MapDomainResult {
+  status: string;
+  peaks: WSPeakResult[];
+  reason?: string;
+  screened?: boolean;
+}
+
 export interface WSPointFitted {
   type: 'point_fitted';
   seq: number;
   point_index: number;
   x: number;
   y: number;
-  results: Record<string, { status: string; peaks: WSPeakResult[] }>;
+  results: Record<string, MapDomainResult>;
   /** Authoritative server-side fitted count at the time this point completed. */
   fitted?: number;
 }
@@ -119,7 +127,7 @@ export interface MapJobFitPoint {
   point_index: number;
   x: number;
   y: number;
-  results: Record<string, { status: string; peaks: WSPeakResult[] }>;
+  results: Record<string, MapDomainResult>;
 }
 
 /** Full payload of `GET /api/map/jobs/{job_id}/results`. */

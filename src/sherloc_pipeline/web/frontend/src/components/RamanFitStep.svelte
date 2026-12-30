@@ -6,6 +6,7 @@
   import { ApiError } from '../lib/api';
   import type { Peak, BaselineParams, FitParams, FitProvenance, HydrationBatchCheck } from '../lib/types';
   import { bandLine, gateLine, risingBaselineLine } from '../lib/batchCheck';
+  import HydrationStatus from './HydrationStatus.svelte';
   import InfoTooltip from './InfoTooltip.svelte';
 
   const fitRef = `<div class="ref-title">Multi-Gaussian peak fitting</div>
@@ -29,6 +30,11 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   export let wavenumber: number[] = [];
   export let wavelength: number[] | null = null;
   export let intensity: number[] = [];
+  export let hydrationMask: number[] | null = null;
+  export let hydrationUnmeasured: number[] | null = null;
+  // The decision on the fit on display. The Workbench keeps it with that fit, so
+  // Undo, Reset and a new spectrum change both together.
+  export let hydrationCheck: HydrationBatchCheck | null = null;
   export let inputGeneration: number = 0;
   export let baselineParams: BaselineParams = { method: 'aspls', lam: 1e6, max_iter: 10 };
   export let collapsed: boolean = true;
@@ -41,6 +47,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   const dispatch = createEventDispatcher<{
     apply: {
       peaks: Peak[];
+      batchCheck: HydrationBatchCheck | null;
       fitCurve: number[];
       residual: number[];
       corrected: number[];
@@ -74,11 +81,12 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   const SHOW_BATCH_CHECK = false;
   // Set when a hydration fit is refused because the rising-baseline rule flags the point.
   let refused = '';
-  let batchCheck: HydrationBatchCheck | null = null;
-  let batchCheckGeneration = -1;
-  // A check belongs to the input it was computed on: drop it when the input or domain changes.
-  $: if (batchCheck && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) batchCheck = null;
-  $: if (refused && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) refused = '';
+  let refusedGeneration = -1;
+  let refusedInput: number[] | null = null;
+  // A refusal belongs to the input it was computed on: drop it when the input or domain changes.
+  $: if (refused && (refusedGeneration !== inputGeneration || refusedInput !== intensity || domain !== 'hydration')) refused = '';
+  // A refused fit is not displayed, so the decision on the previous fit steps aside for it.
+  $: displayedCheck = refused ? null : hydrationCheck;
 
   $: isFluor = domain === 'fluorescence';
   $: unitLabel = domainDefaults[domain]?.unit ?? 'cm⁻¹';
@@ -117,32 +125,31 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       wavenumber_range: [waveMin, waveMax], max_peaks: maxPeaks,
       min_snr: minSnr, fwhm_bounds: [fwhmMin, fwhmMax], model_selection: modelSelection,
     });
-    const request = interactiveFitRequest(params, wavenumber, wavelength, intensity, unbaselinedIntensity);
+    const request = interactiveFitRequest(params, wavenumber, wavelength, intensity, unbaselinedIntensity, hydrationMask);
     if (request.wavenumber.length === 0) return;
     fitting = true;
     error = '';
     refused = '';
-    batchCheck = null;
     try {
       const result = await postFit(request);
-      if (gen !== inputGeneration || inputIntensity !== intensity) return;
+      if (gen !== inputGeneration || inputIntensity !== intensity || domain !== params.domain) return;
       // As in the batch, a point the rising-baseline rule flags is not assessed for
       // hydration: no fit is applied and no band is reported.
       if (hydrationRefused(domain, result)) {
-        refused = 'Rising baseline: hydration not assessed.';
-        batchCheckGeneration = gen;
+        refused = ['Rising baseline: hydration not assessed.', result.hydration_batch_check?.screening_note].join(' ').trim();
+        refusedGeneration = gen;
+        refusedInput = inputIntensity;
         lastNPeaks = null;
         lastRSquared = null;
         return;
       }
       lastNPeaks = result.n_peaks;
       lastRSquared = result.r_squared;
-      batchCheck = result.hydration_batch_check ?? null;
-      batchCheckGeneration = gen;
       dispatch('apply', {
         generation: gen,
         inputIntensity,
         peaks: result.peaks,
+        batchCheck: result.hydration_batch_check ?? null,
         fitCurve: fitCurve(result),
         residual: result.residual,
         corrected: result.corrected,
@@ -260,24 +267,28 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
         {/if}
       </button>
 
-      {#if SHOW_BATCH_CHECK && batchCheck}
-        <div class="batch-check" class:batch-check-warn={batchCheck.outcome !== 'stored'} data-testid="hydration-batch-check">
+      {#if domain === 'hydration'}
+        <HydrationStatus check={displayedCheck} stored={hydrationUnmeasured} {wavenumber} />
+      {/if}
+
+      {#if SHOW_BATCH_CHECK && displayedCheck}
+        <div class="batch-check" class:batch-check-warn={displayedCheck.outcome !== 'stored'} data-testid="hydration-batch-check">
           <div class="batch-check-title">Batch rules at this point</div>
-          <div class="batch-check-summary">{batchCheck.summary}</div>
+          <div class="batch-check-summary">{displayedCheck.summary}</div>
           <ul>
-            <li>{risingBaselineLine(batchCheck.rising_baseline)}</li>
-            <li>{gateLine(batchCheck.prefit_snr)}</li>
-            <li>{gateLine(batchCheck.r2)}</li>
-            <li>{gateLine(batchCheck.r2_storage_floor)}</li>
-            {#each batchCheck.bands as band}
+            <li>{risingBaselineLine(displayedCheck.rising_baseline)}</li>
+            <li>{gateLine(displayedCheck.prefit_snr)}</li>
+            <li>{gateLine(displayedCheck.r2)}</li>
+            <li>{gateLine(displayedCheck.r2_storage_floor)}</li>
+            {#each displayedCheck.bands as band}
               <li>{bandLine(band)}</li>
             {/each}
           </ul>
-          {#if batchCheck.setting_differences.length}
-            <div class="batch-check-note">Settings that differ from the batch: {batchCheck.setting_differences.join('; ')}.</div>
+          {#if displayedCheck.setting_differences.length}
+            <div class="batch-check-note">Settings that differ from the batch: {displayedCheck.setting_differences.join('; ')}.</div>
           {/if}
-          <div class="batch-check-note">{batchCheck.input_note}</div>
-          <div class="batch-check-note">{batchCheck.store_note}</div>
+          <div class="batch-check-note">{displayedCheck.input_note}</div>
+          <div class="batch-check-note">{displayedCheck.store_note}</div>
         </div>
       {/if}
     </div>

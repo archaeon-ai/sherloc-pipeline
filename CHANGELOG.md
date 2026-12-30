@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Hydration fits exclude channels struck in either exposure.** A hit
+  with the laser off can leave a hole that distorts the fitted line.
+  Screened O-H fits also require three fitted channels within half a
+  band's width and a height of at least four standard errors. A channel
+  shortage is reported as "O-H not measured." The Workbench lists each
+  fitted band with its batch decision. The live map uses the batch fit,
+  distinguishes measurement gaps and lists weak bands. Averages and
+  Compare fits remain unscreened. Existing stored peaks do not change
+  until a new fit is stored.
+- **A failed O-H optimization is no longer reported as "no band."** The batch summary, the live map
+  and the Workbench say that the point was not assessed, with or without screening.
+
 - **The Scan Browser's "HDR" filter finds HDR scans.** The page asked for `hdr`, but the stored scan type
   is `HDR`, so the list was always empty. Links saved with the old value work too.
 - **Opening a scan no longer writes to the database.** `GET /api/scans/{scan_id}/points`,

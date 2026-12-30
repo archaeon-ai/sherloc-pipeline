@@ -159,7 +159,7 @@ fitting:
   hydration_plot_range: [2600, 4000]
   hydration_max_peaks: 2              # typical decomposition into 1–2 Gaussians
   hydration_noise_window: [2000, 2100]  # Hydration noise is the standard deviation after subtracting a line fitted in this interval (cm-1).
-  hydration_min_snr: 3.0              # pass_snr flag of hydration components (batch); the map's hydration seed and pass floor
+  hydration_min_snr: 3.0              # pass_snr flag for hydration components in the batch and live map
   hydration_prefit_min_snr: 2.0       # This pipeline's pre-fit gate: a point whose y_max / noise is below it is not fitted (batch)
   hydration_fwhm_min_cm1: 50.0        # minimum FWHM of a hydration peak (cm-1)
   hydration_fwhm_max_cm1: 300.0       # maximum FWHM of a hydration peak (cm-1)
@@ -183,6 +183,26 @@ fitting:
     start_window_cm1: [750.0, 950.0]  # start of the rise (both bounds included)
     end_window_cm1: [2600.0, 2800.0]  # end of the rise (upper bound excluded)
     noise_from_cm1: 750.0
+
+  # The O-H fit excludes cosmic rays and holes left by laser-off strikes.
+  # The difference uses each point's channel noise. The laser-off test
+  # uses each channel's scatter across the scan. Compute the mask before
+  # ML replacement, then fit the despiked spectrum on retained channels.
+  hydration_mask:
+    enabled: true                     # false = every channel is fitted and no band is tested
+    window_cm1: [2650.0, 4050.0]      # where channels are looked at and left out; the noise window stays untouched
+    outlier_min: 5.0                  # a ray stands more than this many units above the running median
+    median_channels: 15               # width of the running median
+    dark_outlier_min: 6.0             # positive laser-off residual in units of laser-off scatter
+    neighbor_channels: 1              # channels left out on each side of a run
+    repeat_min_points: 5              # a line repeats in at least this many points of the scan ...
+    repeat_chance: 0.05               # ... and in more than chance gives once in 1 / repeat_chance scans
+    repeat_share_min: 0.4             # its neighbors share it: second highest of three channels over the highest
+    stretch_min: 3.0                  # units above the window's median that join a shoulder to a repeated line
+    line_width_min_channels: 4.0      # a run this wide at half its height ...
+    line_step_max: 0.30               # ... with no larger step (part of its height) can be a line; a shoulder needs the small steps only
+    band_height_min: 4.0              # a band's height over its own standard error
+    band_channels_min: 3              # fitted channels inside a band's half width; fewer = not measured
 
   # Organics (D/G bands) fitting (preview)
   organics_fit_range: [1250, 1850]    # D (~1350) and G (~1580–1600) bands

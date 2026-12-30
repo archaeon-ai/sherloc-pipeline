@@ -9,6 +9,7 @@
     DespikeMethod,
     FitParams,
     FitProvenance,
+    HydrationBatchCheck,
   } from '../lib/types';
   import {
     backgroundInput,
@@ -31,6 +32,10 @@
   export let wavenumber: number[] = [];
   export let wavelength: number[] | null = null;
   export let intensity: number[] = [];
+  export let hydrationMask: number[] | null = null;
+  export let hydrationUnmeasured: number[] | null = null;
+  // The batch decision on the displayed fit, from the displayed snapshot.
+  export let hydrationCheck: HydrationBatchCheck | null = null;
   export let inputToken: number = 0;
   export let scanPpp: number = 1;
   export let isAverageMode: boolean = true;
@@ -313,6 +318,7 @@
 
   function onFitApply(e: CustomEvent<{
     peaks: Peak[];
+    batchCheck: HydrationBatchCheck | null;
     fitCurve: number[];
     residual: number[];
     corrected: number[];
@@ -336,6 +342,7 @@
       {
         ...display.artifacts,
         peaks: d.peaks,
+        hydrationCheck: d.batchCheck,
         residual: d.residual,
         rSquared: d.rSquared,
         modelSelectionMethod: d.modelSelectionMethod,
@@ -396,6 +403,9 @@
     {wavelength}
     intensity={fitStepInput}
     unbaselinedIntensity={fitStepUnbaselined}
+    {hydrationMask}
+    {hydrationUnmeasured}
+    {hydrationCheck}
     {initialDomain}
     {onRegionSwitch}
     {inputGeneration}

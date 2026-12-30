@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Peak } from '../lib/types';
+  import type { BandBatchCheck, Peak } from '../lib/types';
 
   export let peaks: Peak[] = [];
+  export let hydrationBands: BandBatchCheck[] | undefined = undefined;
   export let showExport: boolean = true;
 
   type SortKey = 'center_cm1' | 'amplitude' | 'snr' | 'fwhm_cm1' | 'mineral_assignment';
@@ -92,11 +93,12 @@
               Assignment{sortIndicator('mineral_assignment')}
             </th>
             <th>Modality</th>
-            <th>Quality</th>
+            <th>{hydrationBands ? 'Fit quality / Batch' : 'Quality'}</th>
           </tr>
         </thead>
         <tbody>
           {#each sortedPeaks as peak}
+            {@const band = hydrationBands?.[peaks.indexOf(peak)]}
             <tr>
               <td class="mono">{peak.center_cm1?.toFixed(1) ?? '--'}</td>
               <td class="mono">{peak.fwhm_cm1?.toFixed(1) ?? '--'}</td>
@@ -123,6 +125,10 @@
                 {:else}
                   --
                 {/if}
+                {#if band}
+                  <span class="badge batch-decision" class:badge-info={band.kept} class:badge-warning={!band.kept}
+                        title={band.reasons.join('. ')}>{band.kept ? 'Would store' : 'Would reject'}</span>
+                {/if}
               </td>
             </tr>
           {/each}
@@ -133,6 +139,9 @@
 </div>
 
 <style>
+  .batch-decision.badge-info { color: #075985; }
+  .batch-decision.badge-warning { color: #92400e; }
+
   .peak-table-container {
     width: 100%;
   }

@@ -442,3 +442,73 @@ describe('MapMode — recovering results on terminal fit statuses (issue #6)', (
     expect(get(mapFitJob)?.status).toBe('complete');
   });
 });
+
+it('keeps hydration coverage and weak bands through classification and reset', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Hydration'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  for (const [i, status] of ['not_assessed', 'not_measured', 'below_threshold'].entries()) {
+    const frame = pointFrame(i, 8, i + 1);
+    frame.results.hydration = {
+      status, screened: i !== 1,
+      peaks: i === 2 ? [{ center_cm1: 3400, assignment: 'OH_stretch', snr: 2.5 }] : [],
+      reason: i === 0 ? 'Rising baseline' : undefined,
+    };
+    wsMock.handlers!.onPointFitted(frame);
+  }
+  function check() {
+    const values = get(mapLayers).find(l => l.domain === 'hydration' && l.class_id === null)?.values;
+    expect(values?.map(v => v.status)).toEqual(['not_assessed', 'not_measured', 'below_threshold']);
+    expect(values?.[0].hydration?.reason).toBe('Rising baseline');
+    expect(values?.[2].hydration?.peaks[0].snr).toBe(2.5);
+    expect(screen.getByText(/not screened for cosmic rays at 1 of 3/)).toBeVisible();
+  }
+  await waitFor(check);
+  await fireEvent.click(screen.getByText('Classification'));
+  const row = screen.getByRole('row', { name: /olivine/ });
+  await fireEvent.input(within(row).getAllByRole('spinbutton')[0], { target: { value: '830' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  check();
+  await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+  check();
+});
+
+it('starts a new live map without replaying a prior point from its classification cache', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Hydration'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  const first = wsMock.handlers!;
+  for (const i of [0, 1, 2]) {
+    const frame = pointFrame(i, 8, i + 1);
+    frame.results.hydration = { status: 'not_measured', screened: true, peaks: [], reason: 'Too few channels' };
+    first.onPointFitted(frame);
+  }
+  first.onComplete({ type: 'job_complete', seq: 4, summary: { total_points: 3, detections: {}, elapsed_s: 1 } });
+  await screen.findByText(/Not assessed or not measured/);
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBe(first));
+  const second = wsMock.handlers!;
+  const next = pointFrame(0, 18, 1);
+  next.results.hydration = {
+    status: 'measured', peaks: [{ center_cm1: 3470, assignment: 'OH_stretch', snr: 11 }], screened: true,
+  };
+  second.onPointFitted(next);
+  await fireEvent.click(screen.getByText('Classification'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  const values = get(mapLayers).find(l => l.domain === 'hydration' && l.class_id === null)?.values;
+  expect(values?.map(v => v.status)).toEqual(['measured', 'missing', 'missing']);
+  expect(screen.queryByText(/Not assessed or not measured/)).toBeNull();
+});
+
+it('keeps a mineral result off unrelated class layers', async () => {
+  const handlers = await startFit();
+  handlers.onPointFitted(pointFrame(0, 17, 1));
+  await waitFor(() => expect(hiCarbValues()[0].value).toBe(17));
+  const unrelated = get(mapLayers).find(l => l.domain === 'minerals' && l.class_id === 'olivine');
+  expect(unrelated?.values[0].status).toBe('missing');
+  expect(unrelated?.values[0].value).toBeNull();
+});

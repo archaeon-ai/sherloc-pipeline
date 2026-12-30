@@ -123,7 +123,7 @@ export function buildFitParams(
 
 export function interactiveFitRequest(
   fitting: Required<FitParams>, wavenumber: number[], wavelength: number[] | null,
-  intensity: number[], unbaselined: number[] | null,
+  intensity: number[], unbaselined: number[] | null, masked: number[] | null = null,
 ): FitRequest {
   // The baseline step has already supplied intensity. Only hydration
   // needs its earlier input to assess the rising-baseline rule.
@@ -131,6 +131,7 @@ export function interactiveFitRequest(
     wavenumber: fitting.domain === 'fluorescence' && wavelength ? wavelength : wavenumber,
     intensity,
     ...(fitting.domain === 'hydration' && unbaselined ? { unbaselined_intensity: unbaselined } : {}),
+    ...(fitting.domain === 'hydration' && masked != null ? { hydration_masked_positions: masked } : {}),
     params: { baseline: undefined, fitting },
   };
 }

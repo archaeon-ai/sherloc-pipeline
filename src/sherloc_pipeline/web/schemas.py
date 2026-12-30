@@ -278,6 +278,9 @@ class PointSpectrumResponse(BaseModel):
     channel_indices: List[int] = Field(default_factory=list)
     intensity: List[float]
     n_channels: int
+    # R1 hydration rows on the served axis. A missing row and an empty row differ.
+    hydration_masked_positions: Optional[List[int]] = None
+    hydration_not_measured_positions: Optional[List[int]] = None
     photodiode_mean: Optional[float] = None
     provenance: ProvenanceInfo
     despike_applied: bool = False
@@ -685,8 +688,10 @@ class MapJobStatusResponse(BaseModel):
 class MapJobFitDomainDTO(BaseModel):
     """One domain's fit outcome for a single point, as streamed."""
 
-    status: str  # "measured" | "below_threshold" | "missing"
+    status: str  # measured, below_threshold, missing, not_assessed or not_measured
     peaks: List[Dict[str, Any]] = Field(default_factory=list)
+    reason: Optional[str] = Field(default=None, exclude_if=lambda v: v is None)
+    screened: Optional[bool] = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class MapJobFitPointDTO(BaseModel):

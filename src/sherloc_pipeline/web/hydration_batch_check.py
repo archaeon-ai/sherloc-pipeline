@@ -13,10 +13,12 @@ The rules, in the batch's order:
    before any baseline subtraction; a flagged point is not assessed;
 2. the pre-fit gate: at least 10 channels in the hydration fit range, then a
    signal-to-noise ratio of at least ``hydration_prefit_min_snr``; a point
-   that fails either is not fitted;
+   that fails either is not fitted, and one where the optimizer fails is not
+   assessed;
 3. the point R2 gate (R2 at least ``hydration_r2_min``) and the store's R2 floor
    (R2 must exceed ``posthoc_filters.r2_min``);
 4. per band: the center range and the sharpness test of the batch worker,
+   the fitted channel count and conditional height for screened spectra,
    then the store's gates (``_PersistGate``: SNR at least ``store_min_snr``,
    FWHM at least ``reviewable_fwhm_min_cm1``, sharpness, center range).
 
@@ -33,6 +35,8 @@ from typing import Any, List, Optional, Sequence
 import numpy as np
 
 from sherloc_pipeline.core.fitting import hydration_noise, hydration_seed_signal
+from sherloc_pipeline.core.hydration import hydration_fit_failed
+from sherloc_pipeline.core.hydration_mask import BandCheck, HydrationMaskConfig, check_bands
 from sherloc_pipeline.core.mineral_id import classify_hydration_band
 from sherloc_pipeline.core.rising_baseline import RisingBaselineConfig, rising_baseline_stats
 from sherloc_pipeline.services.fitting import _PersistGate, store_snr_floor
@@ -108,6 +112,20 @@ def _rising_baseline(config: Any, x: np.ndarray, y_unbaselined: Optional[np.ndar
     return RisingBaselineCheckDTO(status="not_flagged", note="Not flagged: both parts of the rule must hold.", **values, **common)
 
 
+def _band_gates(check: BandCheck, cfg: HydrationMaskConfig) -> dict:
+    ratio = check.height_over_error
+    return {
+        "fitted_channels": BatchGateDTO(
+            name="fitted channels inside half width", value=check.channels_left,
+            threshold=cfg.band_channels_min, passes=check.measured,
+        ),
+        "height_over_error": BatchGateDTO(
+            name="height / standard error", value=ratio if np.isfinite(ratio) else None,
+            threshold=cfg.band_height_min, passes=ratio >= cfg.band_height_min,
+        ),
+    }
+
+
 def hydration_batch_check(
     config: Any,
     x: np.ndarray,
@@ -118,6 +136,7 @@ def hydration_batch_check(
     fit_range: Sequence[float],
     fwhm_bounds: Sequence[float],
     max_peaks: int,
+    use: Optional[np.ndarray] = None,
 ) -> HydrationBatchCheckDTO:
     """Apply the batch's hydration rules to one Workbench fit (see the module docstring)."""
     fit_cfg = _fitting_dict(config)
@@ -138,6 +157,17 @@ def hydration_batch_check(
     # 2. Pre-fit signal-to-noise gate, as the batch worker computes it on its fit input.
     # The worker first requires enough channels in the fit range; with fewer it does not fit.
     oh_mask = (x >= roi[0]) & (x <= roi[1])
+    screening_note = "O-H bands are not screened for cosmic rays."
+    checks = []
+    if use is not None:
+        mask_cfg = HydrationMaskConfig.from_config(config)
+        inside = (x >= fit_range[0]) & (x <= fit_range[1])
+        omitted = int((inside & ~use).sum())
+        n_live = int((inside & use).sum())
+        screening_note = f"O-H screened for cosmic rays. {omitted} {'channel' if omitted == 1 else 'channels'} excluded."
+        oh_mask &= use
+        if fit_result.peaks:
+            checks = check_bands(x, y_fit_input, use, fit_result.peaks, tuple(fit_range), mask_cfg)
     n_oh = int(np.count_nonzero(oh_mask))
     prefit_value: Optional[float] = None
     prefit_note = ""
@@ -149,7 +179,8 @@ def hydration_batch_check(
         prefit_pass = True
         y_bl = hydration_seed_signal(y_fit_input[oh_mask], _N_EDGE)
         window = fit_cfg.get("hydration_noise_window", (2000.0, 2100.0))
-        noise = hydration_noise(x, y_fit_input, window, x[oh_mask], y_bl)
+        xf, yf = (x, y_fit_input) if use is None else (x[use], y_fit_input[use])
+        noise = hydration_noise(xf, yf, window, x[oh_mask], y_bl)
         if noise > 0:
             prefit_value = float(np.max(y_bl)) / noise
             prefit_pass = prefit_value >= prefit_min
@@ -164,7 +195,6 @@ def hydration_batch_check(
     r2_gate = BatchGateDTO(name="fit R²", value=r2, threshold=r2_min, passes=r2 >= r2_min)
     r2_floor_gate = BatchGateDTO(name="fit R² storage floor", value=r2, threshold=r2_floor, comparison=">",
                                  passes=r2 > r2_floor)
-    r2_pass = r2_gate.passes and r2_floor_gate.passes
 
     # 4. Per band: the worker's center range and sharpness test, then the store's gates.
     gate = _PersistGate(
@@ -175,13 +205,27 @@ def hydration_batch_check(
         hydration_center_range=posthoc.get("hydration_center_range", [center_lo, center_hi]),
     )
     bands: List[BandBatchCheckDTO] = []
-    for p in fit_result.peaks:
+    # The batch tests coverage and height on every fit past its own R² minimum. The
+    # storage floor comes later and cannot turn a gap into an absence.
+    fit_passes = rb.status != "flagged" and prefit_pass and r2_gate.passes
+    point_passes = fit_passes and r2_floor_gate.passes
+    unmeasured = []
+    for index, p in enumerate(fit_result.peaks):
         reasons: List[str] = []
         center = p.m_cm1
         if center is None or center < center_lo or center > center_hi:
             reasons.append(f"center outside {_fmt(center_lo)}-{_fmt(center_hi)} cm-1")
         if not bool(getattr(p, "pass_sharpness", True)):
             reasons.append("fails the sharpness test (narrow like a cosmic-ray spike)")
+        gates = {}
+        if checks:
+            check = checks[index]
+            gates = _band_gates(check, mask_cfg)
+            if not reasons and fit_passes and not check.measured:
+                reasons.append("O-H not measured (too few fitted channels)")
+                unmeasured.append(f"{center:.1f}")
+            elif not reasons and fit_passes and not check.kept:
+                reasons.append(f"Height is less than {mask_cfg.band_height_min:g} times its standard error.")
         if p.snr is None or p.snr < gate.min_snr:
             reasons.append(f"SNR below the storage floor {_fmt(gate.min_snr)}")
         if p.fwhm is None or p.fwhm < gate.fwhm_min:
@@ -190,21 +234,41 @@ def hydration_batch_check(
             row = {"center_cm1": center, "fwhm_cm1": p.fwhm}
             if gate.assignment_if_kept(row) is None:
                 reasons.append("outside the store's hydration center range")
-        bands.append(BandBatchCheckDTO(center_cm1=center, kept=not reasons and rb.status != "flagged" and prefit_pass and r2_pass, reasons=reasons))
+        bands.append(BandBatchCheckDTO(
+            center_cm1=center, kept=not reasons and point_passes,
+            reasons=reasons, **gates,
+        ))
 
     n_kept = sum(b.kept for b in bands)
     if rb.status == "flagged":
         outcome, summary = "not_assessed", (
             "The batch would not assess hydration at this point: its baseline rises steeply below "
             f"{_fmt(_rb_range_hi(config))} cm-1 (rising-baseline rule), so it stores no hydration band here.")
+    elif use is not None and n_oh < _MIN_HYDRATION_CHANNELS:
+        outcome, summary = "not_measured", (
+            f"O-H not measured over {_fmt(roi[0])}–{_fmt(roi[1])} cm⁻¹. "
+            f"The batch needs {_MIN_HYDRATION_CHANNELS} channels and has {n_oh}."
+        )
+    elif use is not None and n_live < _MIN_HYDRATION_CHANNELS:
+        outcome, summary = "not_measured", (
+            f"O-H not measured over {_fmt(fit_range[0])}–{_fmt(fit_range[1])} cm⁻¹. "
+            f"The selected fit needs {_MIN_HYDRATION_CHANNELS} channels and has {n_live}."
+        )
     elif not prefit_pass:
         reason = prefit_note if prefit_value is None else (
             f"the pre-fit signal-to-noise ratio {prefit_value:.2f} is below {_fmt(prefit_min)}")
         outcome, summary = "not_fitted", f"The batch would not fit hydration at this point: {reason}."
+    elif hydration_fit_failed(fit_result):
+        outcome, summary = "not_assessed", "O-H not assessed. O-H fit failed."
     elif not r2_gate.passes:
         outcome, summary = "no_band", (
             f"The batch would store no hydration band from this fit: R² {r2:.3f} is below the batch's "
             f"minimum {_fmt(r2_min)}.")
+    elif unmeasured:
+        outcome = "stored" if n_kept else "not_measured"
+        summary = f"O-H not measured at {', '.join(unmeasured)} cm⁻¹. Too few fitted channels."
+        if n_kept:
+            summary += f" The batch would store {n_kept} of {len(bands)} bands."
     elif not r2_floor_gate.passes:
         outcome, summary = "no_band", (
             f"The batch would store no hydration band from this fit: R² {r2:.3f} does not exceed the "
@@ -232,7 +296,10 @@ def hydration_batch_check(
     return HydrationBatchCheckDTO(
         outcome=outcome, summary=summary, rising_baseline=rb, prefit_snr=prefit, r2=r2_gate,
         r2_storage_floor=r2_floor_gate,
-        bands=bands, setting_differences=differences, input_note=input_note, store_note=STORE_NOTE,
+        bands=bands, setting_differences=differences, input_note=input_note, screening_note=screening_note,
+        store_note=STORE_NOTE if use is None else (
+            "The stored measurement covers the batch input. A band without enough fitted channels is unmeasured."
+        ),
     )
 
 

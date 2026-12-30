@@ -130,6 +130,12 @@ def _run_r1_cr_masks(metadata: Dict[str, Any]) -> Optional[Dict[int, List[int]]]
     return {int(point): [int(c) for c in regions["R1"]] for point, regions in masks.items()}
 
 
+def _run_hydration_masks(metadata: Dict[str, Any]) -> Optional[Dict[int, List[int]]]:
+    """The channels this run's hydration fit leaves out, ``{point: channels}``, or None when no mask was made."""
+    mask = ((metadata.get("preprocessing") or {}).get("despike") or {}).get("hydration_mask")
+    return {int(p): regions["R1"] for p, regions in mask["masks"].items()} if mask else None
+
+
 class PipelineService:
     """Service that orchestrates the SHERLOC full pipeline workflow."""
 
@@ -416,6 +422,7 @@ class PipelineService:
                     data_dir=resolved_data_dir,
                     results_dir=resolved_results_dir,
                     verbose=False,
+                    hydration_masks=_run_hydration_masks(metadata),
                 )
             except Exception as exc:
                 stage_warnings.append(str(exc))
@@ -474,6 +481,24 @@ class PipelineService:
                             f"{cr_mask_metadata.get('masks_inserted', 0)} masks "
                             f"({cr_mask_metadata.get('regions_skipped', 0)} skipped)[/green]"
                         )
+                        # A hydration write can fail after the machine masks have
+                        # committed. Fluorescence still needs those despiked inputs.
+                        try:
+                            for extra in (
+                                despike_metadata.get("hydration_mask"),
+                                (fitting_metadata.get("hydration") or {}).get("not_measured"),
+                            ):
+                                if extra:
+                                    cr_service.persist_masks(
+                                        sol=sol, target=target, scan=scan,
+                                        despike_metadata=extra, database_path=db_path,
+                                    )
+                        except Exception as exc:
+                            warning = f"Hydration mask persistence failed: {exc}"
+                            self.logger.warning(warning)
+                            warnings.append(warning)
+                            stage_warnings.append(warning)
+                            stage_extra["hydration_mask_error"] = str(exc)
                 metadata["cr_masks"] = cr_mask_metadata
             else:
                 self.logger.debug(

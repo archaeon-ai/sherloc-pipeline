@@ -209,3 +209,21 @@ it('shows the outcome of a fit only beside the settings it was made with', async
   }
   expect(screen.getByRole('table', { name:'Fit values' })).toBeVisible();
 });
+
+it('shows the unscreened note for a comparison hydration fit', async () => {
+  await seed();
+  resolve.mockImplementationOnce(async request => {
+    const row = result(request);
+    row.fit!.hydration_batch_check = {
+      screening_note: 'O-H bands are not screened for cosmic rays.',
+    } as FitResponse['hydration_batch_check'];
+    return row;
+  });
+  render(Compare);
+  await fireEvent.click(button('Process'));
+  await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'hydration' } });
+  await fireEvent.click(button('Fit Spectrum'));
+  expect(await screen.findByText(/not screened for cosmic rays/)).toBeVisible();
+  await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'minerals' } });
+  expect(screen.queryByText(/not screened for cosmic rays/)).toBeNull();
+});

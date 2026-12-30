@@ -13,6 +13,7 @@ from sherloc_pipeline.core.coordinates import (
     CoordinatesUnavailableError,
     resolve_display_coordinates,
 )
+from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
 from sherloc_pipeline.database.models import (
     CosmicRayMaskORM,
     FittedPeakORM,
@@ -101,7 +102,7 @@ def _count_ml_masks(session: Session, scan_id: str) -> int:
             session.query(func.count(CosmicRayMaskORM.id))
             .join(SpectrumORM, CosmicRayMaskORM.spectrum_id == SpectrumORM.id)
             .join(ScanPointORM, SpectrumORM.scan_point_id == ScanPointORM.id)
-            .filter(ScanPointORM.scan_id == scan_id)
+            .filter(ScanPointORM.scan_id == scan_id, CosmicRayMaskORM.method.notin_(HYDRATION_METHODS))
             .scalar()
         ) or 0
     except (OperationalError, DatabaseError) as exc:

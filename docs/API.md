@@ -660,8 +660,9 @@ These two `ml`-only fields describe the **same** replaced channels in
 ### Scan-detail ML availability — `ml_mask_count`
 
 `GET /api/scans/{scan_id}` carries an additive field `ml_mask_count`
-(`int`): the count of `cosmic_ray_masks` rows stored for the scan. The
-frontend gates the despike selector's **ML** option on `ml_mask_count > 0`.
+(`int`). This counts despike rows in `cosmic_ray_masks` for the scan.
+The two O-H methods are excluded from this count and from all default
+despike reads. The frontend gates the despike selector's **ML** option on `ml_mask_count > 0`.
 It is `0` for a mask-less scan, and `0` (never a 500) against a pre-migration
 database with no `cosmic_ray_masks` table — mirroring the tolerance of the
 stored-mask read path.
@@ -720,21 +721,55 @@ Martian Spectral Component, *Appl. Spectrosc.* 79(6), 904–918,
 
 ---
 
-## Web HTTP API — Workbench hydration fit: the batch's rules
+## Web HTTP API — Hydration screening
 
-`POST /api/process/fit` with `params.fitting.domain = "hydration"` returns the fit as before and
-adds `hydration_batch_check`: what the batch's hydration rules would do with this fit. The fit is
-not changed by it; every band the fit found is still returned.
+### Point spectrum
+
+`GET /api/spectra/{scan_id}/point/{idx}` includes two optional lists for
+dark-subtracted R1 and for the R1 part of R123, independent of the
+despike selector. Each number is a **zero-based position in the returned
+arrays**. Use `channel_indices[position]` for the absolute detector channel
+or `wavenumber[position]` for its shift.
+
+| Field | Meaning |
+|---|---|
+| `hydration_masked_positions` | Channels to exclude from the O-H fit |
+| `hydration_not_measured_positions` | Stored intervals where too few fitted channels remained |
+
+A null or absent field means no such row is available. An empty list
+means the row exists with no channels flagged. The second list can be
+absent on a rising baseline or after a failed fit. It describes the stored fit and does not
+select channels for a new fit. Average and subset responses carry neither
+list. ML replacement positions remain in `masked_positions`.
+
+### Workbench hydration fit and batch rules
+
+With `params.fitting.domain = "hydration"`, pass the point's
+`hydration_masked_positions` unchanged in the body of
+`POST /api/process/fit`, including an empty list. Supply distinct,
+increasing integer positions in bounds (otherwise HTTP 422) and inside
+the configured screening window (otherwise HTTP 400 with screening
+enabled). Other domains ignore the mask. Omit the field for averages
+and spectra without screening. A missing or null field, or disabled
+screening, preserves the unscreened calculation.
+
+The fit excludes masked samples from the optimization and the R² score.
+The fitted line and model still span gaps on the displayed axis. A
+residual at an excluded position is for display only. Each returned
+peak stays in the list even if the batch would refuse it. A live fit
+can differ from the stored fit because the user chooses the input and
+settings. The Workbench shows the batch decision separately from the
+quality of the displayed fit.
 
 The hydration fit models Gaussians plus a straight line over the fit range. `baseline` carries that
 line, and `corrected` is the posted row minus it. `residual` and `r_squared` describe the line plus
-the bands returned in `peaks`: a component the fit dropped (below `fitting.min_amp` or the display
-signal-to-noise `fitting.min_display_snr`, or merged into a neighbor) is not in the model. With no
+the bands returned in `peaks`. The model omits components merged into a neighbor
+or below the amplitude or display SNR floor (`fitting.min_display_snr`). With no
 band returned, `r_squared` is null. Each band's `fit_quality` is the same `r_squared`, and its
 `quality` is judged on it. The fit's own R² over all its components, which the batch's gates use, is
 `hydration_batch_check.r2.value`.
 
-The rules, in the batch's order:
+The batch evaluates the following rules in order.
 
 1. **Rising-baseline rule** (`rising_baseline`: `status` flagged / not_flagged / not_computed / off,
    `rise_rel`, `rise_noise`, `b_lowA`, and the two limits). It reads the row before any baseline
@@ -750,10 +785,46 @@ The rules, in the batch's order:
    not store: center outside `fitting.hydration_center_range`, the sharpness test, SNR below
    `fitting.store_min_snr`, FWHM below `fitting.reviewable_fwhm_min_cm1`.
 
-`outcome` is `not_assessed`, `not_fitted`, `no_band` or `stored`, with a one-line `summary`.
+For a screened fit, each entry in `hydration_batch_check.bands` also
+reports `fitted_channels` and `height_over_error`. Both are gate objects
+with `name`, `value`, `threshold`, `comparison`, `passes` and `note`.
+The defaults require at least three samples inside the half width and
+a height of at least four standard errors. The gates are null on an
+unscreened fit. `hydration_batch_check.screening_note` states whether
+the fit used a mask.
+
+`outcome` is `not_assessed`, `not_fitted`, `not_measured`, `no_band` or
+`stored`. A rising baseline or a failed optimization gives `not_assessed`. A channel shortage gives `not_measured` and the affected
+wavenumbers in `summary`, also when R² is below the storage floor. The pre-fit gate evaluates the configured batch
+window. A narrower screened fit also needs ten remaining channels in
+the selected window. When another band survives, the outcome is
+`stored` and the summary still gives the unmeasured center.
 `setting_differences` lists the fit settings (range, FWHM bounds, max peaks) that differ from the
 batch's. The outcome is for the posted row and settings: the batch fits the photodiode-normalized,
 ML-despiked row with no other background or baseline step.
+
+### Live map
+
+`POST /api/map/fit` streams each point on `/ws/map/{job_id}`. The retained
+points at `GET /api/map/jobs/{job_id}/results` carry the same
+`results.hydration` object. A live map fit does not write batch results.
+It uses the stored ML mask for replacement when available, then fits
+before baseline subtraction. Without an ML mask it uses the normalized
+signal directly. Only the separate O-H mask enables the two band tests.
+
+| `status` | Interpretation |
+|---|---|
+| `measured` | At least one stored-strength band reaches SNR 3 |
+| `below_threshold` | A nonempty `peaks` list gives weaker retained bands. An empty list means no band passed. |
+| `not_assessed` | The point could not be assessed: its baseline rises, or the fit failed (`reason`) |
+| `not_measured` | Too few channels remained for the fit window or a candidate, with no other retained band |
+
+The optional boolean `screened` indicates whether the O-H mask was used.
+False means no O-H cosmic-ray screening. The optional `reason` describes
+gaps and also reports any unmeasured band beside a retained band.
+The live map draws an amber cross for points not assessed or not
+measured. Select a point to see the reason and the list of bands,
+including those below the display threshold.
 
 ## Web HTTP API — Stored bands at one point
 
@@ -761,14 +832,19 @@ ML-despiked row with no other background or baseline step.
 the stored `fitted_peaks` rows of the Raman domains at one point: center, amplitude, FWHM, area,
 SNR, fit R², assignment, `kept_by`, `aicc_gain`, `step_p`, `fwhm_at_cap`, `cr_mask_review`, and
 `shown` (false for a row below the display threshold `fitting.min_snr`). Without `domain`, all three
-domains are returned. `assessment_recorded` is false: the database has no per-point record of
-whether a domain was assessed, so a point the batch did not assess and a point where it found no
-band both return no rows. The rising-baseline flag is written to `R1_hydration_summary.csv` only.
+domains are returned. This endpoint still reports `assessment_recorded` as false.
+An empty list alone cannot distinguish a point the batch did not assess from
+one where it found no band. Consult the point spectrum's O-H coverage fields
+and the rising-baseline flag in `R1_hydration_summary.csv`.
 On a database held at a revision before those columns were added (the public tier may run at
 `b7e4f3a9c1d2`), the route selects only the columns the table has; `unavailable_fields` lists the
 missing ones, which are null in every band. At the current head it is empty.
 
 ## Web HTTP API — Compare spectra
+
+Compare fits do not send a hydration mask. The hydration check's
+`screening_note` says that O-H bands are unscreened. Reopening a
+comparison rereads the spectra without restoring its fits.
 
 Compare is read-only and disabled by default. An authorized configuration reports
 `capabilities.comparison` only when enabled. Scan access and selection use the same

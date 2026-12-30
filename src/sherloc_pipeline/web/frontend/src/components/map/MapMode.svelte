@@ -4,6 +4,8 @@
   import { comparisonHref, mapSelection } from '../../lib/compareLink';
   import { accessMode, navigate, comparisonEnabled, comparisonLaunch } from '../../lib/stores';
   import MapCanvas from './MapCanvas.svelte';
+  import HydrationDetails from './HydrationDetails.svelte';
+  import { hydrationValue } from '../../lib/mapHydration';
   import FitControls from './FitControls.svelte';
   import MapControls from './MapControls.svelte';
   import MapProgressPanel from './MapProgressPanel.svelte';
@@ -486,8 +488,6 @@
     // Build point index map
     pointIndexMap = new Map(pointSet.points.map((p, i) => [p.index, i]));
 
-    // Reset caches
-    fittedResultsCache = [];
     pendingBuffer = [];
     flushScheduled = false;
 
@@ -560,7 +560,7 @@
     msg: WSPointFitted,
     rules: ClassificationRule[],
   ): WSPointFitted {
-    const newResults: Record<string, { status: string; peaks: typeof msg.results[string]['peaks'] }> = {};
+    const newResults: WSPointFitted['results'] = {};
 
     for (const [domain, domainResult] of Object.entries(msg.results)) {
       const domainRules = rules.filter((r) => r.domain === domain);
@@ -587,7 +587,9 @@
       else if (subThreshold.length > 0) status = 'below_threshold';
       else status = 'missing';
 
-      newResults[domain] = { status, peaks: newPeaks };
+      // Keep the distinction between weak bands, no band, and missing coverage.
+      if (domain === 'hydration' && domainResult.status !== 'measured') status = domainResult.status;
+      newResults[domain] = { ...domainResult, status, peaks: newPeaks };
     }
 
     return { ...msg, results: newResults };
@@ -640,7 +642,9 @@
           const arrayIndex = pointIndexMap.get(msg.point_index);
           if (arrayIndex === undefined) continue;
 
-          if (layer.class_id === null) {
+          if (layer.domain === 'hydration') {
+            values[arrayIndex] = hydrationValue(domainResult, layer.class_id);
+          } else if (layer.class_id === null) {
             // Domain "all" layer: best SNR among identified peaks
             const identifiedPeaks = domainResult.peaks.filter(
               (p) => p.assignment !== 'unidentified',
@@ -986,7 +990,9 @@
         throw err;
       }
 
-      // Initialize layers for live fitting BEFORE WS connects
+      // Only a new fit clears point results. A profile reset needs them
+      // to restore the original bands and their measurement status.
+      fittedResultsCache = [];
       ensureFittingLayers(domains);
 
       mapFitJob.set({
@@ -1219,6 +1225,8 @@
           {/if}
         </div>
       </div>
+
+      <HydrationDetails {layers} points={pointSet?.points ?? []} selected={spectrumPointIndex} />
 
       <!-- Display controls -->
       <div class="sidebar-card">

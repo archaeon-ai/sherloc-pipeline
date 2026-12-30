@@ -165,6 +165,9 @@ export interface SpectrumResponse {
   n_channels: number;
   photodiode_mean?: number;
   provenance: SpectrumProvenance;
+  // Zero-based positions in this point's arrays. An empty mask still means screened.
+  hydration_masked_positions?: number[] | null;
+  hydration_not_measured_positions?: number[] | null;
   // Despike provenance (spec §4.6; method selector issue #6).
   // All optional + defaulted server-side, so legacy clients are unaffected.
   // Present meaningfully when the request carried `despike_method=ml` (or the
@@ -259,6 +262,7 @@ export interface FitRequest {
   params?: ProcessingParams;
   // Hydration: the fit input before the Workbench baseline step (rising-baseline rule).
   unbaselined_intensity?: number[];
+  hydration_masked_positions?: number[];
 }
 
 // What the batch's hydration rules would do with a Workbench fit (the fit is unchanged).
@@ -286,10 +290,13 @@ export interface BandBatchCheck {
   center_cm1: number | null;
   kept: boolean;
   reasons: string[];
+  fitted_channels?: BatchGate | null;
+  height_over_error?: BatchGate | null;
 }
 
 export interface HydrationBatchCheck {
-  outcome: 'not_assessed' | 'not_fitted' | 'no_band' | 'stored';
+  outcome: 'not_assessed' | 'not_fitted' | 'not_measured' | 'no_band' | 'stored';
+  screening_note?: string | null;
   summary: string;
   rising_baseline: RisingBaselineCheck;
   prefit_snr: BatchGate;
@@ -675,6 +682,8 @@ export interface ProcessingArtifacts {
   backgroundScaled?: number[];
   fitCurve?: number[];
   peaks?: Peak[];
+  // The batch rules applied to this fit. Undo and Reset restore it with the fit.
+  hydrationCheck?: HydrationBatchCheck | null;
   residual?: number[];
   // Null when a hydration fit keeps no band.
   rSquared?: number | null;

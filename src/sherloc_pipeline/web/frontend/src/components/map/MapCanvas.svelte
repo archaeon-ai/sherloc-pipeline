@@ -8,6 +8,7 @@
     DisplayMode,
     DisplayPoint,
   } from '../../lib/types/map';
+  import { drawHydrationGaps, hasMapValues } from '../../lib/mapHydration';
   import { BaseImageRenderer } from '../../lib/renderers/BaseImageRenderer';
   import { DataLayerRenderer } from '../../lib/renderers/DataLayerRenderer';
   import { OverlayRenderer } from '../../lib/renderers/OverlayRenderer';
@@ -434,8 +435,10 @@
     // Build overlay options
     const options: OverlayOptions = {};
 
-    // Color scale from first visible layer
     const visibleLayers = getVisibleLayers();
+    if (activePointSet) drawHydrationGaps(ctxUI, visibleLayers, activePointSet.points, transform, overlayOpacity);
+
+    // Color scale from first visible layer
     if (visibleLayers.length > 0 && displayMode.type !== 'rgb_mix') {
       const layer = visibleLayers[0];
       options.colorScale = {
@@ -523,8 +526,7 @@
     // Helper: find the domain-level "all" layer (class_id=null) with loaded values
     function domainAllLayer(domain: string): ScalarLayer | undefined {
       return layers.find(
-        (l) => l.domain === domain && l.class_id === null && l.values.length > 0
-          && l.values.some(v => v.status === 'measured' && v.value !== null),
+        (l) => l.domain === domain && l.class_id === null && hasMapValues(l),
       );
     }
 

@@ -26,11 +26,14 @@ Usage:
 """
 
 import logging
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from uuid import UUID
 
 from rich.console import Console
+
+from sherloc_pipeline.core.hydration_mask import HYDRATION_METHODS
 
 from .base import ServiceResult
 from .errors import CRMaskError, enrich
@@ -70,7 +73,13 @@ class CRMaskService:
         fresh rows (idempotent re-run; the (spectrum_id, method) unique
         constraint is never violated). Every (point, region) entry is
         persisted — including empty masks — so the stored set reconstructs
-        the in-run mask set exactly.
+        the in-run mask set exactly. A hydration entry of None removes a
+        previous row when the point was not assessed.
+
+        A hydration run replaces its method's rows over the whole scan, as
+        the fit replaces the scan's O-H peaks: rows at points the run left
+        out go in the same transaction. A machine method replaces only the
+        entries it carries.
 
         Args:
             sol: Sol number (e.g., "0921")
@@ -154,22 +163,23 @@ class CRMaskService:
                 masks_inserted = 0
                 regions_skipped = 0
 
+                if method in HYDRATION_METHODS:
+                    parents = (
+                        session.query(SpectrumORM.id)
+                        .join(ScanPointORM, SpectrumORM.scan_point_id == ScanPointORM.id)
+                        .filter(ScanPointORM.scan_id == scan_orm.id)
+                    )
+                    session.query(CosmicRayMaskORM).filter(
+                        CosmicRayMaskORM.method == method, CosmicRayMaskORM.spectrum_id.in_(parents),
+                    ).delete(synchronize_session=False)
+
                 for point_key, region_masks in masks_by_point.items():
                     point_index = int(point_key)
                     scan_point = point_by_index.get(point_index)
                     for region, channels in region_masks.items():
                         spectrum = None
                         if scan_point is not None:
-                            spectrum = (
-                                session.query(SpectrumORM)
-                                .filter_by(
-                                    scan_point_id=scan_point.id,
-                                    region=region,
-                                    spectrum_type=PARENT_SPECTRUM_TYPE,
-                                )
-                                .order_by(SpectrumORM.created_at)
-                                .first()
-                            )
+                            spectrum = self.mask_parent(session, scan_point.id, region)
                         if spectrum is None:
                             # Persistence follows parent-row existence:
                             # skip with a debug log; the
@@ -182,6 +192,23 @@ class CRMaskService:
                             )
                             regions_skipped += 1
                             continue
+
+                        existing = session.query(CosmicRayMaskORM).filter_by(
+                            spectrum_id=spectrum.id, method=method
+                        )
+                        if channels is None and method in HYDRATION_METHODS:
+                            existing.delete()
+                            continue
+
+                        # An int() conversion would silently turn fractional
+                        # indices and booleans into a different channel.
+                        if method in HYDRATION_METHODS and any(
+                            not isinstance(c, Integral) or isinstance(c, bool) for c in channels
+                        ):
+                            raise CRMaskError(
+                                f"Invalid mask for point {point_index} region {region}: expected integer channels",
+                                exit_code=1, context={"point": point_index, "region": region},
+                            )
 
                         # The pydantic domain model is the write-boundary
                         # contract: channel range/ordering and n_flagged
@@ -206,11 +233,9 @@ class CRMaskService:
                                 },
                             )
 
-                        # Idempotent re-run: replace this (spectrum, method)
-                        session.query(CosmicRayMaskORM).filter_by(
-                            spectrum_id=spectrum.id, method=method
-                        ).delete()
-                        session.add(CosmicRayMaskORM.from_pydantic(mask_model))
+                        replacement = CosmicRayMaskORM.from_pydantic(mask_model)
+                        existing.delete()
+                        session.add(replacement)
                         masks_inserted += 1
 
                 metadata = {
@@ -245,6 +270,37 @@ class CRMaskService:
             raise enrich(error, sol=sol, target=target, scan=scan)
 
     @staticmethod
+    def mask_parent(session, scan_point_id: str, region: str, spectrum_type: str = PARENT_SPECTRUM_TYPE):
+        """The spectrum row that carries a point's masks: the earliest. Every reader that
+        must meet the stored masks at a point with several rows asks here."""
+        from sherloc_pipeline.database.models import SpectrumORM
+
+        return (
+            session.query(SpectrumORM)
+            .filter_by(scan_point_id=scan_point_id, region=region, spectrum_type=spectrum_type)
+            .order_by(SpectrumORM.created_at)
+            .first()
+        )
+
+    @staticmethod
+    def clear_hydration_rows(session, scan_point_ids: Iterable[str]) -> None:
+        """Retire prior O-H screening in the same transaction as an unscreened fit."""
+        from sqlalchemy import inspect
+
+        from sherloc_pipeline.database.models import CosmicRayMaskORM, SpectrumORM
+
+        if not inspect(session.connection()).has_table(CosmicRayMaskORM.__tablename__):
+            return
+        parents = session.query(SpectrumORM.id).filter(
+            SpectrumORM.scan_point_id.in_(scan_point_ids),
+            SpectrumORM.spectrum_type == PARENT_SPECTRUM_TYPE,
+            SpectrumORM.region == "R1",
+        )
+        session.query(CosmicRayMaskORM).filter(
+            CosmicRayMaskORM.spectrum_id.in_(parents), CosmicRayMaskORM.method.in_(HYDRATION_METHODS),
+        ).delete(synchronize_session=False)
+
+    @staticmethod
     def get_masks_for_scan(
         sol: str,
         target: str,
@@ -269,7 +325,8 @@ class CRMaskService:
             scan: Scan name (e.g., "detail_1").
             database_path: Path to the phase.db SQLite database.
             method: Optional method filter; None returns the newest stored
-                record per (point, region) across methods.
+                despike mask per (point, region). Hydration rows
+                (``HYDRATION_METHODS``) come only when asked by name.
 
         Returns:
             ``{region: {point_index: sorted channel indices}}`` for every
@@ -319,6 +376,8 @@ class CRMaskService:
                 )
                 if method is not None:
                     query = query.filter(CosmicRayMaskORM.method == method)
+                else:
+                    query = query.filter(CosmicRayMaskORM.method.notin_(HYDRATION_METHODS))
                 # Newest record wins per (region, point) when several methods
                 # (or re-runs) are stored and no method filter is given.
                 query = query.order_by(CosmicRayMaskORM.created_at)
@@ -354,22 +413,28 @@ class CRMaskService:
             session: An open SQLAlchemy session.
             spectrum_ids: Spectrum row ids (string UUIDs).
             method: Optional method filter (e.g. ``ml_v1.3_tau_matched``);
-                None returns masks of every method.
+                None returns the masks of every despike method. Hydration
+                rows (``HYDRATION_METHODS``) come only when asked by name.
 
         Returns:
             ``{spectrum_id: [CosmicRayMask, ...]}`` (pydantic domain
             models); spectrum ids with no stored mask are absent.
         """
+        from sqlalchemy import inspect
+
         from sherloc_pipeline.database.models import CosmicRayMaskORM
 
         ids = list(spectrum_ids)
-        if not ids:
+        # Older stores can serve raw spectra without the optional mask table.
+        if not ids or not inspect(session.connection()).has_table(CosmicRayMaskORM.__tablename__):
             return {}
         query = session.query(CosmicRayMaskORM).filter(
             CosmicRayMaskORM.spectrum_id.in_(ids)
         )
         if method is not None:
             query = query.filter(CosmicRayMaskORM.method == method)
+        else:
+            query = query.filter(CosmicRayMaskORM.method.notin_(HYDRATION_METHODS))
 
         out: Dict[str, List[Any]] = {}
         for row in query.all():
