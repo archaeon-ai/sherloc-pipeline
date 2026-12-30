@@ -84,7 +84,10 @@ def test_scaled_model_and_signed_adjustment_precede_coverage_padding():
     assert rows[1]["offset"] == 10
     assert rows[0]["offset"] == pytest.approx(27.6)
     assert bounds == pytest.approx([6.2, 37])
-    assert warnings == ["Stacked spectra overlap or cross in the current range."]
+    assert warnings == [
+        "Horizontal range cropped",
+        "Stacked spectra overlap or cross in the current range.",
+    ]
     _, bounds, _, flat, _ = stack(curves, {**config, "mode": "overlay"})
     assert bounds == pytest.approx([-21.4, 9.4])
     assert [s["offset"] for s in flat] == [0, 0]

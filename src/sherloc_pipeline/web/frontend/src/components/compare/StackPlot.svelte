@@ -1,14 +1,17 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
   import type { Dash, Data, Layout, PlotMouseEvent, PlotRelayoutEvent } from 'plotly.js';
+  import { colorOf, formatTicks, styleOf } from '../../lib/compareFormat';
+  import PlotKey from './PlotKey.svelte';
   import NearestSamples from './NearestSamples.svelte';
-  import { formatValue, lineSample, median, palette, plotText, tickInterval, type Geometry } from '../../lib/compareDisplay';
+  import { formatValue, median, plotText, tickInterval, type Geometry } from '../../lib/compareDisplay';
   import type { Bounds, ComparisonRow } from '../../lib/compareTypes';
 
   export let rows: ComparisonRow[];
   export let geometry: Geometry;
   export let active: string;
   export let matching = false;
+  export let panelEditing = false;
   let query: number | undefined;
   let samples: NearestSamples | undefined;
   let frame: HTMLDivElement;
@@ -38,7 +41,7 @@
     const horizontal = (e.clientX - rect.left - area.left) / area.width;
     const vertical = (e.clientY - rect.top - area.top) / area.height;
     if (horizontal < 0 || horizontal > 1 || vertical < 0 || vertical > 1) return;
-    query = geometry.low + horizontal * (geometry.high - geometry.low);
+    query = geometry.low + (geometry.options.reverse_x ? 1-horizontal : horizontal) * (geometry.high - geometry.low);
   }
 
   function keyboard(e: KeyboardEvent) {
@@ -50,12 +53,17 @@
     if (e.key.startsWith('Arrow') && samples?.advance(active, direction)) return;
     const row = rows.find(r => r.request.row_id === active) ?? rows[0];
     const x = row.result.x.filter(v => geometry.low <= v && v <= geometry.high).sort((a,b) => a-b);
+    if (geometry.options.reverse_x) x.reverse();
     if (e.key === 'Home') query = x[0];
     else if (e.key === 'End') query = x.at(-1);
-    else if (direction === 1) query = x.find(v => v > (query ?? -Infinity)) ?? x.at(-1);
-    else query = x.reverse().find(v => v < (query ?? Infinity)) ?? x.at(-1);
+    else if (direction === 1) query = x.find(v => query == null || (geometry.options.reverse_x ? v < query : v > query)) ?? x.at(-1);
+    else query = x.reverse().find(v => query == null || (geometry.options.reverse_x ? v > query : v < query)) ?? x.at(-1);
   }
 
+  let marginNumbers = false;
+  $: position = geometry.options.legend_position ?? 'below';
+  $: implicit = !geometry.options.legend_content || geometry.options.legend_content === 'auto';
+  $: keyVisible = position !== 'off' && (rows.length <= 6 || !implicit || !marginNumbers || fitCount > 0);
   $: fitCount = rows.filter(r => r.result.fit_y).length;
 
   function relayout(event: PlotRelayoutEvent) {
@@ -98,7 +106,7 @@
     const offset = placement.offsets[index], scale = placement.scales[index];
     // Plotly also accepts SVG dash lengths. Its type declaration lists only
     // named patterns, whose gap proportions differ from the print strokes.
-    const pattern = lineSample(row.paletteSlot, placement.mode);
+    const style = styleOf(row,placement.mode);
     const x: number[] = [];
     const y: number[] = [];
     const intensity: number[] = [];
@@ -121,11 +129,11 @@
       visible: placement.absent.includes(index) ? 'legendonly' : true,
       legendgroup: row.request.row_id, legendrank: index * 2 + Number(model),
       type: 'scatter', mode: 'lines', x, y, connectgaps: false, customdata: intensity,
-      name: model ? fitName : rows.length > 6 ? String(index + 1) : plotText((rows.length >= 3 ? (index + 1) + '  ' : '') + result.label),
+      name: model ? fitName : rows.length > 6 ? String(index + 1) : plotText((rows.length >= 3 ? (index + 1) + '  ' : '') + placement.labels[index]),
       line: model ? {
-        color: '#1E293B', width: 1.55, dash: '4.5,2.7' as Dash, shape: 'linear', simplify: false,
+        color: '#1E293B', width: 1.5, dash: '4.5,2.7' as Dash, shape: 'linear', simplify: false,
       } : {
-        color: palette[row.paletteSlot % palette.length], width: 1.55, dash: pattern === 'none' ? 'solid' : pattern as Dash,
+        color: style.color, width: style.width, dash: style.dash === 'none' ? 'solid' : style.dash as Dash,
         shape: 'linear', simplify: false,
       },
       hoverinfo: 'none',
@@ -155,7 +163,7 @@
         });
         markers.push({
           x:m.position, y:top, text:'●', showarrow:false, xanchor:'center', yanchor:'middle',
-          font: { size:13, color:palette[series[i].paletteSlot % palette.length] },
+          font: { size:13, color:colorOf(series[i]) },
         });
       });
     }
@@ -167,7 +175,8 @@
     const drawId = ++generation;
     const { low, high, bottom, top, offsets, scales, absent } = placement;
     const overlay = placement.mode === 'overlay';
-    const numbered = series.length >= 3 && !overlay;
+    const { options } = placement;
+    const numbered = series.length >= 3 && !overlay && options.legend_position !== 'off';
     const showY = overlay && placement.comparable;
     const { shapes, markers } = preview ? previewShapes(series, placement) : { shapes: [], markers: [] };
     const annotations = !numbered ? [] : series.flatMap(({ result }, i) => absent.includes(i) ? [] : [{
@@ -176,10 +185,28 @@
       text: String(i + 1), showarrow: false,
     }]);
     // The external key already carries the numbers if two margins collide.
-    if (annotations.some((item,i) => annotations.slice(0,i).some(other =>
+    if (annotations.some(item => item.y < bottom || item.y > top) || annotations.some((item,i) => annotations.slice(0,i).some(other =>
       Math.abs(other.y - item.y) * ((size.height ?? 500) - 126) < 15 * (top-bottom)
     ))) annotations.length = 0;
-    const axis = { showgrid: false, zeroline: false, showline: true, linecolor: '#CBD5E1', fixedrange: true };
+    const axis = (dim:'x'|'y') => {
+      const horizontal = dim === 'x';
+      const controls = (horizontal ? options.x_axis : options.y_axis) ?? {};
+      const [start,end] = horizontal ? [low,high] : [bottom,top];
+      const tickStep = controls.interval ?? tickInterval(end-start);
+      const show = horizontal || showY;
+      return {
+        fixedrange: !horizontal || (panelEditing && !matching),
+        range: horizontal && options.reverse_x ? [end,start] : [start,end],
+        showgrid: options.grid === 'both' || options.grid === dim,
+        griddash: (options.grid_line === 'dotted' ? 'dot' : 'solid') as Dash,
+        gridcolor:'#CBD5E1', gridwidth:1, zeroline:false, showline:true, linecolor:'#CBD5E1',
+        showticklabels: controls.numbers ?? show,
+        ticks: (controls.ticks ?? show) ? 'outside' as const : '' as const, tickcolor:'#94A3B8',
+        ...(tickStep && formatTicks(start,end,tickStep)),
+        automargin: true, tickangle: 0,
+        title:{ text:plotText(horizontal ? placement.xLabel : placement.label), standoff:horizontal ? 15 : 20 },
+      };
+    };
     try {
       const groups = series.map((r, i) => [
         trace(r, i, placement),
@@ -188,19 +215,12 @@
       const traces = (overlay ? groups.reverse() : groups).flat();
       const graph = await plotly.react(host, traces, {
         font: { family: 'Inter, system-ui, sans-serif', color: '#1E293B', size: 12 },
-        ...size, shapes, annotations: [...annotations, ...markers], margin: { t: 26, b: series.length > 6 ? 72 : 100, l: 76, r: 54 },
-        dragmode: 'zoom',
-        xaxis: { ...axis, fixedrange: false, range: [low, high], ticks: 'outside', tickcolor: '#94A3B8',
-          tickmode: 'linear', tick0: 0, dtick: tickInterval(high - low),
-          title: { text: nm ? 'Wavelength (nm)' : 'Raman shift (cm⁻¹)', standoff: 15 } },
-        yaxis: { ...axis, range: [bottom, top], showticklabels: showY,
-          ticks: showY ? 'outside' : '', tickcolor: '#94A3B8', tickmode: 'linear',
-          tick0: 0, dtick: tickInterval(top - bottom),
-          title: { text: placement.label, standoff: 20 } },
-        showlegend: series.length <= 6, legend: { orientation: 'h', x: 0.5, xanchor: 'center', y: -0.15,
-          yanchor: 'top', itemclick: false, itemdoubleclick: false },
+        ...size, shapes, annotations: [...annotations, ...markers],
+        margin: { t: 30, b: placement.xLabel ? 62 : 40, l: (size.width ?? 500) < 480 ? 52 : 76, r: numbered ? 46 : 26 },
+        dragmode: 'zoom', xaxis: axis('x'), yaxis: axis('y'), showlegend:false,
       }, { responsive: true, displayModeBar: false, displaylogo: false, showTips: false });
       if (!live || drawId !== generation) return;
+      marginNumbers = !!annotations.length;
       area = plotBounds();
       if (!listening && graph?.on) {
         graph.on('plotly_relayout', relayout);
@@ -221,7 +241,6 @@
 
 {#if error}<p role="alert">{error}</p>{/if}
 {#if !geometry.common && !geometry.absent.length}<p role="status">No common coverage</p>{/if}
-{#if geometry.overlap}<p role="status">Stacked spectra overlap or cross in the current range.</p>{/if}
 {#each geometry.absent as i}<p role="status">{rows[i].result.label} · No samples in the current range</p>{/each}
 {#if matching && geometry.valid && geometry.match}
   <div class="info"><strong>Preview</strong>{geometry.match.interval.map(v => formatValue(v,8)).join('–')} {nm ? 'nm' : 'cm⁻¹'}</div>
@@ -230,8 +249,13 @@
   on:pointerdown={e => { if (e.target instanceof Node && host.contains(e.target)) { dragging = true; query = undefined; } }}
   on:pointerup={() => dragging = false} on:pointercancel={() => dragging = false}
   on:pointerleave={() => { dragging = false; if (!frame.contains(document.activeElement)) query = undefined; }}>
+  {#if keyVisible && position === 'above'}<PlotKey {rows} {geometry} />{/if}
+  <div class="plot-area" class:with-key={keyVisible && position === 'right'}>
   <div class="stack" class:fitted={fitCount > 0} bind:this={host} role="img"
     aria-label={(geometry.mode === 'stack' ? 'Stacked ' : 'Overlaid ') + (nm ? 'fluorescence spectra' : 'Raman spectra')}></div>
+    {#if keyVisible && position === 'right'}<PlotKey {rows} {geometry} />{/if}
+  </div>
+  {#if keyVisible && position === 'below'}<PlotKey {rows} {geometry} />{/if}
   {#if !matching && area}
     <div class="keyboard" role="slider" tabindex="0" aria-label="Nearest samples" on:keydown={keyboard}
       style:left={area.left+'px'} style:top={area.top+'px'} style:width={area.width+'px'} style:height={area.height+'px'}
@@ -244,11 +268,13 @@
 
 <style>
   .frame { position: relative; }
+  .plot-area { min-width: 0; }
+  .plot-area.with-key { display: grid; grid-template-columns: minmax(0,1fr) minmax(95px,24%); align-items: center; }
   .keyboard { pointer-events: none; position: absolute; }
   .keyboard:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
   .info { display: flex; gap: 12px; font-size: 0.88rem; padding: 12px 18px 0; color: #475569; }
   .info strong { color: #1d4ed8; }
   p { color: #92400e; padding: 8px 16px; }
-  .stack.fitted { height: clamp(390px, calc(100vh - 429px), 660px); }
-  .stack { height: clamp(410px, calc(100vh - 236px), 875px); min-width: 0; }
+  .stack.fitted { height: clamp(390px, calc(100vh - 479px), 660px); }
+  .stack { height: clamp(410px, calc(100vh - 276px), 875px); min-width: 0; }
 </style>

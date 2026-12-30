@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
-import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, Match, Recipe, RowRequest, RowResult } from './compareTypes';
+import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, FigureOptions, FormatDraft, Match, PageOptions, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
   revision: number;
@@ -9,6 +9,8 @@ export interface Comparison {
   activeId: string;
   xRange?: Bounds;
   mode: DisplayMode;
+  options?: FigureOptions;
+  page?: PageOptions;
   match?: Match;
   matchCleared?: boolean;
 }
@@ -64,7 +66,7 @@ function commit(
   comparison.set({
     ...previous, matchCleared: invalidated,
     ...(invalidated ? { match: undefined } : {}),
-    ...(!rows.length ? { mode: 'stack' as const } : {}),
+    ...(!rows.length ? { mode: 'stack' as const, options: undefined } : {}),
     xRange: rows.length ? previous.xRange : undefined, ...changes,
     revision: previous.revision + 1, rows, activeId,
   });
@@ -208,6 +210,10 @@ export function exportRequest(state: Comparison): ExportRequest {
     display: {
       active_id: state.activeId,
       mode: state.mode,
+      options: {
+        ...state.options, page: state.page,
+        styles: Object.fromEntries(state.rows.filter(r => r.style).map(r => [r.request.row_id, r.style!])),
+      },
       manual_offsets: Object.fromEntries(state.rows.filter(r => r.adjustment != null)
         .map(r => [r.request.row_id, r.adjustment!])),
       manual_scales: Object.fromEntries(state.rows.filter(r => r.displayScale != null)
@@ -255,7 +261,7 @@ export function setOffset(id: string, value: number) {
   if (!target) return false;
   if ((target.adjustment ?? 0) === value) return true;
   const rows = state.rows.map(r => r === target ? { ...r, adjustment: value } : r);
-  if (!stack(rows, state.xRange, state.mode, state.match).valid) return false;
+  if (!stack(rows, state.xRange, state.mode, state.match, state.options).valid) return false;
   commit(rows, state.activeId);
   return true;
 }
@@ -267,14 +273,14 @@ export function setDisplayScale(id: string, value: number) {
   if (!target) return false;
   if ((target.displayScale ?? 1) === value) return true;
   const rows = state.rows.map(r => r === target ? { ...r, displayScale: value } : r);
-  if (!stack(rows, state.xRange, state.mode).valid) return false;
+  if (!stack(rows, state.xRange, state.mode, undefined, state.options).valid) return false;
   commit(rows, state.activeId);
   return true;
 }
 
 export function matchPeaks(match: Match) {
   const state = get(comparison);
-  if (!stack(state.rows, state.xRange, state.mode, match).valid) return false;
+  if (!stack(state.rows, state.xRange, state.mode, match, state.options).valid) return false;
   const rows = state.rows.map(r => ({ ...r, displayScale: undefined }));
   commit(rows, state.activeId, { match: { ...match, interval: [...match.interval] } });
   return true;
@@ -286,11 +292,44 @@ export function resetScale() {
   commit(rows, state.activeId, { match: undefined });
 }
 
+export function setFormat(draft: FormatDraft) {
+  const state = get(comparison);
+  if (draft.rows.length !== state.rows.length || draft.rows.some((r,i) => r.result !== state.rows[i].result)) return false;
+  const geometry = stack(draft.rows, undefined, state.mode, state.match, draft.options);
+  if (!geometry.valid || geometry.hidden || geometry.absent.length) return false;
+  commit(draft.rows, state.activeId, { options: draft.options, xRange: undefined });
+  return true;
+}
+
+export function setPage(page: PageOptions) {
+  const state = get(comparison);
+  if (JSON.stringify(state.page) !== JSON.stringify(page)) commit(state.rows, state.activeId, {page});
+}
+
+export function horizontalRange(state: Comparison): Bounds | undefined {
+  if (state.xRange) return state.xRange;
+  const axis = state.options?.x_axis;
+  if (axis?.minimum == null && axis?.maximum == null) return;
+  const view = stack(state.rows, undefined, state.mode, state.match, state.options);
+  return [view.low,view.high];
+}
+
+export function hasBounds(state: Comparison) {
+  const {x_axis, y_axis} = state.options ?? {};
+  return !!state.xRange || [x_axis,y_axis].some(axis => axis?.minimum != null || axis?.maximum != null);
+}
+
 export function zoom(range?: Bounds) {
   const state = get(comparison);
   if (range && (!range.every(Number.isFinite) || range[0] >= range[1])) return;
-  if (range?.[0] === state.xRange?.[0] && range?.[1] === state.xRange?.[1]) return;
-  commit(state.rows, state.activeId, { xRange: range });
+  if (!range && !hasBounds(state)) return;
+  if (range && range[0] === state.xRange?.[0] && range[1] === state.xRange?.[1]) return;
+  const options = state.options && {
+    ...state.options,
+    x_axis: { ...state.options.x_axis, minimum: undefined, maximum: undefined },
+    y_axis: range ? state.options.y_axis : { ...state.options.y_axis, minimum: undefined, maximum: undefined },
+  };
+  commit(state.rows, state.activeId, { xRange: range, options });
 }
 
 export function processTargets(rows: ComparisonRow[], id: string, all: boolean) {

@@ -76,6 +76,10 @@ def render(
         dict(
             id=row.node.id,
             label=row.node.label,
+            path=row.path,
+            synthetic=bool(
+                row.node.source.get("synthetic") or row.node.source.get("scan", {}).get("synthetic")
+            ),
             palette_slot=palette_slots[row.node.id] if palette_slots else i,
             x=row.x,
             x_unit=row.node.axis.unit,
@@ -285,7 +289,8 @@ def download(rows, proof, actor, started, completed):
                 n.source.get("synthetic", False) or n.source.get("scan", {}).get("synthetic", False)
                 for n in nodes
             ),
-            caption=(
+            caption=proof.display.caption
+            or (
                 "Overlaid spectra. Display factors apply only to the plotted values."
                 if proof.display.mode == "overlay"
                 else "Stacked spectra. Factors and offsets apply only to the plotted values."

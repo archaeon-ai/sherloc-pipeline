@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { formatValue, lineSample, palette, type Geometry } from '../../lib/compareDisplay';
+  import { formatValue, type Geometry } from '../../lib/compareDisplay';
+  import { styleOf } from '../../lib/compareFormat';
   import type { Bounds, ComparisonRow, Match } from '../../lib/compareTypes';
 
   export let rows: ComparisonRow[];
@@ -29,8 +30,8 @@
     <div class="card-body">
       <label>Anchor
         <select bind:value={anchor}>
-          {#each rows as row}
-            <option value={row.request.row_id}>{row.result.label}</option>
+          {#each rows as row, i}
+            <option value={row.request.row_id}>{geometry.labels[i]}</option>
           {/each}
         </select>
       </label>
@@ -50,14 +51,15 @@
     {/if}
     {#if ready}
       {#each rows as row, i (row.request.row_id)}
+        {@const style = styleOf(row,geometry.mode)}
         {@const measurement = geometry.measurements?.[i]}
         <div class="result">
           <div class="identity">
             <svg width="24" height="8" aria-hidden="true">
-              <line x1="0" x2="24" y1="4" y2="4" stroke={palette[row.paletteSlot % palette.length]}
-                stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot,geometry.mode)} />
+              <line x1="0" x2="24" y1="4" y2="4" stroke={style.color}
+                stroke-width={style.width} stroke-dasharray={style.dash} />
             </svg>
-            <strong>{row.result.label}</strong>
+            <strong>{geometry.labels[i]}</strong>
             {#if anchor === row.request.row_id}<span class="badge">Anchor</span>{/if}
           </div>
           {#if measurement}

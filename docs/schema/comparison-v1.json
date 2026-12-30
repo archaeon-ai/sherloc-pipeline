@@ -36,6 +36,67 @@
       "title": "Account",
       "type": "object"
     },
+    "Artwork": {
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "default": "one_column",
+          "enum": [
+            "one_column",
+            "two_columns",
+            "alternate_one",
+            "alternate_two",
+            "alternate_three"
+          ],
+          "title": "Preset",
+          "type": "string"
+        },
+        "width_mm": {
+          "anyOf": [
+            {
+              "maximum": 360,
+              "minimum": 25,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width Mm"
+        },
+        "height_mm": {
+          "anyOf": [
+            {
+              "maximum": 360,
+              "minimum": 25,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height Mm"
+        },
+        "text_pt": {
+          "anyOf": [
+            {
+              "maximum": 18,
+              "minimum": 5,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text Pt"
+        }
+      },
+      "title": "Artwork",
+      "type": "object"
+    },
     "Axes": {
       "additionalProperties": false,
       "properties": {
@@ -51,6 +112,93 @@
         "y"
       ],
       "title": "Axes",
+      "type": "object"
+    },
+    "AxisOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "visible": {
+          "default": true,
+          "title": "Visible",
+          "type": "boolean"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Minimum"
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maximum"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interval"
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numbers"
+        },
+        "ticks": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ticks"
+        }
+      },
+      "title": "AxisOptions",
       "type": "object"
     },
     "CSV": {
@@ -153,6 +301,26 @@
     "Display": {
       "additionalProperties": false,
       "properties": {
+        "options": {
+          "$ref": "#/$defs/FigureOptions"
+        },
+        "annotation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Annotation"
+        },
+        "caption": {
+          "default": "",
+          "title": "Caption",
+          "type": "string"
+        },
         "order": {
           "items": {
             "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
@@ -316,6 +484,80 @@
         "step"
       ],
       "title": "DisplayAxis",
+      "type": "object"
+    },
+    "FigureOptions": {
+      "additionalProperties": false,
+      "description": "User choices, distinct from the resolved display after proof.",
+      "properties": {
+        "styles": {
+          "maxProperties": 32,
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_-]*$": {
+              "$ref": "#/$defs/RowStyle"
+            }
+          },
+          "title": "Styles",
+          "type": "object"
+        },
+        "x_axis": {
+          "$ref": "#/$defs/AxisOptions"
+        },
+        "y_axis": {
+          "$ref": "#/$defs/AxisOptions"
+        },
+        "reverse_x": {
+          "default": false,
+          "title": "Reverse X",
+          "type": "boolean"
+        },
+        "grid": {
+          "default": "off",
+          "enum": [
+            "off",
+            "x",
+            "y",
+            "both"
+          ],
+          "title": "Grid",
+          "type": "string"
+        },
+        "grid_line": {
+          "default": "solid",
+          "enum": [
+            "solid",
+            "dotted"
+          ],
+          "title": "Grid Line",
+          "type": "string"
+        },
+        "legend_position": {
+          "default": "below",
+          "enum": [
+            "off",
+            "above",
+            "below",
+            "right"
+          ],
+          "title": "Legend Position",
+          "type": "string"
+        },
+        "legend_content": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "numbers",
+            "names",
+            "names_and_path"
+          ],
+          "title": "Legend Content",
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/Artwork"
+        }
+      },
+      "title": "FigureOptions",
       "type": "object"
     },
     "Fit": {
@@ -565,6 +807,26 @@
           "exclusiveMinimum": 0,
           "title": "Line Pitch Mm",
           "type": "number"
+        },
+        "line_heights_mm": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "title": "Line Heights Mm",
+          "type": "array"
+        },
+        "left_mm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Left Mm"
         }
       },
       "required": [
@@ -1168,6 +1430,72 @@
         "participants"
       ],
       "title": "PeakMatch",
+      "type": "object"
+    },
+    "RowStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "pattern": "^#[A-Fa-f0-9]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "enum": [
+                "solid",
+                "longdash",
+                "dot",
+                "dashdot"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "width_pt": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0.3,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width Pt"
+        }
+      },
+      "title": "RowStyle",
       "type": "object"
     },
     "Software": {

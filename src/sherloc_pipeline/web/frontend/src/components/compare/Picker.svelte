@@ -754,8 +754,14 @@
   }
   @media (max-width: 715px) {
     .filters { grid-template-columns: repeat(2, minmax(0,1fr)); }
-    .columns { font-size: 0.78rem; grid-template-columns: 10px 13% 1fr 1fr 14% 10%; padding-inline: 2px; gap: 4px; }
+    .columns { font-size: 0.78rem; grid-template-columns: 10px minmax(32px,11%) minmax(0,1fr) minmax(0,1.1fr) minmax(39px,13%) 42px; padding-inline: 2px; gap: 4px; }
     .scan .badge { display: none; }
+    .quantity { margin-right: 0; }
+  }
+  @media (max-width: 520px) {
+    .quantity { order: 1; margin-left: 0; }
+    .tab { margin-right: auto; }
+    .scan > span:nth-child(4) { overflow-wrap: anywhere; }
   }
   .expanded { border-left: 3px solid var(--color-primary); padding: 12px 16px 16px; background: #f8faff; }
   .points, .mode, .paging, .chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -27,9 +27,11 @@
           <tbody>
             {#each fit.peaks as peak}
               <tr>
-                <td>{number(peak.center_cm1)}</td><td>{number(peak.fwhm_cm1)}</td>
-                <td>{number(peak.amplitude, 4)}</td><td>{number(peak.snr, 1)}</td>
-                <td>{fit.request.fitting.wavenumber_range.join('–')}</td>
+                <td data-label={'Center ('+unit+')'}>{number(peak.center_cm1)}</td>
+                <td data-label={'FWHM ('+unit+')'}>{number(peak.fwhm_cm1)}</td>
+                <td data-label={'Height ('+row.result.y_unit+')'}>{number(peak.amplitude, 4)}</td>
+                <td data-label="SNR">{number(peak.snr, 1)}</td>
+                <td data-label={'Fit range ('+unit+')'}>{fit.request.fitting.wavenumber_range.join('–')}</td>
               </tr>
             {/each}
           </tbody>
@@ -49,4 +51,11 @@
   th, td { text-align: right; white-space: nowrap; }
   th { text-transform: none; letter-spacing: normal; }
   td { font-family: var(--font-mono); font-size: 0.88rem; }
+  @media (max-width: 680px) {
+    thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    tbody tr { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-top: 1px solid var(--color-border); }
+    td { display: grid; gap: 4px; padding: 8px 10px; border: none; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+    td:last-child { grid-column: 2/-1; }
+    td::before { content: attr(data-label); font: 600 0.79rem var(--font-sans); color: #475569; }
+  }
 </style>

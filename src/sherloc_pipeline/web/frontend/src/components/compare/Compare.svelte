@@ -3,13 +3,14 @@
   import { currentHash } from '../../lib/stores';
   import { ApiError, resolveComparisonRow } from '../../lib/api';
   import {
-    canUndo, comparison, clearComparison, matchPeaks, moveRow, processing, removeRow, resetScale,
+    canUndo, comparison, clearComparison, hasBounds, matchPeaks, moveRow, processing, removeRow, resetScale,
     setDisplayMode, setKeepOwn, setOffset, undoComparison, zoom,
   } from '../../lib/compareStore';
-  import type { Bounds, Match } from '../../lib/compareTypes';
+  import type { Bounds, FormatDraft, Match } from '../../lib/compareTypes';
+  import { styleOf } from '../../lib/compareFormat';
   import Format from './Format.svelte';
   import MatchPeak from './MatchPeak.svelte';
-  import { formatValue, lineSample, palette, stack } from '../../lib/compareDisplay';
+  import { formatValue, stack } from '../../lib/compareDisplay';
   import AverageSummary from './AverageSummary.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import { memberText } from '../../lib/compareGroups';
@@ -40,6 +41,8 @@
   let formatButton: HTMLButtonElement;
   let anchor = '';
   let interval: Bounds | undefined;
+  let formatDraft: FormatDraft | undefined;
+  $: formatting = panel === 'format';
   let badOffset = '';
   $: matching = panel === 'match';
   $: mode = $comparison.mode;
@@ -48,10 +51,23 @@
   $: wavelength = rows[0]?.request.recipe.region === 'R123';
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
 
-  $: placement = stack(rows, $comparison.xRange, mode, $comparison.match);
-  $: draft = matching && interval ? stack(rows, $comparison.xRange, mode, { anchor_id: anchor, interval }) : undefined;
-  $: geometry = draft?.valid ? draft : matching ? { ...placement, match: undefined } : placement;
+  $: placement = stack(rows, $comparison.xRange, mode, $comparison.match, $comparison.options);
+  $: formatPreview = formatting && formatDraft
+    ? stack(formatDraft.rows, undefined, mode, $comparison.match, formatDraft.options) : undefined;
+  $: previewStyle = formatPreview?.valid && !formatPreview.hidden && !formatPreview.absent.length;
+  $: plotted = previewStyle && formatDraft ? formatDraft.rows : rows;
+  $: draft = matching && interval ? stack(rows, $comparison.xRange, mode, { anchor_id: anchor, interval }, $comparison.options) : undefined;
+  $: geometry = previewStyle && formatPreview ? formatPreview
+    : draft?.valid ? draft : matching ? { ...placement, match: undefined } : placement;
   $: total = placement.offsets[rows.findIndex(r => r === selected)] ?? 0;
+
+  function moveWithKey(e: KeyboardEvent, id: string) {
+    if (!e.altKey || restoring || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    select(id);
+    moveRow(id,e.key === 'ArrowUp' ? -1 : 1);
+    void reveal(id);
+  }
 
   function escapePanel(event: KeyboardEvent) {
     if (event.key === 'Escape' && (panel === 'match' || panel === 'format')) void close();
@@ -111,6 +127,7 @@
   $: if (selected && !panel) void reveal(selected.request.row_id);
 
   function select(id: string) {
+    if (formatting) return;
     if (matching) anchor = id;
     else $comparison = { ...$comparison, activeId: id };
   }
@@ -118,6 +135,7 @@
   async function close() {
     const closing = panel;
     panel = null;
+    formatDraft = undefined;
     launch = '';
     await tick();
     const opener = closing === 'match' ? matchButton : closing === 'format' ? formatButton : closing === 'edit' ? processButton : closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
@@ -134,10 +152,10 @@
     <span aria-live="polite">{wavelength ? 'Fluorescence' : 'Raman'} &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
     {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
     <button class="undo" disabled={!$canUndo || restoring || matching || panel === 'format'} on:click={undo}>↶ &nbsp; Undo</button>
-    <button class="btn-secondary" bind:this={formatButton}
-      disabled={!rows.length || restoring || !!$processing || matching} on:click={() => panel = 'format'}>Format</button>
+    <button class="btn-secondary format-link" bind:this={formatButton}
+      disabled={!rows.length || restoring || !!$processing || matching || formatting} on:click={() => panel = 'format'}>Format</button>
     <button class="btn-primary export" bind:this={exportButton}
-      disabled={!rows.length || restoring || !!$processing || matching || panel === 'format' || !placement.valid || !!placement.absent.length}
+      disabled={!rows.length || restoring || !!$processing || matching || panel === 'format' || !placement.valid || placement.hidden || !!placement.absent.length}
       on:click={() => panel = 'export'}>Export</button>
   </header>
   {#if $comparison.matchCleared}<p role="status">Peak match cleared.</p>{/if}
@@ -147,7 +165,7 @@
       {#if matching && selected}
         <MatchPeak {rows} bind:anchor bind:interval geometry={draft ?? placement} on:apply={e => applyMatch(e.detail)} on:close={close} />
       {:else if panel === 'format' && selected}
-        {#key selected.request.row_id}<Format row={selected} on:close={close} />{/key}
+        {#key selected.request.row_id}<Format row={selected} bind:draft={formatDraft} on:close={close} />{/key}
       {:else if panel === 'process' && selected}
         {#key selected.request.row_id + ':' + restored}<Process row={selected} on:close={close} />{/key}
       {:else}
@@ -160,21 +178,24 @@
         <div class="rows" class:dense={rows.length > 6} bind:this={list}>
           {#each rows as row, i (row.request.row_id)}
             {@const id = row.request.row_id}
-            {@const name = row.result.label}
+            {@const name = placement.labels[i]}
+            {@const style = styleOf(row,mode)}
             <div class="item" class:active={row === selected} data-row={id}>
-              <button class="choose" aria-pressed={row === selected} on:click={() => select(id)}>
+              <button class="choose" aria-pressed={row === selected} on:click={() => select(id)}
+                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" on:keydown={e => moveWithKey(e,id)}>
                 <span class="index">{i+1}</span>
                 <span class="identity">
                   <strong>
                     <svg width="22" height="8" aria-hidden="true">
-                      <line x1="0" x2="22" y1="4" y2="4" stroke={palette[row.paletteSlot % palette.length]}
-                        stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot, mode)} />
+                      <line x1="0" x2="22" y1="4" y2="4" stroke={style.color}
+                        stroke-width={style.width} stroke-dasharray={style.dash} />
                     </svg>
-                    {row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
+                    {#if row.style?.name}{name}
+                    {:else}{row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
                     {#if row.request.source.kind === 'point'}Point {row.request.source.point_index}
                     {:else if row.request.source.kind === 'group'}{row.result.selection.members?.length} scans
                     {:else if row.request.source.kind === 'scan'}Scan average
-                    {:else}Point average{/if}
+                    {:else}Point average{/if}{/if}
                   </strong>
                   <span class="meta">
                     {#if row.request.source.kind === 'group'}
@@ -256,19 +277,22 @@
     <section class="card plot">
       <div class="card-header"><h2>Spectrum</h2>
         <div class="mode">
-          <button aria-pressed={mode === 'stack'} disabled={matching} on:click={() => setDisplayMode('stack')}>Stack</button>
-          <button aria-pressed={mode === 'overlay'} disabled={matching} on:click={() => setDisplayMode('overlay')}>Overlay</button>
+          <button aria-pressed={mode === 'stack'} disabled={matching || formatting} on:click={() => setDisplayMode('stack')}>Stack</button>
+          <button aria-pressed={mode === 'overlay'} disabled={matching || formatting} on:click={() => setDisplayMode('overlay')}>Overlay</button>
         </div>
         <button class="btn-sm match" class:btn-primary={matching} class:btn-secondary={!matching}
           bind:this={matchButton} aria-pressed={matching}
           disabled={rows.length < 2 || restoring || !!$processing || panel === 'format'} on:click={startMatch}>Match peak</button>
         {#if scaled || matching}
-          <button class="btn-secondary btn-sm" disabled={panel === 'format'} on:click={() => { if (matching) void close(); if (scaled) resetScale(); }}>Reset scale</button>
+          <button class="btn-secondary btn-sm" disabled={formatting} on:click={() => { if (matching) void close(); if (scaled) resetScale(); }}>Reset scale</button>
         {/if}
-        <button class="btn-secondary btn-sm" disabled={!$comparison.xRange || matching} on:click={() => zoom()}>Reset axes</button>
+        <button class="btn-secondary btn-sm" disabled={!hasBounds($comparison) || matching || formatting} on:click={() => zoom()}>Reset axes</button>
       </div>
-      {#if rows.length && placement.valid}
-        <StackPlot {rows} {geometry} {matching} active={$comparison.activeId} on:range={e => changeRange(e.detail)} on:select={e => select(e.detail)} />
+      {#if !formatting}
+        {#each placement.warnings as warning}<p role="status">{warning}</p>{/each}
+      {/if}
+      {#if rows.length && (placement.valid || previewStyle)}
+        <StackPlot rows={plotted} {geometry} {matching} panelEditing={formatting} active={$comparison.activeId} on:range={e => changeRange(e.detail)} on:select={e => select(e.detail)} />
       {:else if rows.length}
         <p role="alert">Choose finite, distinct axis limits.</p>
       {:else}
@@ -311,7 +335,11 @@
   .sidebar, .identity { display: grid; min-width: 0; gap: 16px; }
   .card-header { min-height: 56px; justify-content: space-between; }
   .rows { max-height: min(61vh, 740px); overflow-y: auto; }
-  .rows.dense { max-height: min(73vh, 900px); }
+  .rows.dense { max-height: min(75vh, 900px); }
+  .dense .meta { line-height: 1.3; }
+  .dense .identity strong { font-size: 0.86rem; }
+  .dense .item .choose { padding: 8px 10px; }
+  .dense .item .identity { gap: 3px; }
   .item { display: grid; position: relative; border-left: 3px solid transparent; }
   .item + .item { border-top: 1px solid var(--color-border); }
   .item:hover { background: var(--color-background); }
@@ -327,8 +355,6 @@
   .identity svg { vertical-align: middle; margin-right: 4px; }
   .meta { display: grid; gap: 8px; }
   .dense .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 0.8rem; }
-  .dense .identity { gap: 6px; }
-  .dense .choose { padding-block: 11px; }
   .level { font-family: var(--font-mono); }
   .level span { float: right; margin-left: 6px; font-family: var(--font-sans); }
   .members { grid-column: 1 / -1; }
@@ -341,5 +367,25 @@
   @media (max-width: 1024px) {
     .workspace { grid-template-columns: minmax(0,1fr); }
     .figures { grid-row: 1; }
+    header, .plot .card-header { gap: 9px; }
+    .sidebar { max-width: 100%; }
+    .plot .card-header { padding: 10px; }
+    .mode button { padding: 6px 9px; }
+    .plot h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .plot .card-header > button { padding: 6px 8px; font-size: 0.82rem; }
+    .export { min-width: 0; }
+  }
+  @media (max-width: 540px) {
+    .page-container { min-width: 0; padding: 14px 12px; }
+    header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; margin-bottom: 14px; }
+    header > span:first-of-type { grid-row: 2; grid-column: 1; font-size: 0.8rem; }
+    header .badge { grid-row: 1; grid-column: 2; justify-self: start; white-space: normal; line-height: 1.3; }
+    .export { grid-row: 1; grid-column: 3; }
+    .undo { grid-row: 2; grid-column: 2; }
+    .format-link { grid-row: 2; grid-column: 3; }
+    header button { padding: 7px 10px; }
+    h1 { font-size: 1.3rem; }
+    .plot .card-header { gap: 6px; }
+    .mode button { padding: 6px 8px; }
   }
 </style>
