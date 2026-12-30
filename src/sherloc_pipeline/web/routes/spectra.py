@@ -665,12 +665,22 @@ def _compute_average(
     method: str,
     trim_pct_override: Optional[float],
     config,
+    *,
+    weights: Optional[np.ndarray] = None,
 ) -> tuple:
-    """Compute averaged spectrum using the requested method.
+    """Compute the requested channel reduction, optionally weighting the mean.
 
     Returns (avg_intensity, effective_pct, m_trimmed, method_used).
     """
     n_points = stacked.shape[0]
+
+    if weights is not None:
+        if method != "mean":
+            raise ValueError("Only the mean accepts weights")
+        weights = np.asarray(weights, dtype=np.float64)
+        if weights.shape != (n_points,) or not np.isfinite(weights).all() or (weights <= 0).any():
+            raise ValueError("Expected one finite positive weight per input")
+        return np.average(stacked, axis=0, weights=weights), 0.0, 0, "mean"
 
     if method == "mean":
         return stacked.mean(axis=0), 0.0, 0, "mean"
