@@ -645,25 +645,37 @@ export function proofComparison(body: ExportRequest, signal: AbortSignal) {
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
-// The end record must close the file, and its directory must name exactly these entries.
+// The end record must close the file, its directory must name exactly these entries, and the
+// entries must fill the file one after the other, each with its bytes and a header of its own that
+// states the same checksum and sizes.
 async function holdsEntries(file: Blob, names: string[]) {
   if (file.size < 22) return false;
-  const end = new DataView(await file.slice(file.size - 22).arrayBuffer());
+  const read = async (from: number, size: number) => new DataView(await file.slice(from, from + size).arrayBuffer());
+  const nameAt = (view: DataView, at: number, size: number) =>
+    new TextDecoder().decode(new Uint8Array(view.buffer).slice(at, at + size));
+  const end = await read(file.size - 22, 22);
   const count = end.getUint16(10, true);
   const length = end.getUint32(12, true);
   const start = end.getUint32(16, true);
   if (end.getUint32(0, true) !== 0x06054b50 || start + length !== file.size - 22) return false;
-  const bytes = await file.slice(start, start + length).arrayBuffer();
-  const directory = new DataView(bytes);
+  const directory = await read(start, length);
   const found: string[] = [];
   let at = 0;
+  let next = 0;
   while (at + 46 <= length && directory.getUint32(at, true) === 0x02014b50) {
     const size = directory.getUint16(at + 28, true);
-    found.push(new TextDecoder().decode(bytes.slice(at + 46, at + 46 + size)));
+    const name = nameAt(directory, at + 46, size);
+    if (directory.getUint32(at + 42, true) !== next || next + 30 + size > start) return false;
+    const local = await read(next, 30 + size);
+    if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(26, true) !== size
+      || nameAt(local, 30, size) !== name || !directory.getUint32(at + 20, true)
+      || [0, 4, 8].some(i => local.getUint32(14 + i, true) !== directory.getUint32(at + 16 + i, true))) return false;
+    next += 30 + size + local.getUint16(28, true) + directory.getUint32(at + 20, true);
+    found.push(name);
     at += 46 + size + directory.getUint16(at + 30, true) + directory.getUint16(at + 32, true);
   }
-  return at === length && found.length === count
-    && found.sort().join('/') === [...names].sort().join('/');
+  return at === length && next === start && found.length === count
+    && JSON.stringify(found.sort()) === JSON.stringify([...names].sort());
 }
 
 export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
