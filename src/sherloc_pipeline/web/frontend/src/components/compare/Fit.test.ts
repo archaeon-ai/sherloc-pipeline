@@ -227,3 +227,88 @@ it('shows the unscreened note for a comparison hydration fit', async () => {
   await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'minerals' } });
   expect(screen.queryByText(/not screened for cosmic rays/)).toBeNull();
 });
+
+function hydrationResult(request: RowRequest, empty = false) {
+  const row = result(request, empty ? 'empty' : 'applied');
+  const fit = row.fit!;
+  const gate = { name: 'gate', passes: true, value: 5, threshold: 3, comparison: '>=' as const, note: '' };
+  fit.peaks = empty ? [] : [3200, 3600].map(center_cm1 => ({ ...fit.peaks[0], center_cm1 }));
+  fit.n_peaks = fit.peaks.length;
+  fit.hydration_batch_check = {
+    outcome: empty ? 'not_measured' : 'stored',
+    summary: empty ? 'O-H not measured over 2800–3900 cm⁻¹.' : 'The batch would store 1 of 2 bands.',
+    screening_note: 'O-H screened for cosmic rays. 3 channels excluded.',
+    prefit_snr: gate, r2: gate, r2_storage_floor: gate,
+    rising_baseline: {
+      status: 'off', note: 'Off', rise_rel: null, rise_noise: null,
+      b_lowA: null, rr_cut: 1, rise_noise_min: 2,
+    },
+    input_note: 'Fit input.', store_note: '', setting_differences: ['Different widths'],
+    bands: empty ? [] : [
+      { center_cm1: 3200, kept: false, reasons: ['Low height'], fitted_channels: gate,
+        height_over_error: { ...gate, passes: false, value: 2 } },
+      { center_cm1: 3600, kept: true, reasons: [], fitted_channels: gate, height_over_error: gate },
+    ],
+  };
+  return row;
+}
+
+it('keeps both hydration bands beside their own Workbench decisions', async () => {
+  await seed();
+  const recipe = { ...raw, fitting: buildFitParams('hydration') };
+  await applyRecipe('r1', false, recipe, async r => hydrationResult(r));
+  const { container } = render(Compare);
+  await fireEvent.click(button('Process'));
+  const form = within(container.querySelector<HTMLElement>('form.fit')!);
+  const panel = within(form.getByRole('region', { name: 'O-H batch decision' }));
+  expect(panel.getByText('Would store')).toBeVisible();
+  expect(panel.getByText('Would reject')).toBeVisible();
+  expect(panel.getByText('Low height')).toBeVisible();
+  expect(panel.getAllByText(/Height \/ standard error/)).toHaveLength(2);
+  expect(panel.getByText(/3 channels excluded/)).toBeVisible();
+  await fireEvent.click(panel.getByText('Point rules and fit settings'));
+  expect(panel.getByText('Different widths')).toBeVisible();
+  const table = within(screen.getByRole('table', { name: 'Fit values' }));
+  expect(table.getByRole('columnheader', { name: 'Batch' })).toBeVisible();
+  const first = within(table.getByRole('row', { name: /3200\.00/ }));
+  const second = within(table.getByRole('row', { name: /3600\.00/ }));
+  expect(first.getByText('Would reject')).toHaveAttribute('title', 'Low height');
+  expect(second.getByText('Would store')).toBeVisible();
+  await fireEvent.input(form.getByLabelText('Fit minimum'), { target: { value: '3000' } });
+  expect(form.queryByText('Would reject')).toBeNull();
+  await fireEvent.input(form.getByLabelText('Fit minimum'), { target: { value: '2800' } });
+  expect(form.getByText('Would reject')).toBeVisible();
+  await fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'base' } });
+  expect(form.queryByText('Would reject')).toBeNull();
+  expect(first.getByText('Would reject')).toBeVisible();
+});
+
+it('identifies a rising baseline even when the interactive fit returned bands', async () => {
+  await seed();
+  await applyRecipe('r1', false, { ...raw, fitting: buildFitParams('hydration') }, async r => {
+    const row = hydrationResult(r);
+    const check = row.fit!.hydration_batch_check!;
+    check.rising_baseline.status = 'flagged';
+    check.outcome = 'not_assessed';
+    check.summary = 'The batch would not assess hydration at this point.';
+    check.bands[1].kept = false;
+    return row;
+  });
+  render(Compare);
+  expect(screen.getByText(/would not assess hydration/)).toBeVisible();
+  await fireEvent.click(button('Process'));
+  expect(screen.getByText('Rising baseline: hydration not assessed.')).toBeVisible();
+  expect(screen.getAllByText('Would reject')).toHaveLength(4);
+});
+
+it('shows a coverage gap in the panel and committed result even without a curve', async () => {
+  await seed();
+  await applyRecipe('r1', false, { ...raw, fitting: buildFitParams('hydration') },
+    async r => hydrationResult(r, true));
+  render(Compare);
+  expect(screen.getByText(/O-H not measured over/)).toBeVisible();
+  await fireEvent.click(button('Process'));
+  expect(screen.getAllByText(/O-H not measured over/)).toHaveLength(2);
+  expect(screen.queryByText(/No peaks/)).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Fit values' })).toBeNull();
+});

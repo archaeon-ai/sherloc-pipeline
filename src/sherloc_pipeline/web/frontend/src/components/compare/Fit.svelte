@@ -4,6 +4,7 @@
   import { buildFitParams, domainDefaults, type FitDomain } from '../../lib/processingChainRun';
   import type { ComparisonRow } from '../../lib/compareTypes';
   import { processingNotice } from '../../lib/stores';
+  import HydrationStatus from '../HydrationStatus.svelte';
 
   export let row: ComparisonRow;
   export let dirty = false;
@@ -14,8 +15,10 @@
   $: unit = domainDefaults[domain].unit;
   // An outcome belongs to the settings it was made with, not to edited or cleared ones.
   $: fitted = row.request.recipe.fitting;
-  $: fit = fitted && JSON.stringify(values) === JSON.stringify(buildFitParams(fitted.domain, fitted))
+  $: fit = fitted && !(dirty && fitted.domain === 'hydration')
+    && JSON.stringify(values) === JSON.stringify(buildFitParams(fitted.domain, fitted))
     ? row.result.fit : null;
+  $: check = fit?.hydration_batch_check;
   $: busy = !!$processing && !$processing.error;
   $: invalid = values.wavenumber_range[0] >= values.wavenumber_range[1]
     || values.fwhm_bounds[0] <= 0 || values.fwhm_bounds[0] >= values.fwhm_bounds[1];
@@ -46,7 +49,7 @@
     {#if fit?.status === 'applied' && fit.n_peaks}
       <span class="badge">{fit.n_peaks} {fit.n_peaks === 1 ? 'peak' : 'peaks'}</span>
       {#if fit.r_squared != null}<span>R² = {fit.r_squared.toFixed(4)}</span>{/if}
-    {:else if fit?.status === 'empty' || (fit?.status === 'applied' && !fit.n_peaks)}
+    {:else if !check && (fit?.status === 'empty' || (fit?.status === 'applied' && !fit.n_peaks))}
       <span class="badge">No peaks</span>
     {/if}
   </div>
@@ -100,13 +103,15 @@
       {/if}
       <button type="button" class="btn-secondary btn-sm" on:click={cancelProcessing}>Cancel</button>
     </div>
-  {:else if fit?.status === 'refused'}
+  {:else if fit?.status === 'refused' || check?.rising_baseline?.status === 'flagged'}
     <p class="refused" role="alert">Rising baseline: hydration not assessed.</p>
-  {:else if fit?.status === 'skipped' || fit?.status === 'empty'}
+  {:else if fit?.status === 'skipped' || (fit?.status === 'empty' && !check)}
     <p role="status">{fit.status === 'skipped' ? 'Fit skipped.' : 'No peaks were reported in this fit range.'}</p>
   {/if}
-  {#if fit?.hydration_batch_check?.screening_note}
-    <p>{fit.hydration_batch_check.screening_note}</p>
+  {#if check?.bands}
+    <HydrationStatus {check} stored={null} wavenumber={row.result.wavenumber} />
+  {:else if check?.screening_note}
+    <p>{check.screening_note}</p>
   {/if}
   <button type="submit" class="btn-primary" disabled={busy || invalid || dirty || (!!$processing && !$processing.fitting)}>
     {$processing?.fitting && $processing.error ? 'Retry' : 'Fit Spectrum'}
