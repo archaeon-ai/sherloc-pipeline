@@ -17,6 +17,8 @@ it('keeps the batch decision beside the right O-H band after sorting', async () 
     expect(decision('3600.0').getByText('Would reject')).toHaveAttribute('title', 'O-H not measured');
     expect(decision('3600.0').getByText('pass')).toBeVisible();
     expect(decision('3200.0').getByText('Would store')).toBeVisible();
+    expect(decision('3200.0').getByText('Would store')).toHaveClass('badge-info');
+    expect(decision('3600.0').getByText('Would reject')).toHaveClass('badge-warning');
     await fireEvent.click(screen.getAllByRole('columnheader')[0]);
   }
   await rerender({ peaks, hydrationBands: undefined });

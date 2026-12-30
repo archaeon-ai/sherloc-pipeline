@@ -1,8 +1,12 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { MapDomainResult, ScalarLayer } from '../../lib/types/map';
 import { drawHydrationGaps, hasMapValues, hydrationValue } from '../../lib/mapHydration';
 import HydrationDetails from './HydrationDetails.svelte';
+import MapCanvas from './MapCanvas.svelte';
+import { OverlayRenderer } from '../../lib/renderers/OverlayRenderer';
+import { DataLayerRenderer } from '../../lib/renderers/DataLayerRenderer';
+import { BaseImageRenderer } from '../../lib/renderers/BaseImageRenderer';
 
 const points = [12, 21, 35, 46, 57, 69].map((index, i) => ({ index, x: i, y: 3 }));
 const band = { assignment: 'OH_stretch', snr: 2.58, center_cm1: 3250.52, fwhm_cm1: 60.41 };
@@ -82,11 +86,6 @@ it('distinguishes every point outcome and lists all bands by point index', async
 });
 
 it('draws the two gaps on the selected domain when no point has a detected band', async () => {
-  const { waitFor } = await import('@testing-library/svelte');
-  const { default: MapCanvas } = await import('./MapCanvas.svelte');
-  const { OverlayRenderer } = await import('../../lib/renderers/OverlayRenderer');
-  const { DataLayerRenderer } = await import('../../lib/renderers/DataLayerRenderer');
-  const { BaseImageRenderer } = await import('../../lib/renderers/BaseImageRenderer');
   const ctx = {
     fillRect: vi.fn(), clearRect: vi.fn(), scale: vi.fn(), save: vi.fn(), restore: vi.fn(),
     moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), beginPath: vi.fn(),
