@@ -697,7 +697,7 @@ async function holdsEntries(file: Blob, names: string[]) {
     if (directory.getUint32(at + 42, true) !== next || next + 30 + size > start) return false;
     const local = await read(next, 30 + size);
     if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(26, true) !== size
-      || nameAt(local, 30, size) !== name || !directory.getUint32(at + 20, true)
+      || nameAt(local, 30, size) !== name || [20, 24].some(i => !directory.getUint32(at + i, true))
       || [0, 4, 8].some(i => local.getUint32(14 + i, true) !== directory.getUint32(at + 16 + i, true))) return false;
     next += 30 + size + local.getUint16(28, true) + directory.getUint32(at + 20, true);
     found.push(name);
