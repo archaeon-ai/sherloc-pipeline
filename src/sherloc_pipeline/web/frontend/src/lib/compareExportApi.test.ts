@@ -105,6 +105,13 @@ it.each([
     view.setUint32(rest.length - 22 - (46 + 'figure.pdf'.length) + 20, 0, true);
     return rest;
   }))],
+  ['a figure that is empty once decompressed', () => answer(damaged((data) => {
+    const view = new DataView(data.buffer);
+    const last = data.length - 22 - (46 + 'figure.pdf'.length);
+    view.setUint32(last + 24, 0, true);
+    view.setUint32(view.getUint32(last + 42, true) + 22, 0, true);
+    return data;
+  }))],
   ['an entry with fewer bytes than its directory states', () => answer(damaged((data, start) => {
     const rest = new Uint8Array([...data.slice(0, start - 2), ...data.slice(start)]);
     new DataView(rest.buffer).setUint32(rest.length - 6, start - 2, true);
