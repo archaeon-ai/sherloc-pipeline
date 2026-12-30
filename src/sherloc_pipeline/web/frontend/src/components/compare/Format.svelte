@@ -15,6 +15,7 @@
   const autoStep = stroke(row.paletteSlot,original.mode);
   const index = original.rows.indexOf(row);
   const current = stack(original.rows,original.xRange,original.mode,original.match,frame);
+  const otherNames = current.labels.filter((_,i) => i !== index);
   const traceWidth = row.result.defaults?.figure?.trace_width_pt;
   const legendMode = frame.legend_content ?? 'auto';
   let name = row.style?.name ?? row.result.label;
@@ -61,7 +62,8 @@
     legend_position:legend ? position : 'off', legend_content:contentEdited ? content : 'auto',
   });
   $: view = stack(draft.rows,undefined,original.mode,original.match,draft.options);
-  $: valid = validScale && validColor && view.valid && !view.hidden && !view.absent.length
+  $: taken = !!draft.rows[index].style?.name && otherNames.includes(name.trim());
+  $: valid = validScale && validColor && !taken && view.valid && !view.hidden && !view.absent.length
     && (traceWidth == null || width != null) && !!name.trim();
 
   function apply() {
@@ -137,7 +139,7 @@
     <div class="notices" aria-live="polite">
       {#if !validScale}<p role="alert">Display scale must be positive and finite.</p>
       {:else if !validColor}<p role="alert">Color · #RRGGBB</p>
-      {:else if !name.trim() || new Set(view.labels).size !== view.labels.length}
+      {:else if !name.trim() || taken || new Set(view.labels).size !== view.labels.length}
         <p role="alert">Choose a unique name for each spectrum.</p>
       {:else if view.absent.length || view.hidden}
         <p role="alert">A spectrum has no samples in the current range. Reset axes.</p>

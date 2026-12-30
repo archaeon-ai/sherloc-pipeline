@@ -309,11 +309,13 @@ def line_styles(curves, factors, settings, warnings):
     """Keep each automatic slot stable after reordering and inside an overlay."""
     overrides = settings["options"]["styles"]
     overlay = settings["mode"] == "overlay"
-    # Automatic names come first, so a typed name never changes another row's name.
+    # An automatic name takes the slot number when its label is repeated or a typed name
+    # already uses it. The page refuses to type the name another row has.
     automatic = [c["label"].strip() for c in curves]
     counts = Counter(automatic)
+    typed = {(overrides.get(c["id"], {}).get("name") or "").strip() for c in curves}
     names = [
-        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 else label
+        f"{label} · {c['palette_slot'] + 1}" if counts[label] > 1 or label in typed else label
         for c, label in zip(curves, automatic, strict=True)
     ]
     seen = set()

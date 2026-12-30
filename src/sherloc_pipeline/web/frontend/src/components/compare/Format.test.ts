@@ -5,7 +5,7 @@ import * as api from '../../lib/api';
 import { contrastAgainstWhite, formatTicks, palette, rowLabels, styleOf } from '../../lib/compareFormat';
 import { pointSelection } from '../../lib/compareSelection';
 import {
-  addSelections, clearComparison, comparison, exportRequest, hasBounds, horizontalRange,
+  addSelections, clearComparison, comparison, exportRequest, hasBounds, horizontalRange, removeRow,
   moveRow, undoComparison, zoom,
 } from '../../lib/compareStore';
 import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
@@ -158,6 +158,44 @@ it('never changes another row name when a name is typed, before or after a reord
   moveRow(active.request.row_id,state.rows.indexOf(active) ? -1 : 1);
   expect(rowLabels(get(comparison).rows)).toContain(kept);
   expect(names()).toContain('Synthetic vein');
+});
+
+it('keeps names unique and the figure usable when rows are removed or added after typing one', async () => {
+  const scan = {id:'synthetic',target:'Synthetic A'} as ComparisonScan['scan'];
+  const add = (points: number[], label: string) => addSelections(points.map(i => pointSelection(scan,i,'R1')),
+    new AbortController().signal, async r => ({ ...await resolve(r), label }));
+  await add([0,1],'Synthetic rock A');
+  await add([2],'Synthetic rock B');
+  const ids = get(comparison).rows.map(r => r.request.row_id);
+  const named = () => Object.fromEntries(rowLabels(get(comparison).rows).map((label,i) =>
+    [get(comparison).rows[i].request.row_id,label]));
+  comparison.update(state => ({...state,activeId:ids[2]}));
+  render(Compare);
+  await fireEvent.click(button('Format'));
+  await input('Name','Synthetic rock A');
+  await fireEvent.click(button('Apply'));
+  const before = named();
+  expect(new Set(Object.values(before)).size).toBe(3);
+  removeRow(ids[1]);
+  expect(named()).toEqual({[ids[0]]:before[ids[0]],[ids[2]]:'Synthetic rock A'});
+  await waitFor(() => expect(button('Export')).toBeEnabled());
+
+  comparison.update(state => ({...state,activeId:ids[2]}));
+  await waitFor(() => expect(button('Format')).toBeEnabled());
+  await fireEvent.click(button('Format'));
+  await input('Name','Synthetic rock C');
+  await fireEvent.click(button('Apply'));
+  // A single row keeps its plain name, which nobody else can take.
+  expect(named()[ids[0]]).toBe('Synthetic rock A');
+  await fireEvent.click(button('Format'));
+  await input('Name','Synthetic rock A');
+  expect(button('Apply')).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Choose a unique name for each spectrum.');
+  await fireEvent.click(button('Cancel'));
+  await add([3],'Synthetic rock C');
+  expect(new Set(Object.values(named())).size).toBe(3);
+  expect(named()[ids[2]]).toBe('Synthetic rock C');
+  await waitFor(() => expect(button('Export')).toBeEnabled());
 });
 
 it('keeps the automatic ten-row order and palette attached through keyboard movement', async () => {

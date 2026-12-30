@@ -29,12 +29,14 @@ export function styleOf(row: ComparisonRow, mode: DisplayMode) {
 }
 
 export function rowLabels(rows: ComparisonRow[]) {
-  // Automatic names come first, so a typed name never changes another row's name.
+  // An automatic name takes the slot number when its label is repeated or a typed name
+  // already uses it. Format refuses to type the name another row has.
   const automatic = rows.map((r,i) => r.result.label || String(i+1));
+  const typed = rows.map(r => r.style?.name?.trim());
   return automatic.map((label,i) => {
     const repeated = automatic.indexOf(label) !== automatic.lastIndexOf(label);
-    const settled = repeated ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
-    return rows[i].style?.name?.trim() || settled;
+    const settled = repeated || typed.includes(label) ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
+    return typed[i] || settled;
   });
 }
 

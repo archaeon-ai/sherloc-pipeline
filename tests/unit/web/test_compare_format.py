@@ -328,6 +328,16 @@ def test_typing_a_name_never_changes_another_row_name():
             layout(ordered, settings(options={"styles": {"a": {"name": "Synthetic rock A · 2"}}}))
 
 
+def test_names_stay_unique_when_a_repeated_row_goes_or_comes():
+    curves = sources(3)
+    for c in curves[:2]:
+        c["label"] = "Synthetic rock A"
+    config = settings(options={"styles": {"c": {"name": "Synthetic rock A"}}})
+    for rows in (curves, [curves[0], curves[2]]):
+        names = {r["id"]: r["label"] for r in layout(rows, config)["rows"]}
+        assert names["a"] == "Synthetic rock A · 1" and names["c"] == "Synthetic rock A"
+
+
 DENSE = {
     "x": {"minimum": 700, "maximum": 706, "interval": 0.012},
     "y": {"minimum": -5, "maximum": 30, "interval": 0.07},
