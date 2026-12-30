@@ -35,3 +35,53 @@ it('cancels a comparison in its retry interval without waiting or starting anoth
   expect(transport).toHaveBeenCalledOnce();
   expect(sessionRequests.size).toBe(0);
 });
+
+// An archive of empty stored entries: local headers, central directory, end record.
+function archive(names: string[]) {
+  const bytes: number[] = [];
+  const put = (value: number, size: number) => {
+    for (let i = 0; i < size; i += 1) bytes.push((value >>> (8 * i)) & 255);
+  };
+  const text = (value: string) => bytes.push(...new TextEncoder().encode(value));
+  const offsets = names.map((name) => {
+    const at = bytes.length;
+    put(0x04034b50, 4); put(20, 2); put(0, 20); put(name.length, 2); put(0, 2); text(name);
+    return at;
+  });
+  const start = bytes.length;
+  names.forEach((name, i) => {
+    put(0x02014b50, 4); put(20, 2); put(20, 2); put(0, 20); put(name.length, 2); put(0, 12);
+    put(offsets[i], 4); text(name);
+  });
+  const length = bytes.length - start;
+  put(0x06054b50, 4); put(0, 4); put(names.length, 2); put(names.length, 2);
+  put(length, 4); put(start, 4); put(0, 2);
+  return new Uint8Array(bytes);
+}
+
+const names = ['spectra.csv', 'metadata.json', 'figure.pdf'];
+
+function answer(data: Uint8Array, status = 200, headers: Record<string, string> = {}) {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(data, {
+    status, headers: { 'Content-Type': 'application/zip', ...headers },
+  })));
+  return downloadComparison(body, 'proof', new AbortController().signal);
+}
+
+it('accepts a whole archive that holds the data files and each requested figure', async () => {
+  const data = archive(names);
+  expect((await answer(data, 200, { 'Content-Length': String(data.length) })).size).toBe(data.length);
+  expect((await answer(data)).size).toBe(data.length);
+});
+
+it.each([
+  ['partial content', () => answer(archive(names), 206)],
+  ['bytes that are no archive', () => answer(new Uint8Array(64).fill(7))],
+  ['a truncated archive', () => answer(archive(names).slice(0, -5))],
+  ['an archive with a gap', () => answer(archive(names).slice(40))],
+  ['fewer bytes than announced', () => answer(archive(names), 200, { 'Content-Length': '999999' })],
+  ['no requested figure', () => answer(archive(names.slice(0, 2)))],
+  ['no metadata', () => answer(archive(['spectra.csv', 'figure.pdf']))],
+])('refuses %s', async (_, download) => {
+  await expect(download()).rejects.toMatchObject({ status: 502, errorClass: 'incomplete_export' });
+});
