@@ -23,6 +23,11 @@ export interface RowReview {
 type Selection = Pick<ComparisonRow,'scan'|'memberScans'> & { source:RowRequest['source'] };
 class Missing extends Error {}
 
+// Acknowledging incomplete membership is recorded in the selection, and so in the result digest.
+function coverage(result: RowResult) {
+  return JSON.stringify({ ...result.selection, membership_reviewed:undefined });
+}
+
 function sameScan(a: ScanIdentity, b: Record<string,unknown>) {
   return a.scan_name === b.scan_name && a.sol === b.sol;
 }
@@ -133,7 +138,9 @@ export async function reviewComparison(
           previous.result.native_digest !== result.native_digest ||
           previous.result.source_digest !== result.source_digest ||
           previous.result.signal_digest !== result.signal_digest ||
-          !!previous.result.selection.membership_incomplete !== !!result.selection.membership_incomplete
+          coverage(previous.result) !== coverage(result) ||
+          (!previous.result.selection.membership_incomplete &&
+            previous.result.result_digest !== result.result_digest)
         ))) throw new Error('Source changed. Refresh the selection.');
       const opened = statusFor(entry,result);
       return { saved:entry, status:opened.status, row:{...entry.presentation, ...scans, request, result, opened} };

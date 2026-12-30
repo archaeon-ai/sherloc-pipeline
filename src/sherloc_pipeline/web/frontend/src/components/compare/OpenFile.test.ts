@@ -243,8 +243,9 @@ it.each(['all_points','scan_averages'] as const)('reconstructs %s groups by orde
     ...detail(id),scan:{...scan,id,sol_number:Number(id.split('-')[1])},
   }));
   vi.mocked(api.resolveComparisonRow).mockImplementation(async r=>({
-    ...response(r),identity:{members},selection:{membership_incomplete:true},
-  }));
+    ...response(r),identity:{members},result_digest:r.membership_reviewed ? native : other,
+    selection:{membership_incomplete:true,membership_reviewed:!!r.membership_reviewed},
+  } as unknown as RowResult));
   const reviewed = await reviewComparison(saved,new Map(),new AbortController().signal);
   expect(needsConfirmation(reviewed[0])).toBe(true);
   expect(reviewed[0].row?.memberScans?.map(s => s.id)).toEqual(ids);
@@ -360,4 +361,33 @@ it.each([
     expect(screen.queryByText('Result changed') !== null).toBe(changed);
     expect(screen.queryByRole('checkbox') !== null).toBe(changed);
     expect((button('Open') as HTMLButtonElement).disabled).toBe(changed);
+  });
+
+it('refuses to open if the averaged membership changed after review with the same signal', async () => {
+  await addSelections([pointSelection(scan,2)],new AbortController().signal,live);
+  const before = get(comparison);
+  const covered = (n_used:number, n_requested:number, result_digest:string) => async (r:RowRequest) =>
+    ({...response(r),result_digest,selection:{n_requested,n_used,omitted_indices:n_used<n_requested?[6]:[]}} as
+      unknown as RowResult);
+  vi.mocked(api.resolveComparisonRow).mockImplementationOnce(covered(2,2,other))
+    .mockImplementationOnce(covered(2,3,native));
+  render(OpenFile);
+  await read();
+  await screen.findByText('Unchanged');
+  await fireEvent.click(button('Open'));
+  expect(await screen.findByText('Unavailable')).toBeVisible();
+  expect(button('Open')).toBeDisabled();
+  expect(get(comparison)).toBe(before);
+});
+
+it.each(['result_digest','selection'] as const)('refuses a change of the %s alone between review and opening',
+  async field => {
+    vi.mocked(api.resolveComparisonRow).mockImplementationOnce(live).mockImplementationOnce(async r =>
+      ({...response(r),[field]:field==='selection'?{n_requested:3}:native} as RowResult));
+    render(OpenFile);
+    await read();
+    await screen.findByText('Unchanged');
+    await fireEvent.click(button('Open'));
+    expect(await screen.findByText('Unavailable')).toBeVisible();
+    expect(get(comparison).rows).toHaveLength(0);
   });
