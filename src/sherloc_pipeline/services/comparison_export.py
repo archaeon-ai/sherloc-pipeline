@@ -526,6 +526,7 @@ def bundle(rows, proof, actor, started, completed, cancel=None):
             for name, content in proof.files.items():
                 check_cancel(cancel)
                 archive.writestr(name, content)
+    check_cancel(cancel)
     if data:
         data.seek(0)
     return data
