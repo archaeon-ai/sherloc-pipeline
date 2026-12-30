@@ -191,3 +191,41 @@ def test_noise_is_a_row_statistic_of_first_differences():
         d = np.diff(row)
         expected.append(1.4826 * np.median(abs(d - np.median(d))) / np.sqrt(2) or 1.0)
     np.testing.assert_allclose(channel_noise(y), expected, rtol=1e-14)
+
+
+def test_a_dark_strike_leaves_a_hole_but_the_broad_band_is_measured():
+    from sherloc_pipeline.core.hydration import decide_hydration, hydration_settings
+
+    cfg = load_config()
+    x = np.arange(600.0, 4400.0, 8)
+    dark = np.zeros((7, x.size))
+    dark[0, abs(x - 3400) <= 16] = 400
+    light = 40 + np.random.default_rng(51).normal(size=dark.shape)
+    light[0] += 30 * np.exp(-4 * np.log(2) * ((x - 3400) / 200) ** 2)
+    difference = light - dark
+    assert difference[0].min() < -300
+    settings = hydration_settings(x, cfg)
+    mask = hydration_masks(x, difference, dark, settings["hydration_mask"])[0]
+    # The hole also exposes upward runs on its flanks. Enough of the
+    # original Gaussian remains on either side to measure its height.
+    assert np.array_equal(mask, (3344 <= x) & (x <= 3464))
+    result = decide_hydration({"point_idx": 0, "y": difference[0], "hydration_masked": mask}, **settings)
+    assert not result.not_measured
+    assert len(result.peaks) == 1 and abs(result.peaks[0].m_cm1 - 3400) < 5
+
+
+def test_repetition_requires_neighbors_even_for_a_catalogued_anomalous_pixel():
+    from sherloc_pipeline.core.anomalous_pixels import load_anomalous_pixels
+    from sherloc_pipeline.core.calibration import calculate_loupe_wavelength_wavenumber
+
+    x = calculate_loupe_wavelength_wavenumber(2148)[1]
+    channels = [p.channel for p in load_anomalous_pixels() if p.table == "S3" and 3000 < x[p.channel] < 3900]
+    assert len(channels) >= 2
+    for c in channels:
+        y = np.zeros((25, len(x)))
+        y[:12, c] = 50
+        mask = hydration_masks(x, y, np.zeros_like(y), HydrationMaskConfig())
+        assert mask[:12, c].all()
+        y[:12, c-1] = 20
+        # The detector is signal-based. A shared line can stand here too.
+        assert not hydration_masks(x, y, np.zeros_like(y), HydrationMaskConfig())[:, c].any()
