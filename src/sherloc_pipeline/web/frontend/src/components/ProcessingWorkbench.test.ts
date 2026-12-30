@@ -1475,3 +1475,55 @@ describe('ProcessingWorkbench fit R² display', () => {
     }
   });
 });
+
+describe('single-point hydration screening', () => {
+  it.each([{ mask: [] }, { mask: [0, 2] }])('uses the O-H mask $mask independently of ML', async ({ mask }) => {
+    vi.spyOn(api, 'getPointSpectrum').mockResolvedValue(fakeSpectrum(INTENSITY_A, {
+      wavenumber: [3200, 3210, 3220], masked_positions: [1],
+      hydration_masked_positions: mask, hydration_not_measured_positions: [0, 2],
+    }));
+    const gate = { name: 'example', value: 1, threshold: 1, comparison: '>=' as const, passes: true, note: '' };
+    const fit = fakeFit();
+    fit.hydration_batch_check = {
+      outcome: 'stored', screening_note: 'O-H screened for cosmic rays.', summary: 'One stored',
+      rising_baseline: { status: 'off', note: '', rise_noise_min: 2, rr_cut: 1, b_lowA: null, rise_noise: null, rise_rel: null },
+      r2: gate, r2_storage_floor: gate, prefit_snr: gate, input_note: '', store_note: '', setting_differences: [],
+      bands: [
+        { center_cm1: 3200, kept: true, reasons: [] },
+        { center_cm1: 3220, kept: false, reasons: ['O-H not measured'],
+          fitted_channels: { ...gate, value: 2, threshold: 3, passes: false },
+          height_over_error: { ...gate, value: 4.2, threshold: 4 } },
+      ],
+    };
+    const post = vi.spyOn(api, 'postFit').mockResolvedValue(fit);
+    render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { point: '0', domain: 'hydration' } });
+    await flush();
+    await fireEvent.click(await screen.findByText('4. Peak Fit'));
+    expect(screen.getByText(/Stored result/)).toHaveTextContent('3200.0, 3220.0 cm⁻¹');
+    await fireEvent.click(screen.getByText('Fit Spectrum'));
+    expect(post.mock.calls[0][0].hydration_masked_positions).toEqual(mask);
+    await screen.findByText('Would reject');
+    const result = screen.getByRole('region', { name: 'O-H batch decision' });
+    expect(result).toHaveTextContent('Would reject');
+    expect(result).toHaveTextContent('Would store');
+    expect(result).toHaveTextContent('Fitted channels 2 · need ≥ 3');
+    expect(result).toHaveTextContent('Height / standard error 4.20 · need ≥ 4');
+    await fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'minerals' } });
+    expect(screen.queryByText('Would store')).toBeNull();
+    await fireEvent.click(screen.getByText('Fit Spectrum'));
+    expect(post.mock.calls[1][0]).not.toHaveProperty('hydration_masked_positions');
+  });
+
+  it('does not forward point masks from an aggregate', async () => {
+    getAvg.mockResolvedValue(fakeSpectrum(INTENSITY_A, {
+      hydration_masked_positions: [2], hydration_not_measured_positions: [0, 1],
+    }));
+    const post = vi.spyOn(api, 'postFit').mockResolvedValue(fakeFit());
+    render(ProcessingWorkbench, { scanId: SCAN_ID, queryParams: { domain: 'hydration' } });
+    await flush();
+    await fireEvent.click(await screen.findByText('4. Peak Fit'));
+    expect(screen.queryByText(/Stored result/)).toBeNull();
+    await fireEvent.click(screen.getByText('Fit Spectrum'));
+    expect(post.mock.calls[0][0]).not.toHaveProperty('hydration_masked_positions');
+  });
+});

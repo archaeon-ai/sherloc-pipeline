@@ -6,6 +6,7 @@
   import { ApiError } from '../lib/api';
   import type { Peak, BaselineParams, FitParams, FitProvenance, HydrationBatchCheck } from '../lib/types';
   import { bandLine, gateLine, risingBaselineLine } from '../lib/batchCheck';
+  import HydrationStatus from './HydrationStatus.svelte';
   import InfoTooltip from './InfoTooltip.svelte';
 
   const fitRef = `<div class="ref-title">Multi-Gaussian peak fitting</div>
@@ -29,6 +30,8 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   export let wavenumber: number[] = [];
   export let wavelength: number[] | null = null;
   export let intensity: number[] = [];
+  export let hydrationMask: number[] | null = null;
+  export let hydrationUnmeasured: number[] | null = null;
   export let inputGeneration: number = 0;
   export let baselineParams: BaselineParams = { method: 'aspls', lam: 1e6, max_iter: 10 };
   export let collapsed: boolean = true;
@@ -76,9 +79,10 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
   let refused = '';
   let batchCheck: HydrationBatchCheck | null = null;
   let batchCheckGeneration = -1;
+  let checkedInput: number[] | null = null;
   // A check belongs to the input it was computed on: drop it when the input or domain changes.
-  $: if (batchCheck && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) batchCheck = null;
-  $: if (refused && (batchCheckGeneration !== inputGeneration || domain !== 'hydration')) refused = '';
+  $: if (batchCheck && (batchCheckGeneration !== inputGeneration || checkedInput !== intensity || domain !== 'hydration')) batchCheck = null;
+  $: if (refused && (batchCheckGeneration !== inputGeneration || checkedInput !== intensity || domain !== 'hydration')) refused = '';
 
   $: isFluor = domain === 'fluorescence';
   $: unitLabel = domainDefaults[domain]?.unit ?? 'cm⁻¹';
@@ -117,7 +121,7 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
       wavenumber_range: [waveMin, waveMax], max_peaks: maxPeaks,
       min_snr: minSnr, fwhm_bounds: [fwhmMin, fwhmMax], model_selection: modelSelection,
     });
-    const request = interactiveFitRequest(params, wavenumber, wavelength, intensity, unbaselinedIntensity);
+    const request = interactiveFitRequest(params, wavenumber, wavelength, intensity, unbaselinedIntensity, hydrationMask);
     if (request.wavenumber.length === 0) return;
     fitting = true;
     error = '';
@@ -125,7 +129,8 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
     batchCheck = null;
     try {
       const result = await postFit(request);
-      if (gen !== inputGeneration || inputIntensity !== intensity) return;
+      if (gen !== inputGeneration || inputIntensity !== intensity || domain !== params.domain) return;
+      checkedInput = inputIntensity;
       // As in the batch, a point the rising-baseline rule flags is not assessed for
       // hydration: no fit is applied and no band is reported.
       if (hydrationRefused(domain, result)) {
@@ -259,6 +264,10 @@ one minimizing AICc&nbsp;=&nbsp;<i>n</i>&nbsp;ln(RSS/<i>n</i>) + 2<i>k</i> + 2<i
           Fit Spectrum
         {/if}
       </button>
+
+      {#if domain === 'hydration'}
+        <HydrationStatus check={batchCheck} stored={hydrationUnmeasured} {wavenumber} />
+      {/if}
 
       {#if SHOW_BATCH_CHECK && batchCheck}
         <div class="batch-check" class:batch-check-warn={batchCheck.outcome !== 'stored'} data-testid="hydration-batch-check">

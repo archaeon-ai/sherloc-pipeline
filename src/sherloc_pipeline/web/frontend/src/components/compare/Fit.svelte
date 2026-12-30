@@ -105,6 +105,9 @@
   {:else if fit?.status === 'skipped' || fit?.status === 'empty'}
     <p role="status">{fit.status === 'skipped' ? 'Fit skipped.' : 'No peaks were reported in this fit range.'}</p>
   {/if}
+  {#if fit?.hydration_batch_check?.screening_note}
+    <p>{fit.hydration_batch_check.screening_note}</p>
+  {/if}
   <button type="submit" class="btn-primary" disabled={busy || invalid || dirty || (!!$processing && !$processing.fitting)}>
     {$processing?.fitting && $processing.error ? 'Retry' : 'Fit Spectrum'}
   </button>

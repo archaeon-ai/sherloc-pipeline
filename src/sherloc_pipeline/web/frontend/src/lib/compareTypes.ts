@@ -119,7 +119,7 @@ export interface Recipe {
   fitting?: Required<FitParams>;
 }
 
-export type ComparisonFit = Pick<FitResponse, 'n_peaks' | 'peaks' | 'r_squared' | 'model_selection_method'> & {
+export type ComparisonFit = Pick<FitResponse, 'n_peaks' | 'peaks' | 'r_squared' | 'model_selection_method' | 'hydration_batch_check'> & {
   status: 'applied' | 'empty' | 'refused' | 'skipped' | 'failed';
   request: { fitting: Required<FitParams> };
   interval_indices: Bounds | null;

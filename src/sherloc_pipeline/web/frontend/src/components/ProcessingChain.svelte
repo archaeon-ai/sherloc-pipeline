@@ -31,6 +31,8 @@
   export let wavenumber: number[] = [];
   export let wavelength: number[] | null = null;
   export let intensity: number[] = [];
+  export let hydrationMask: number[] | null = null;
+  export let hydrationUnmeasured: number[] | null = null;
   export let inputToken: number = 0;
   export let scanPpp: number = 1;
   export let isAverageMode: boolean = true;
@@ -396,6 +398,8 @@
     {wavelength}
     intensity={fitStepInput}
     unbaselinedIntensity={fitStepUnbaselined}
+    {hydrationMask}
+    {hydrationUnmeasured}
     {initialDomain}
     {onRegionSwitch}
     {inputGeneration}
