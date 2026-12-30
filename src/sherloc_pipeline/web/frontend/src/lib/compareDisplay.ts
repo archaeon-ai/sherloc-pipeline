@@ -1,16 +1,6 @@
-import type { Bounds, ComparisonRow, DisplayMode, Match, RowResult } from './compareTypes';
-
-export const palette = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#000000'];
-export const strokes = ['solid', 'longdash', 'dashdot', 'dot'] as const;
-
-export function stroke(slot: number, mode: DisplayMode = 'stack') {
-  const shift = mode === 'overlay' ? slot % palette.length : 0;
-  return strokes[(Math.floor(slot / palette.length) + shift) % strokes.length];
-}
-
-export function lineSample(slot: number, mode: DisplayMode = 'stack') {
-  return { solid: 'none', longdash: '9,3', dashdot: '7.5,3,1.5,3', dot: '1.5,2.25' }[stroke(slot, mode)];
-}
+import type { Bounds, ComparisonRow, DisplayMode, FigureOptions, Match, RowResult } from './compareTypes';
+import { checkStrokes, rowLabels, validAxis, validStyle } from './compareFormat';
+export { palette, strokes, stroke, lineSample } from './compareFormat';
 
 export function median(values: number[]) {
   const ordered = [...values].sort((a,b) => a-b);
@@ -126,7 +116,7 @@ function commonCoverage(rows: ComparisonRow[], low: number, high: number) {
 
 export type Geometry = ReturnType<typeof stack>;
 
-export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode = 'stack', match?: Match) {
+export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode = 'stack', match?: Match, options: FigureOptions = {}) {
   const nm = rows[0]?.request.recipe.region === 'R123';
   const axes = rows.map(row => extent(row.result.x));
   let low = range?.[0] ?? Math.max(nm ? 276 : 640, ...axes.map(a => a.min));
@@ -135,7 +125,13 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
     low = Math.min(...axes.map(a => a.min));
     high = Math.max(...axes.map(a => a.max));
   }
+  const horizontal = options.x_axis ?? {};
+  const vertical = options.y_axis ?? {};
+  low = horizontal.minimum ?? low;
+  high = horizontal.maximum ?? high;
   const common = commonCoverage(rows, low, high);
+  const labels = rowLabels(rows);
+  const warnings = checkStrokes(rows, mode, labels);
   const measured = match && measureAll(rows, match);
   const scales = measured?.scales ?? rows.map(r => r.displayScale ?? 1);
   let valid = (!match || !!measured?.scales) && low < high && Number.isFinite(high - low);
@@ -167,20 +163,35 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
   });
   const bounds = spans.map(({ index, min, max }) => ({ min: min + offsets[index], max: max + offsets[index] }));
   const overlap = mode === 'stack' && bounds.some((b,i) => i > 0 && bounds[i - 1].min <= b.max);
-  const bottom = spans.length ? Math.min(...bounds.map(b => b.min)) : 0;
-  const top = spans.length ? Math.max(...bounds.map(b => b.max)) : 1;
-  const pad = 0.05 * (top - bottom || 1);
-  if (!Number.isFinite(top + pad - (bottom - pad)) || top + pad <= bottom - pad) valid = false;
+  const min = spans.length ? Math.min(...bounds.map(b => b.min)) : 0;
+  const max = spans.length ? Math.max(...bounds.map(b => b.max)) : 1;
+  const pad = 0.05 * (max - min || 1);
+  const bottom = vertical.minimum ?? min - pad;
+  const top = vertical.maximum ?? max + pad;
+  if (!validAxis(horizontal,low,high) || !validAxis(vertical,bottom,top)
+    || !rows.every(r => validStyle(r.style)) || new Set(labels).size !== labels.length
+    || (nm && options.reverse_x)) valid = false;
+  const cropped = bounds.some(b => b.min < bottom || b.max > top);
+  const hidden = bounds.some(b => b.max < bottom || b.min > top);
+  if (cropped) warnings.push('Intensity cropped');
+  if (overlap) warnings.push('Stacked spectra overlap or cross in the current range.');
+  if ((overlap || mode === 'overlay') && rows.filter(r => r.result.fit_y).length > 1) {
+    warnings.push('Overlapping fits may be difficult to distinguish.');
+  }
   const relative = !!match || rows.some(r => r.displayScale != null);
   const unit = rows[0]?.result.y_unit;
   const comparable = (unit === 'counts' || unit === 'au') && rows.every(r => r.result.y_unit === unit);
   const yUnit = comparable ? unit : 'source units';
-  const label = relative
-    ? 'Relative intensity' + (mode === 'stack' ? ' (offset)' : '')
-    : 'Intensity (' + yUnit + (mode === 'stack' ? ', offset)' : ')');
+  const xTitle = horizontal.title ?? (nm ? 'Wavelength' : 'Raman shift');
+  const xSuffix = nm ? ' (nm)' : ' (cm⁻¹)';
+  const yTitle = vertical.title ?? (relative ? 'Relative intensity' : 'Intensity');
+  const ySuffix = relative ? (mode === 'stack' ? ' (offset)' : '')
+    : ' (' + yUnit + (mode === 'stack' ? ', offset)' : ')');
+  const label = vertical.visible === false ? '' : yTitle + ySuffix;
+  const xLabel = horizontal.visible === false ? '' : xTitle + xSuffix;
   return {
-    low, high, bottom: bottom - pad, top: top + pad, automatic, offsets, scales, gap, overlap, common, absent,
-    mode, label, comparable, valid, measurements: measured?.measurements, match,
+    low, high, bottom, top, automatic, offsets, scales, gap, overlap, common, absent,
+    mode, label, xLabel, relative, xTitle, yTitle, xSuffix, ySuffix, labels, options, warnings, cropped, hidden, comparable, valid, measurements: measured?.measurements, match,
   };
 }
 

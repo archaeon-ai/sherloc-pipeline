@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { resolveComparisonRow } from '../../lib/api';
   import {
-    applyRecipe, cancelProcessing, comparison, processing, processTargets, setKeepOwn,
+    applyRecipe, cancelProcessing, comparison, horizontalRange, processing, processTargets, setKeepOwn,
   } from '../../lib/compareStore';
   import type { ComparisonRow, Recipe } from '../../lib/compareTypes';
   import Fit from './Fit.svelte';
@@ -26,7 +26,9 @@
   const baseline = initial.baseline ?? row.result.defaults.baseline;
   let logLambda = Math.log10(baseline.lam);
   let iterations = baseline.max_iter;
-  let range = baseline.wavenumber_range && $comparison.xRange ? 'zoom' : 'full';
+  let zoomRange = horizontalRange($comparison);
+  $: zoomRange = horizontalRange($comparison);
+  let range = baseline.wavenumber_range && zoomRange ? 'zoom' : 'full';
 
   $: targets = processTargets($comparison.rows, id, all);
   $: canMask = targets.every(r => (r.memberScans ?? [r.scan])
@@ -37,7 +39,7 @@
   $: needsBase = level !== 'norm';
   $: pointWarning = needsBg && targets.some(r => r.request.source.kind === 'point');
   $: valid = targets.length > 0 && (cleaning !== 'ml' || canMask)
-    && (!needsBg || (!!background && !(autoScale && missingExposure))) && (!needsBase || range !== 'zoom' || !!$comparison.xRange);
+    && (!needsBg || (!!background && !(autoScale && missingExposure))) && (!needsBase || range !== 'zoom' || !!zoomRange);
   $: appliedBg = row.result.steps.find(step => step.operation === 'background');
   $: appliedBase = row.result.steps.find(step => step.operation === 'baseline');
   $: fitMessages = (row.result.steps.find(step => step.operation === 'fit')?.results.reasons ?? []) as string[];
@@ -62,7 +64,7 @@
     if (needsBase) {
       recipe.baseline = {
         method: baseline.method, lam: 10 ** logLambda, max_iter: iterations,
-        ...(range === 'zoom' && $comparison.xRange ? { wavenumber_range: $comparison.xRange } : {}),
+        ...(range === 'zoom' && zoomRange ? { wavenumber_range: zoomRange } : {}),
       };
     }
     const revision = editRevision;
@@ -141,13 +143,13 @@
         <label>asPLS baseline
           <select bind:value={range}>
             <option value="full">Full range</option>
-            <option value="zoom" disabled={!raman || !$comparison.xRange}>Current zoom</option>
+            <option value="zoom" disabled={!raman || !zoomRange}>Current zoom</option>
           </select>
         </label>
         <label>Iterations<input type="number" required min="1" max="50" step="1" bind:value={iterations} /></label>
       </div>
-      {#if range === 'zoom' && $comparison.xRange}
-        <p>{$comparison.xRange.map(x => +x.toFixed(3)).join('–')} cm⁻¹</p>
+      {#if range === 'zoom' && zoomRange}
+        <p>{zoomRange.map(x => +x.toFixed(3)).join('–')} cm⁻¹</p>
       {/if}
       <label>λ &nbsp; {(10 ** logLambda).toExponential(1)}
         <input aria-label="Smoothness" type="range" min="4" max="8" step="0.1" bind:value={logLambda} />

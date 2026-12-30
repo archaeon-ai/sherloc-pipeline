@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatValue, lineSample, nearest, palette, type Geometry } from '../../lib/compareDisplay';
+  import { formatValue, nearest, type Geometry } from '../../lib/compareDisplay';
+  import { styleOf } from '../../lib/compareFormat';
   import { groupMethod, memberText } from '../../lib/compareGroups';
   import type { ComparisonRow } from '../../lib/compareTypes';
 
@@ -12,7 +13,8 @@
 
   $: unit = rows[0].request.recipe.region === 'R123' ? 'nm' : 'cm⁻¹';
   $: ({ low, high, bottom, top } = geometry);
-  $: left = area.left + area.width * (query - low) / (high - low);
+  $: reverse = geometry.options.reverse_x;
+  $: left = area.left + area.width * (reverse ? high-query : query-low) / (high-low);
   $: samples = rows.map((row,i) => {
     const indices = nearest(row.result, query);
     const id = row.request.row_id;
@@ -21,8 +23,8 @@
     const x = row.result.x[index], y = row.result.y[index];
     const plotted = y * geometry.scales[i] + geometry.offsets[i];
     return {
-      row, id, indices, choice, index, x, y, plotted, color: palette[row.paletteSlot % palette.length],
-      px: area.width * (x-low) / (high-low), py: area.height * (top-plotted) / (top-bottom),
+      row, id, indices, choice, index, x, y, plotted, ...styleOf(row,geometry.mode), name:geometry.labels[i],
+      px: area.width * (reverse ? high-x : x-low) / (high-low), py: area.height * (top-plotted) / (top-bottom),
     };
   });
 
@@ -55,8 +57,8 @@
         {@const count = sample.indices.length}
         <tr class:active={sample.id === active}>
           <th scope="row">
-            <svg width="22" height="8" aria-hidden="true"><line x2="22" y1="4" y2="4" stroke={sample.color} stroke-width="2" stroke-dasharray={lineSample(row.paletteSlot,geometry.mode)} /></svg>
-            {row.result.label}
+            <svg width="22" height="8" aria-hidden="true"><line x2="22" y1="4" y2="4" stroke={sample.color} stroke-width={sample.width} stroke-dasharray={sample.dash} /></svg>
+            {sample.name}
             {#if row.request.source.kind === 'group'}
               <span>{groupMethod(row.result.selection)}</span>
               {@const exposure = row.result.selection.exposure}
@@ -78,10 +80,10 @@
             <td>
               {sample.index}
               {#if count > 1}
-                <button disabled={!sample.choice} aria-label={'Previous ' + row.result.label}
+                <button disabled={!sample.choice} aria-label={'Previous ' + sample.name}
                   on:click={() => advance(sample.id,-1)}>‹</button>
                 {sample.choice + 1} of {count} at this {unit === 'nm' ? 'wavelength' : 'position'}
-                <button disabled={sample.choice === count-1} aria-label={'Next ' + row.result.label}
+                <button disabled={sample.choice === count-1} aria-label={'Next ' + sample.name}
                   on:click={() => advance(sample.id,1)}>›</button>
               {:else}
                 <span>One native sample</span>

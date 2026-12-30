@@ -134,7 +134,7 @@ export interface RowResult {
   source_digest: string;
   result_digest: string;
   native_digest: string;
-  defaults: { modz: Required<DespikeParams>; baseline: Baseline };
+  defaults: { figure?: ArtworkDefaults; modz: Required<DespikeParams>; baseline: Baseline };
   selection: Partial<AverageResult & GroupEvidence> & Record<string, unknown>;
   label: string;
   axis: {
@@ -167,6 +167,55 @@ export interface RowResult {
   synthetic: boolean;
 }
 
+export interface ArtworkDefaults {
+  science_mm: { one_column: number; two_columns: number };
+  alternate_mm: { alternate_one: number; alternate_two: number; alternate_three: number };
+  text_pt: number;
+  axes_width_pt: number;
+  trace_width_pt: number;
+  font_families: string[];
+}
+
+export interface PageOptions {
+  preset: keyof ArtworkDefaults['science_mm'] | keyof ArtworkDefaults['alternate_mm'];
+  width_mm?: number;
+  height_mm?: number;
+  text_pt?: number;
+}
+
+export type Pattern = 'solid' | 'longdash' | 'dot' | 'dashdot';
+export interface RowStyle {
+  name?: string;
+  color?: string;
+  line?: Pattern;
+  width_pt?: number;
+}
+
+export interface AxisOptions {
+  visible?: boolean;
+  title?: string;
+  minimum?: number;
+  maximum?: number;
+  interval?: number;
+  numbers?: boolean;
+  ticks?: boolean;
+}
+
+export interface FigureOptions {
+  x_axis?: AxisOptions;
+  y_axis?: AxisOptions;
+  reverse_x?: boolean;
+  grid?: 'off' | 'x' | 'y' | 'both';
+  grid_line?: 'solid' | 'dotted';
+  legend_position?: 'off' | 'above' | 'below' | 'right';
+  legend_content?: 'auto' | 'numbers' | 'names' | 'names_and_path';
+}
+
+export interface FormatDraft {
+  rows: ComparisonRow[];
+  options: FigureOptions;
+}
+
 export type DisplayMode = 'stack' | 'overlay';
 
 export interface Match {
@@ -175,6 +224,7 @@ export interface Match {
 }
 
 export interface ComparisonRow {
+  style?: RowStyle;
   adjustment?: number;
   displayScale?: number;
   paletteSlot: number;
@@ -190,6 +240,7 @@ export interface ExportRequest {
   revision: number;
   rows: { request: RowRequest; result_digest: string }[];
   display: {
+    options: FigureOptions & { styles: Record<string, RowStyle>; page?: PageOptions };
     active_id: string;
     mode: DisplayMode;
     manual_offsets: Record<string,number>;
