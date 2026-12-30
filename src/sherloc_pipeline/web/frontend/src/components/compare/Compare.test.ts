@@ -153,6 +153,21 @@ it('previews a grid from Format and leaves the plot as it was on Cancel', async 
   await waitFor(() => expect(grids()).toEqual(before));
 });
 
+it('offers to open a comparison file and keeps the comparison when the file is not one', async () => {
+  render(Compare);
+  await fireEvent.click(await selectPoints(0, 4));
+  await waitFor(() => expect(get(comparison).rows).toHaveLength(2));
+  const before = get(comparison);
+  await fireEvent.click(screen.getByRole('button', { name: 'Open a comparison file' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Open a comparison file' }));
+  const file = new File(['{"schema_version":"another/1"}'], 'metadata.json', { type: 'application/json' });
+  await fireEvent.change(dialog.getByLabelText(/metadata.json or comparison.zip/), { target: { files: [file] } });
+  expect(await dialog.findByRole('alert')).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Open' })).toBeDisabled();
+  await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(get(comparison)).toBe(before);
+});
+
 it('keeps the draft on a failed row without committing the other spectrum', async () => {
   render(Compare);
   const add = await selectPoints(0, 9);
