@@ -337,3 +337,15 @@ def test_prior_point_failures_take_precedence():
     fit.peaks = []
     short = hydration_batch_check(load_config(), x[:12], y[:12], None, fit, **params)
     assert short.outcome == "not_fitted"
+
+
+@pytest.mark.asyncio
+async def test_absent_request_field_does_not_enable_screening(shipped_fit_client):
+    y = scan_tests().arrays()["difference"][2]
+    response = await shipped_fit_client.post("/api/process/fit", json={
+        "wavenumber": X.tolist(), "intensity": y.tolist(), "params": {"fitting": PRESET},
+    })
+    assert response.status_code == 200
+    check = response.json()["hydration_batch_check"]
+    assert "not screened for cosmic rays" in check["screening_note"]
+    assert check["bands"][0]["kept"] and check["bands"][0]["fitted_channels"] is None

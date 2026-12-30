@@ -20,6 +20,7 @@ from sherloc_pipeline.services.map_fitting import (
 from sherloc_pipeline.web.schemas import MapJobFitPointDTO
 from sherloc_pipeline.web.ws_map import make_fitting_callbacks
 from tests.unit.services.test_hydration_mask import X, scan_tests
+from tests.unit.services.test_map_fitting_pds import pds_scan as pds_scan
 from tests.unit.web.synthetic_scans import synthetic_id
 from tests.unit.web.test_compare import SCAN, database as database
 from tests.unit.web.test_map_job_progress import _make_ctx
@@ -169,3 +170,167 @@ def test_absent_spectrum_and_failed_fit_are_not_non_detections(database, monkeyp
     absent, failed = (point.results["hydration"] for point in fitted)
     assert absent.status == failed.status == "not_assessed"
     assert absent.reason == "No R1 spectrum" and failed.reason == "O-H fit failed"
+
+
+def test_interpolation_respects_the_machine_window_and_the_configured_method():
+    r1 = np.zeros(2148, bool)
+    r1[[51, 52, 53, 54, 55, 573, 574, 575]] = True
+    x = np.arange(8, dtype=float)
+    y = np.array([5, 99, 8, 60, 15.003, 22, 99, 90])
+    ml = SimpleNamespace(channel_indices=[51, 52, 54, 574, 575])
+    cfg = {"preprocessing": {"despike": {"interpolation_method": "nearest"}}}
+    _, nearest, _ = map_hydration.map_hydration_input(y, x, r1, 1, (ml, None), cfg)
+    assert nearest.tolist() == [5, 5, 8, 8, 15.003, 22, 22, 90]
+    _, linear, _ = map_hydration.map_hydration_input(y, x, r1, 1, (ml, None), {})
+    assert linear[3] == float(f"{(8 + 15.003)/2:.3f}")
+    assert linear[[0, 1, 6, 7]].tolist() == [5, 6.5, 56, 90]
+
+
+def test_no_machine_replacement_for_an_empty_mask(monkeypatch):
+    def unexpected(*args):
+        pytest.fail("no channel needs interpolation")
+
+    monkeypatch.setattr(map_hydration, "apply_mask_replacement", unexpected)
+    empty = SimpleNamespace(channel_indices=[])
+    y = np.linspace(0, 10, len(X))
+    _, signal, mask = map_hydration.map_hydration_input(y, X, np.ones(len(X), bool), 2, (empty, empty), {})
+    np.testing.assert_allclose(signal, (2*y).round(3), atol=0.0005)
+    assert mask is not None and not mask.any()
+
+
+def test_hydration_only_uses_unbaselined_input_and_handles_missing_photodiode(database, monkeypatch):
+    from sherloc_pipeline.database.models import ScanPointORM
+    from sherloc_pipeline.services import map_fitting
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("hydration does not use the interactive despike or baseline")
+
+    monkeypatch.setattr(map_fitting, "_preprocess_r1_intensity", unexpected)
+    monkeypatch.setattr(map_fitting, "build_weight_vector_from_windows", unexpected)
+    cfg = {"preprocessing": {"laser_normalization": {"allow_missing_photodiode": True},
+                             "baseline": {"iters": 6}}, "fitting": {"hydration_max_peaks": 1}}
+    inputs, results, logs = [], [], []
+    decide = map_hydration.decide_hydration
+
+    def record(point, **settings):
+        inputs.append((point, settings))
+        return decide(point, **settings)
+
+    monkeypatch.setattr(map_hydration, "decide_hydration", record)
+    with get_session_factory(database).begin() as session:
+        pid = synthetic_id(9000, 1)
+        session.get(ScanPointORM, pid).photodiode_mean = None
+        session.flush()
+        raw = map_fitting._load_point_spectra(session, [pid])[pid]
+        summary = MapFitService(cfg).run_map_fit(
+            session, SCAN, ["hydration"], [1], {}, results.append, lambda *a: None,
+            lambda i, text: logs.append(text), threading.Event(),
+        )
+    point, settings = inputs[0]
+    assert point["point_idx"] == 1 and point["hydration_masked"] is None
+    assert np.array_equal(point["y"], raw[52:575].astype(float).round(3))
+    assert settings["fit_cfg_oh"]["max_peaks"] == 1
+    assert settings["rising_baseline"].baseline.iters == 6
+    assert results[0].results["hydration"].screened is False
+    assert summary.laser_norm_not_applied == [1]
+    assert any("O-H fitted before baseline subtraction" in line for line in logs)
+
+
+def test_other_map_domains_keep_their_preprocessing_and_filters(database, monkeypatch):
+    from sherloc_pipeline.services import map_fitting
+
+    def no_masks(*args):
+        pytest.fail("a non-hydration request read the hydration masks")
+
+    def no_hydration(*args, **kwargs):
+        pytest.fail("a non-hydration request used the O-H fit")
+
+    monkeypatch.setattr(map_fitting, "stored_masks", no_masks)
+    monkeypatch.setattr(map_fitting, "fit_map_hydration", no_hydration)
+    prep, inputs, logs = [], [], []
+
+    def preprocess(x, y, bl_params, bl_weights, *, despike_params, despike):
+        prep.append((bl_params, bl_weights, despike_params, despike))
+        if despike:
+            raise ValueError("force the unmodified input fallback")
+        return y + 11
+
+    def fit(x, y, cfg, roi, negative_spike_sigma):
+        inputs.append((y, roi, negative_spike_sigma))
+        return FitResult([], 0, 0, 0, []), None
+
+    monkeypatch.setattr(map_fitting, "_preprocess_r1_intensity", preprocess)
+    monkeypatch.setattr(map_fitting, "fit_spectrum", fit)
+    cfg = {"fitting": {"minerals_negative_spike_sigma": 7}, "preprocessing": {"baseline": {"iters": 7}}}
+    with get_session_factory(database)() as session:
+        pid = synthetic_id(9000, 0)
+        raw = map_fitting._load_point_spectra(session, [pid])[pid]
+        MapFitService(cfg).run_map_fit(
+            session, SCAN, ["minerals", "organics"], [0], {}, lambda *a: None, lambda *a: None,
+            lambda i, text: logs.append(text), threading.Event(),
+        )
+    assert [v[-1] for v in prep] == [False, True]
+    assert all(p.iters == 7 and w.size == len(X) and d is not None for p, w, d, _ in prep)
+    assert not any("O-H fitted" in line for line in logs)
+    assert [row[-1] for row in inputs] == [7, None]
+    assert [row[1] for row in inputs] == [(700, 1200), (1250, 1850)]
+    assert np.array_equal(inputs[0][0], raw[52:575] * 1.033 + 11)
+    assert np.array_equal(inputs[1][0], raw[52:575] * 1.033)
+
+
+def test_mixed_point_keeps_strong_and_weak_bands_and_reports_the_gap(monkeypatch):
+    from sherloc_pipeline.core.hydration import HydrationDecision
+
+    weak = PeakFit(3550, 14, 50, 21, 45, 2.88, False, True, True)
+    strong = PeakFit(3200, 80, 100, 42, 710, 15, True, True, True)
+    decision = HydrationDecision({"oh_not_measured": "3698.1;3800.1"}, [410], [weak, strong],
+                                 FitResult([weak, strong], 0.77777, 12, 71, []))
+    monkeypatch.setattr(map_hydration, "decide_hydration", lambda *a, **kw: decision)
+    result = _fit(np.zeros_like(X), np.zeros(len(X), bool))
+    assert result.screened and result.status == "measured"
+    assert result.reason == "Too few fitted channels at 3698.1, 3800.1 cm⁻¹"
+    assert [p["center_cm1"] for p in result.peaks] == [3550, 3200]
+    assert all(p["r2"] == 0.7778 for p in result.peaks)
+
+
+def test_upstream_normalization_uses_embedded_axis_without_a_machine_lookup(pds_scan, monkeypatch):
+    from sherloc_pipeline.services import map_fitting
+    from tests.unit.services.test_map_fitting_pds import pds_wavelength
+
+    session, scan = pds_scan
+    captured = []
+    prepare = map_fitting.map_hydration_input
+
+    def capture(raw, x, r1, factor, masks, config):
+        captured.append((raw.copy(), x.copy(), r1.copy(), factor, masks))
+        return prepare(raw, x, r1, factor, masks, config)
+
+    monkeypatch.setattr(map_fitting, "stored_masks", lambda *args: pytest.fail("unexpected R1 mask query"))
+    monkeypatch.setattr(map_fitting, "map_hydration_input", capture)
+    results = []
+    MapFitService({}).run_map_fit(session, scan.id, ["hydration"], None, {}, results.append,
+                                lambda *a: None, lambda *a: None, threading.Event())
+    assert len(captured) == len(results) == 2
+    for (_, _, r1, factor, masks), result in zip(captured, results):
+        assert np.array_equal(r1, map_fitting.get_region_wavelength_mask(pds_wavelength(), "R1"))
+        assert factor is None and masks == (None, None)
+        assert result.results["hydration"].status == "measured"
+        assert result.results["hydration"].screened is False
+
+
+def test_failed_assessment_is_reported_in_the_map_log(database, monkeypatch):
+    from sherloc_pipeline.services import map_fitting
+
+    def broken(*args):
+        raise ValueError("fit did not converge")
+
+    logs, points = [], []
+    monkeypatch.setattr(map_fitting, "_fit_raman_domain", broken)
+    with get_session_factory(database)() as session:
+        MapFitService({}).run_map_fit(
+            session, SCAN, ["minerals", "hydration"], [0], {}, points.append,
+            lambda *a: None, lambda i, text: logs.append(text), threading.Event(),
+        )
+    assert points[0].results["minerals"].status == "missing"
+    assert points[0].results["hydration"].status == "not_assessed"
+    assert any("O-H fit failed" in line for line in logs)
