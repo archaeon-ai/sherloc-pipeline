@@ -230,8 +230,9 @@ export function processTargets(rows: ComparisonRow[], id: string, all: boolean) 
 
 // The reduction as it was carried out. The configuration behind an automatic trim can change.
 function reduction(result: RowResult) {
-  const average = result.selection.average;
-  return JSON.stringify(average && [average.method, average.resolved_trim_pct, average.cut_per_tail]);
+  const { average, members = [] } = result.selection;
+  return JSON.stringify([average, ...members.map(member => member.average)].map(
+    item => item && [item.method, item.resolved_trim_pct, item.cut_per_tail]));
 }
 
 export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {

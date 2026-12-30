@@ -155,6 +155,20 @@ it('refuses a mask edit that would also change the resolved trim', async () => {
   expect(get(comparison).rows[0].request.recipe).toEqual(masked);
 });
 
+it('refuses a mask edit that would change the trim of one scan in a group', async () => {
+  const grouped = (cut_per_tail: number) => async (r: RowRequest) => ({
+    ...result(r), selection: { members: [
+      { id: 'a', average: { method: 'mean', resolved_trim_pct: null, cut_per_tail: 0 } },
+      { id: 'b', average: { method: 'trim_mean', resolved_trim_pct: 0.02, cut_per_tail } },
+    ] },
+  } as unknown as RowResult);
+  await addSelections([selection(0)],new AbortController().signal,grouped(1));
+  const previous = get(comparison);
+  await applyRecipe('r1',false,{ ...raw, despike_method: 'ml' } as Recipe,grouped(3));
+  expect(get(comparison)).toBe(previous);
+  expect(get(processing)?.error).toMatch(/Result changed/);
+});
+
 it('keeps the warning of a protected point while other rows are edited', async () => {
   const warning = 'Background subtraction on single points may introduce artifacts. Consider using averaged spectra.';
   const average = { ...selection(1), source: { kind: 'scan', id: 'synthetic-1', average: { method: 'mean' } } };
