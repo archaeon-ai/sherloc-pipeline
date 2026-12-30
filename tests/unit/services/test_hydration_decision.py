@@ -40,3 +40,94 @@ def test_worker_uses_the_shared_decision(tmp_path, index):
         assert not model[~expected.use].any()
         assert np.array_equal(y[expected.use][kwargs["oh_mask"][expected.use]],
                               (point["y"][expected.use] - expected.line)[kwargs["oh_mask"][expected.use]])
+
+
+def test_settings_are_the_batch_values_and_respect_overrides():
+    from types import SimpleNamespace
+
+    x = np.array([2700, 2800, 3000, 3800, 3900, 3950])
+    settings = hydration_settings(x, SimpleNamespace(fitting={}, preprocessing={}))
+    assert settings["oh_roi"] == (2800, 3900)
+    assert settings["oh_mask"].tolist() == [False, True, True, True, True, False]
+    assert settings["n_edge"] == 5
+    assert settings["prefit_min_snr"] == settings["fit_cfg_oh"]["min_snr"] == 3
+    assert settings["r2_min"] == settings["fit_cfg_oh"]["r_squared_min"] == 0.25
+    assert (settings["center_lo"], settings["center_hi"]) == (3000, 3900)
+    assert settings["fit_cfg_oh"]["max_peaks"] == 2
+    assert settings["fit_cfg_oh"]["fit_fwhm_min_initial_cm1"] == 50
+    assert settings["fit_cfg_oh"]["filter_fwhm_min_cm1"] == 50
+    assert settings["fit_cfg_oh"]["fwhm_max_cm1"] == 300
+    overrides = dict(
+        hydration_max_peaks=1, hydration_prefit_min_snr=2.1, hydration_min_snr=3.1, hydration_r2_min=0.4,
+        hydration_fit_range=[3000, 3800], hydration_center_range=[3100, 3700], hydration_fwhm_min_cm1=60,
+        hydration_fwhm_max_cm1=240, slit_pref_weight=0.7,
+    )
+    cfg = SimpleNamespace(fitting=overrides, preprocessing={})
+    settings = hydration_settings(x, cfg)
+    assert settings["oh_roi"] == (3000, 3800)
+    assert settings["oh_mask"].tolist() == [False, False, True, True, False, False]
+    assert settings["prefit_min_snr"] == 2.1
+    assert settings["r2_min"] == 0.4
+    assert (settings["center_lo"], settings["center_hi"]) == (3100, 3700)
+    assert settings["fit_cfg_oh"] == {
+        **overrides, "max_peaks": 1, "min_snr": 3.1, "r_squared_min": 0.4, "slit_pref_weight": 0,
+        "fit_fwhm_min_initial_cm1": 60, "filter_fwhm_min_cm1": 60, "fwhm_max_cm1": 240,
+    }
+    assert cfg.fitting["slit_pref_weight"] == 0.7
+
+
+def test_baseline_statistics_see_the_full_row():
+    from sherloc_pipeline.core.rising_baseline import rising_baseline_stats
+
+    settings = hydration_settings(X, load_config())
+    for y in (np.zeros_like(X), np.maximum(0, X - 900) + np.cos(X) + 50):
+        point = {"point_idx": 4, "y": y, "hydration_masked": (X > 2660) & (X < 3730)}
+        rb = rising_baseline_stats(X, y, settings["rising_baseline"])
+        result = decide_hydration(point, **settings)
+        row = result.summary_row
+        for field in ("b_lowA", "rise_rel", "rise_noise"):
+            expected = getattr(rb, field)
+            assert row[field] == (expected if expected is not None else "")
+        assert row["rising_baseline_flagged"] == rb.flagged
+        assert row["oh_assessed"] == (not rb.flagged)
+        assert row["rising_baseline_note"] == ("skipped_rising_baseline" if rb.flagged else rb.note)
+        skipped = decide_hydration(point, **settings, rising_baseline_skip="input_baselined").summary_row
+        assert skipped["rising_baseline_note"] == "input_baselined" and skipped["oh_assessed"]
+
+
+def test_fit_window_and_storage_boundaries(monkeypatch):
+    from sherloc_pipeline.core import fitting
+    from sherloc_pipeline.models.fitting import FitResult, PeakFit
+
+    x = np.arange(1900., 4010., 10.)
+    settings = hydration_settings(x, load_config())
+    settings["rising_baseline"] = None
+    inside = settings["oh_mask"]
+    point = {"point_idx": 7, "y": np.zeros_like(x)}
+    candidates = [PeakFit(c, 10., 50., 21., 40., 8., True, True, True, pass_sharpness=c!=3300)
+                  for c in (2999.99, 3000, 3300, 3900, 3900.01)]
+    calls = []
+
+    def fit(x, y, cfg, roi, noise):
+        calls.append((x, y))
+        return FitResult(candidates, 0.25, 0., 1, []), y, y
+
+    monkeypatch.setattr(fitting, "fit_hydration_spectrum", fit)
+    decision = decide_hydration(point, **settings)
+    assert [p.m_cm1 for p in decision.peaks] == [3000, 3900]
+    assert "oh_assessed" not in decision.summary_row
+    # Zero noise bypasses the pre-fit ratio. Exactly ten samples can reach the solver.
+    for n in (9, 10):
+        mask = inside.copy()
+        mask[np.flatnonzero(inside)[:n]] = False
+        decision = decide_hydration({**point, "hydration_masked": mask}, **settings)
+        assert decision.summary_row["oh_channels_masked"] == int(inside.sum()) - n
+        if n < 10:
+            assert decision.not_measured == np.flatnonzero(inside).tolist()
+            assert decision.summary_row["oh_not_measured"] == "window" and len(calls) == 1
+        else:
+            assert len(calls) == 2 and np.array_equal(calls[-1][0], x[~mask])
+            assert decision.summary_row["oh_not_measured"] == "3000.0;3900.0"
+            assert decision.summary_row["oh_low_height"] == ""
+            expected = (abs(x - 3000) <= 25) | (abs(x - 3900) <= 25)
+            assert decision.not_measured == np.flatnonzero(expected).tolist()

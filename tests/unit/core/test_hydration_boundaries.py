@@ -119,3 +119,62 @@ def test_singular_heights_and_roi_support():
     checks = hm.check_bands(x, y, use, [peak, outside], roi, CFG)
     assert len(checks) == 2
     assert all(c.height_over_error == 0 and not c.kept for c in checks)
+
+
+def test_step_is_symmetric_and_rejects_flat_and_truncated_shapes():
+    y = np.zeros(41)
+    y[17:] -= 30
+    assert hm._largest_step(y, 0, 16, 20) == 30
+    # The flagged sample itself has zero height above the side level.
+    y.fill(0)
+    y[21:25] = 1
+    assert not hm._line_shaped(y, 1, 20, 20, CFG)
+    for edge in (np.arange(30.), np.arange(30.)[::-1]):
+        top = int(edge.argmax())
+        assert not hm._line_shaped(edge, 1, top, top, CFG)
+    y.fill(0)
+    y[11:21] = np.array([0.1, 0.3, 0.5, 0.75, 1, 0.9, 0.75, 0.5, 0.3, 0.1]) * 1e-10
+    assert not hm._line_shaped(y, 1e-12, 13, 18, CFG)
+
+
+def test_shoulder_requires_a_link_at_the_top_and_a_small_relative_step():
+    z = np.zeros(41)
+    z[[14, 16]] = [6, 9]
+    line = np.zeros_like(z, bool)
+    line[20] = True
+    y = np.full_like(z, 500)
+    y[13:21] += [1, 2, 3, 7, 6, 5, 4, 4]
+    # Test the shoulder separately from the line-width protection.
+    cfg = replace(CFG, line_width_min_channels=20)
+    assert not hm._rays(z, line, [(16, 20)], y, 1, cfg).any()
+    assert hm._rays(z, np.zeros_like(line), [(16, 20)], y, 1, cfg)[16]
+    y[16] += 50
+    assert hm._rays(z, line, [(16, 20)], y, 1, cfg)[16]
+
+
+def test_height_scale_includes_all_input_channels_in_the_screening_window():
+    rng = np.random.default_rng(8)
+    x = np.arange(2500, 4200, 8)
+    e = rng.normal(size=len(x)+2)
+    y = (e[2:] - 2*e[1:-1] + e[:-2]) / np.sqrt(6)
+    g = np.exp(-4*np.log(2)*((x-3400) / 120)**2)
+    y += 6*g
+    use = abs(x-3400) > 30
+    y[~use] += 500
+    fit = (x >= 2800) & (x <= 3900) & use
+    a = np.column_stack([g[fit], np.ones(fit.sum()), (x[fit]-3350)/600])
+    d = np.diff(y[(x>2650) & (x<4050)])
+    floor = 1.4826 * np.median(abs(d-np.median(d))) / np.sqrt(2)
+    q = np.linalg.lstsq(a, y[fit], rcond=None)[0]
+    assert floor > (y[fit]-a@q).std(ddof=3)
+    ratio = q[0] / (floor * np.sqrt(np.linalg.inv(a.T@a)[0,0]))
+    p = SimpleNamespace(m_cm1=3400, fwhm=120)
+    check, = hm.check_bands(x, y, use, [p], (2800, 3900), CFG)
+    assert check.height_over_error == pytest.approx(ratio)
+
+
+def test_dark_scatter_is_mad_in_normal_units():
+    dark = np.zeros((5, 31))
+    dark[:, 13] = [-1, -1, 0, 1, 7]
+    dark[:, 17] = [-1, -1, 0, 1, 9]
+    assert np.argwhere(hm._struck_in_the_dark(dark, CFG)).tolist() == [[4, 17]]

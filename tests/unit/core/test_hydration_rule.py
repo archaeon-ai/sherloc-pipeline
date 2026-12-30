@@ -229,3 +229,32 @@ def test_repetition_requires_neighbors_even_for_a_catalogued_anomalous_pixel():
         y[:12, c-1] = 20
         # The detector is signal-based. A shared line can stand here too.
         assert not hydration_masks(x, y, np.zeros_like(y), HydrationMaskConfig())[:, c].any()
+
+
+def test_empty_window_and_empty_scan():
+    cfg = HydrationMaskConfig()
+    low = np.arange(1000, 2000, 10)
+    assert not hydration_masks(low, np.ones((4, len(low))), None, cfg).any()
+    x = low + 2000
+    assert hydration_masks(x, np.empty((0, len(x))), None, cfg).shape == (0, len(x))
+
+
+def test_negative_bridge_fallback():
+    x = np.arange(3000, 3930, 10)
+    y = np.zeros((4, len(x)))
+    y[0, 30:39] = -np.array([20, 10, 50, 50, 20, 50, 40, 15, 7])
+    mask = hydration_masks(x, y, None, HydrationMaskConfig())
+    assert np.flatnonzero(mask[0]).tolist() == list(range(29, 40))
+
+
+def test_dark_strike_survives_bridging():
+    x = np.arange(3000, 3930, 10)
+    dark = np.zeros((5, len(x)))
+    dark[0, 40] = 20
+    mask = hydration_masks(x, -dark, dark, HydrationMaskConfig())
+    assert np.flatnonzero(mask[0]).tolist() == [39, 40, 41]
+
+
+def test_overrides_replace_only_named_settings():
+    cfg = SimpleNamespace(fitting={"hydration_mask": {"enabled": False, "median_channels": 17}})
+    assert HydrationMaskConfig.from_config(cfg) == replace(HydrationMaskConfig(), enabled=False, median_channels=17)
