@@ -440,3 +440,16 @@ def test_fluorescence_coverage_needs_a_despike_method(all_regions_db):
     service.persist_masks(despike_metadata=_metadata(MASKS_R1_ONLY), **scan)
     assert len(scans_with_masks(db_path)) == len(scans_with_masks(db_path, 921)) == 1
     assert not scans_with_masks(db_path, 922)
+
+
+def test_missing_machine_mask_does_not_delete_a_stored_mask(all_regions_db):
+    db_path, engine = all_regions_db
+    service = CRMaskService()
+    scan = dict(sol="0921", target="Test_Target", scan="detail_1", database_path=db_path)
+    service.persist_masks(despike_metadata=_metadata(MASKS_R1_ONLY), **scan)
+    for invalid in (None, [60, 52], [100, 100], [5000]):
+        metadata = _metadata(MASKS_R1_ONLY)
+        metadata["masks"] = {"1": {"R1": [300]}, "0": {"R1": invalid}}
+        with pytest.raises(CRMaskError):
+            service.persist_masks(despike_metadata=metadata, **scan)
+        assert _stored_masks(engine)[0] == MASKS_R1_ONLY

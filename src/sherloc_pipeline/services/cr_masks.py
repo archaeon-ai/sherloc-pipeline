@@ -72,7 +72,8 @@ class CRMaskService:
         fresh rows (idempotent re-run; the (spectrum_id, method) unique
         constraint is never violated). Every (point, region) entry is
         persisted — including empty masks — so the stored set reconstructs
-        the in-run mask set exactly.
+        the in-run mask set exactly. A hydration entry of None removes a
+        previous row when the point was not assessed.
 
         Args:
             sol: Sol number (e.g., "0921")
@@ -185,11 +186,11 @@ class CRMaskService:
                             regions_skipped += 1
                             continue
 
-                        # Idempotent re-run: replace this (spectrum, method)
-                        session.query(CosmicRayMaskORM).filter_by(
+                        existing = session.query(CosmicRayMaskORM).filter_by(
                             spectrum_id=spectrum.id, method=method
-                        ).delete()
-                        if channels is None:  # nothing is known at this point: a former run's row must not stay
+                        )
+                        if channels is None and method in HYDRATION_METHODS:
+                            existing.delete()
                             continue
 
                         # The pydantic domain model is the write-boundary
@@ -215,7 +216,9 @@ class CRMaskService:
                                 },
                             )
 
-                        session.add(CosmicRayMaskORM.from_pydantic(mask_model))
+                        replacement = CosmicRayMaskORM.from_pydantic(mask_model)
+                        existing.delete()
+                        session.add(replacement)
                         masks_inserted += 1
 
                 metadata = {
