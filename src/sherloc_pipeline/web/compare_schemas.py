@@ -1,11 +1,13 @@
 """Strict selection and recipe inputs for read-only comparison requests."""
 
+import math
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
 from sherloc_pipeline.models.comparison import SHA, Key, Record
+from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikeParamsSchema
 
 RowKey = Annotated[Key, Field(max_length=48)]
 Index = Annotated[int, Field(ge=0, le=2**31 - 1)]
@@ -47,10 +49,58 @@ class SubsetSource(Record):
         return self
 
 
+class Background(Record):
+    bg_type: Literal["as", "fs"]
+    scale: Literal["auto"] | Annotated[float, Field(ge=0.1, le=5, multiple_of=0.05)]
+
+
+class Despike(DespikeParamsSchema, Record):
+    @model_validator(mode="after")
+    def threshold_step(self):
+        if not (2 * self.zscore_threshold).is_integer():
+            raise ValueError("Choose a threshold in steps of 0.5")
+        return self
+
+
+class Baseline(BaselineParamsSchema, Record):
+    @model_validator(mode="after")
+    def workbench_range(self):
+        if self.method != "aspls" or not 1e4 <= self.lam <= 1e8:
+            raise ValueError("Use asPLS with smoothness from 10⁴ to 10⁸")
+        step = 10 * math.log10(self.lam)
+        if not math.isclose(step, round(step), abs_tol=1e-9):
+            raise ValueError("Choose smoothness in steps of 0.1 in log base 10")
+        return self
+
+
 class Recipe(Record):
-    region: Literal["R1"]
-    despike_method: Literal["none", "ml"]
-    level: Literal["norm"]
+    region: Literal["R1", "R123"]
+    despike_method: Literal["none", "ml", "modz"]
+    despike_params: Despike | None = None
+    level: Literal["norm", "base", "bkg_base"]
+    background: Background | None = None
+    baseline: Baseline | None = None
+
+    @model_validator(mode="after")
+    def ordered_steps(self):
+        if (self.despike_method == "modz") != (self.despike_params is not None):
+            raise ValueError("Only modz takes live despike settings")
+        if self.region != "R1" and self.despike_method == "modz":
+            raise ValueError("modz requires R1")
+        if (self.level == "bkg_base") != (self.background is not None):
+            raise ValueError("The background must match the selected level")
+        if (self.level != "norm") != (self.baseline is not None):
+            raise ValueError("The baseline must match the selected level")
+        if self.region != "R1" and self.baseline and self.baseline.wavenumber_range:
+            raise ValueError("Current zoom requires R1")
+        return self
+
+    def starting_recipe(self):
+        return Recipe(
+            region=self.region,
+            level="norm",
+            despike_method="ml" if self.despike_method == "ml" else "none",
+        )
 
 
 class RowRequest(Record):
@@ -59,6 +109,7 @@ class RowRequest(Record):
     source: PointSource | ScanSource | SubsetSource = Field(discriminator="kind")
     recipe: Recipe
     expected_source_digest: SHA | None = None
+    expected_native_digest: SHA | None = None
 
 
 class VerifiedRow(Record):
@@ -68,6 +119,8 @@ class VerifiedRow(Record):
 
 class DisplaySettings(Record):
     active_id: RowKey
+    keep_own_settings: list[RowKey] = Field(default_factory=list, max_length=32)
+    x_limits: list[float] | None = Field(default=None, min_length=2, max_length=2)
     palette_slots: dict[RowKey, Annotated[int, Field(ge=0, lt=32)]] | None = None
 
 
@@ -88,6 +141,13 @@ class ExportRequest(Record):
         ids = [r.request.row_id for r in self.rows]
         if len(set(ids)) != len(ids) or self.display.active_id not in ids:
             raise ValueError("Each row must have a unique ID and the active ID must be present")
+        if len({row.request.recipe.region for row in self.rows}) != 1:
+            raise ValueError("Choose one spectral quantity")
+        protected = self.display.keep_own_settings
+        if len(set(protected)) != len(protected) or not set(protected) <= set(ids):
+            raise ValueError("Unknown or repeated protected row")
+        if self.display.x_limits and self.display.x_limits[0] >= self.display.x_limits[1]:
+            raise ValueError("Order the horizontal bounds from minimum to maximum")
         slots = self.display.palette_slots
         if slots is not None and (set(slots) != set(ids) or len(set(slots.values())) != len(ids)):
             raise ValueError("Each displayed row needs a distinct palette slot")

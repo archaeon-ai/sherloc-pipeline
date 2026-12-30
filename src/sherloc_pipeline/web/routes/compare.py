@@ -8,9 +8,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from sherloc_pipeline.models.comparison import Account
+from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikeParamsSchema
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
 from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
+from sherloc_pipeline.services.comparison_processing import process_row
+from sherloc_pipeline.services.interactive_processing import StepError
+from sherloc_pipeline.web.routes.processing import interactive_steps
 from sherloc_pipeline.web.auth import TokenClaims, require_authenticated_request
 from sherloc_pipeline.web.compare_schemas import ExportRequest, RowRequest
 from sherloc_pipeline.web.routes.scans import ordered_points, read_scan_detail
@@ -127,7 +131,7 @@ def resolve_average(request: Request, body: RowRequest, scan, metadata):
         source.average.trim_pct,
         config,
     ).model_dump()
-    recipe = body.recipe.model_dump()
+    recipe = body.recipe.model_dump(exclude_none=True)
     parents = tuple(
         identify_by_evidence(
             point_row(
@@ -174,7 +178,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
     return point_row(
         body.row_id,
         body.source.model_dump(mode="json"),
-        body.recipe.model_dump(),
+        body.recipe.model_dump(exclude_none=True),
         metadata,
         points[0].model_dump(exclude=DISPLAY_FIELDS),
         spectrum.model_dump(),
@@ -184,11 +188,14 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     scan, detail = read_scan_detail(request, str(body.source.id))
     metadata = scan_metadata(scan, detail)
+    if body.recipe.despike_method == "ml" and resolve_spectrum_type(scan) != "dark_subtracted":
+        raise HTTPException(422, "Stored masks require dark-subtracted spectra")
+    starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
     try:
         if body.source.kind == "point":
-            result = resolve_point(request, body, scan, metadata)
+            result = resolve_point(request, starting, scan, metadata)
         else:
-            result = resolve_average(request, body, scan, metadata)
+            result = resolve_average(request, starting, scan, metadata)
     except HTTPException as exc:
         # The shared loader answers 422 with the text of the underlying library error.
         if exc.status_code == 422 and exc.__cause__ is not None:
@@ -200,7 +207,21 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         raise HTTPException(422, UNREADABLE) from exc
     if body.expected_source_digest and body.expected_source_digest != result.source_digest:
         raise HTTPException(409, "Source changed. Refresh the selection.")
-    return result
+    if body.expected_native_digest and body.expected_native_digest != result.native_digest:
+        raise HTTPException(409, "Source changed. Refresh the selection.")
+    try:
+        return process_row(
+            result,
+            body.recipe.model_dump(mode="json", exclude_none=True),
+            interactive_steps(request.app.state.config),
+        )
+    except StepError as exc:
+        if exc.status_code in (400, 422):
+            raise HTTPException(422, exc.detail) from exc
+        detail = "Background unavailable" if exc.status_code == 404 else "Processing unavailable"
+        raise HTTPException(503, detail) from exc
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid processing input") from exc
 
 
 @router.post("/row")
@@ -208,7 +229,14 @@ def comparison_row(request: Request, body: RowRequest):
     admit(request, 1)
     with read_snapshot(request):
         result = resolve_row(request, body)
-    return {"schema_version": API_SCHEMA_VERSION, **result.response(body.revision)}
+    return {
+        "schema_version": API_SCHEMA_VERSION,
+        **result.response(body.revision),
+        "defaults": {
+            "modz": DespikeParamsSchema().model_dump(),
+            "baseline": BaselineParamsSchema().model_dump(exclude_none=True),
+        },
+    }
 
 
 def verified_account(request: Request, claims: TokenClaims):
@@ -246,7 +274,13 @@ def comparison_export_file(
                 rows.append(result)
         completed = comparison_export.utc_now()
         proof = comparison_export.render(
-            rows, body.display.active_id, body.revision, actor, body.display.palette_slots
+            rows,
+            body.display.active_id,
+            body.revision,
+            actor,
+            body.display.palette_slots,
+            body.display.keep_own_settings,
+            body.display.x_limits,
         )
         if body.mode == "proof":
             return {

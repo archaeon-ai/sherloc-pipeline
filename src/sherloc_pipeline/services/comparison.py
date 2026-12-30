@@ -1,7 +1,7 @@
 """Capture an interactive result and its evidence without changing any samples."""
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
@@ -27,9 +27,10 @@ def native_axis(x, channels, provenance):
         for j, channel in enumerate(channels[1:], 1)
         if channel != channels[j - 1] + 1 or x[j] < x[j - 1]
     ]
+    wavelength = provenance["region"] == "R123"
     return NativeAxis(
-        quantity="raman_shift",
-        unit="cm-1",
+        quantity="wavelength" if wavelength else "raman_shift",
+        unit="nm" if wavelength else "cm-1",
         x_sha256_le_f64=array_sha256(x),
         source=provenance["axis_source"],
         range=[min(x), max(x)],
@@ -56,6 +57,38 @@ class ResolvedRow:
     source_digest: str
     parents: tuple["ResolvedRow", ...] = ()
 
+    columns: dict[str, list[float]] = field(default_factory=dict)
+
+    @cached_property
+    def native_digest(self):
+        """Identify the acquisition independently of local keys, builds and cleaning choices."""
+        p = self.node.source["provenance"]
+        scan = self.node.source["scan"]
+        return digest(
+            {
+                "identity": self.node.source["identity"],
+                "axis": p["axis_sha256"],
+                "excitation": p["excitation_nm"],
+                "calibration": p["calibration_version"],
+                "basis": p["excitation_basis"],
+                "intensity_unit": p["intensity_unit"],
+                "source": {
+                    k: v
+                    for k, v in p["source"].items()
+                    if k not in ("scan_id", "pipeline_version", "config_hash")
+                },
+                "representation": p["source_processing"]["spectrum_type"],
+                "shots_per_point": scan["shots_per_point"],
+                "points": [
+                    {k: v for k, v in row.items() if k != "spectrum_id"}
+                    for row in p["source_spectra"]
+                ],
+                "laser": [
+                    step for step in p["processing_chain"] if step["step"] == "laser_normalization"
+                ],
+            }
+        )
+
     @cached_property
     def result_digest(self):
         return digest(
@@ -64,6 +97,7 @@ class ResolvedRow:
                 "node": self.node.model_dump(exclude={"id", "label", "curve_sha256"}),
                 "y": array_sha256(self.y),
                 "inputs": [row.result_digest for row in self.parents],
+                "columns": {name: array_sha256(values) for name, values in self.columns.items()},
             }
         )
 
@@ -74,6 +108,7 @@ class ResolvedRow:
             "revision": revision,
             "source_digest": self.source_digest,
             "result_digest": self.result_digest,
+            "native_digest": self.native_digest,
             "selection": n.selection,
             "label": n.label,
             "synthetic": n.source["scan"]["synthetic"],
@@ -91,6 +126,28 @@ class ResolvedRow:
             "provenance": n.source["provenance"],
             "warnings": n.warnings,
         }
+
+
+def _stitch_evidence(recipe, spectrum, steps, warnings):
+    if recipe["region"] == "R123":
+        steps.append(
+            Step(
+                operation="r123_stitch",
+                status="applied",
+                inputs=[],
+                parameters={"method": "overlap_sum", "regions": ["R1", "R2", "R3"]},
+                results={
+                    "uncovered_contributor_channels": spectrum.get(
+                        "n_uncovered_contributor_channels", 0
+                    )
+                },
+            )
+        )
+        if spectrum["despike_missing_regions"]:
+            warnings.append(
+                "Stored masks not applied. Missing "
+                + ", ".join(spectrum["despike_missing_regions"])
+            )
 
 
 def starting_path(spectrum, recipe):
@@ -118,6 +175,7 @@ def starting_path(spectrum, recipe):
                 },
             )
         )
+    _stitch_evidence(recipe, spectrum, steps, warnings)
     laser = next((step for step in evidence if step["step"] == "laser_normalization"), None)
     stored = spectrum["spectrum_type"] == "laser_normalized"
     normalized = stored or (laser and laser["applied"])
@@ -141,6 +199,7 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
     wn, wl, y = spectrum["wavenumber"], spectrum["wavelength"], spectrum["intensity"]
     if not (len(wn) == len(wl) == len(y)) or not np.isfinite([wn, wl, y]).all():
         raise ValueError("Incomplete or nonfinite point spectrum")
+    x = wl if recipe["region"] == "R123" else wn
     level, path, steps, warnings = starting_path(spectrum, recipe)
     unit = provenance["intensity_unit"]
     label = f"{scan['target'] or 'Unnamed target'} · {scan['sol_number']} · p{point['point_index']}"
@@ -162,7 +221,7 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
             },
         },
         selection={**provenance["selection"], "selector": selector, "recipe": recipe},
-        axis=native_axis(wn, channels, provenance),
+        axis=native_axis(x, channels, provenance),
         y_unit=unit if unit in ("counts", "au") else ("other" if unit else "unknown"),
         level=level,
         steps=steps,
@@ -171,7 +230,7 @@ def point_row(row_id, selector, recipe, scan, point, spectrum):
         curve_sha256=None,
         input_sha256_le_f64=array_sha256(y),
     )
-    return ResolvedRow(node, wn, y, channels, wl, wn, path, provenance["source_digest"])
+    return ResolvedRow(node, x, y, channels, wl, wn, path, provenance["source_digest"])
 
 
 METHODS = {"mean": "Mean", "median": "Median", "trim_mean": "Trimmed mean"}
@@ -236,6 +295,7 @@ def average_row(row_id, selector, recipe, scan, points, spectrum, parents, resol
                 },
             )
         )
+    _stitch_evidence(recipe, spectrum, steps, warnings)
     level = "norm" if normalized == count else "mixed" if normalized else "dark"
     path.append(
         {
