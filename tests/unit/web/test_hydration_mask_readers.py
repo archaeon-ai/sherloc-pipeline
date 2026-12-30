@@ -77,3 +77,30 @@ def test_latest_machine_mask_for_all_readers(database, tmp_path, monkeypatch):
     read = SpectralService()._stored_masks_for_scan(request)
     assert read["masks"] == {region: {0: indices} for region, indices in channels.items()}
     assert [r[0] for r in scans_with_masks(db)] == [SCAN]
+
+
+def test_compare_group_still_reports_an_unscreened_r1_parent(database):
+    from types import SimpleNamespace
+
+    from sherloc_pipeline.database.models import ScanPointORM, SpectrumORM
+    from sherloc_pipeline.web.routes.compare import group_mask_gaps
+
+    with get_session_factory(database).begin() as session:
+        scan = session.get(ScanORM, SCAN)
+        spectra = session.query(SpectrumORM).join(ScanPointORM).filter(ScanPointORM.scan_id == SCAN).all()
+        missing = synthetic_id(9000, 1, "R1")
+        for spectrum in spectra:
+            session.add(CosmicRayMaskORM(
+                id=synthetic_id(9000, "mask", spectrum.id), spectrum_id=spectrum.id,
+                method=MASK_METHOD if spectrum.id == missing else "ml_test",
+                model_sha256="a" * 64, tau=3, channel_indices=[], n_flagged=0,
+            ))
+        session.flush()
+        recipe = SimpleNamespace(region="R123", despike_method="ml")
+        assert group_mask_gaps(session, [scan], recipe) == ("R1",)
+        session.add(CosmicRayMaskORM(
+            id=synthetic_id(9000, "extra"), spectrum_id=missing, method="ml_test",
+            model_sha256="a" * 64, tau=3, channel_indices=[], n_flagged=0,
+        ))
+        session.flush()
+        assert group_mask_gaps(session, [scan], recipe) == ()

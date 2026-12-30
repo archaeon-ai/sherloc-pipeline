@@ -39,3 +39,51 @@ def test_unmasked_run_retires_only_previous_hydration_rows(populated_db, results
     path.write_text(json.dumps({**marker, "input": {"hydration_mask": None}}))
     _call_persist_raman(service, results_all, "hydration")
     assert stored() == {"ml_test"}
+
+
+def test_replaying_mask_writes_repairs_a_partial_run(tmp_path):
+    from sherloc_pipeline.core.hydration_mask import MASK_METHOD, NOT_MEASURED_METHOD, HydrationMaskConfig
+    from sherloc_pipeline.database.connection import get_engine, create_all_tables, get_session_factory
+    from sherloc_pipeline.services.cr_masks import CRMaskService
+    from tests.unit.web.synthetic_scans import add_synthetic_scans
+
+    db = tmp_path / "synthetic.db"
+    db_engine = get_engine(db)
+    create_all_tables(db_engine)
+    factory = get_session_factory(db_engine)
+    with factory.begin() as session:
+        add_synthetic_scans(session, [("Synthetic", 1, 3, 50)])
+    scan = dict(sol="0001", target="Synthetic", scan="synthetic_detail_1", database_path=db)
+    cfg = HydrationMaskConfig()
+    service = CRMaskService()
+
+    def save(method, channels):
+        tau = cfg.outlier_min if method == MASK_METHOD else cfg.band_channels_min
+        service.persist_masks(**scan, despike_metadata={
+            "method": method, "model_sha256": cfg.digest(), "tau": {"R1": tau},
+            "masks": {str(i): {"R1": indices} for i, indices in enumerate(channels)},
+        })
+
+    def snapshot():
+        with factory.begin() as session:
+            rows = session.query(CosmicRayMaskORM).all()
+            values = {
+                (r.spectrum_id, r.method): (r.tau, r.model_sha256, r.channel_indices, r.n_flagged) for r in rows
+            }
+            assert len(values) == len(rows)
+            return {r.id for r in rows}, values
+
+    # The previous fit had assessed all three points. The next one skips the third.
+    save(NOT_MEASURED_METHOD, [[410], [], [430]])
+    for _ in range(2):
+        save(MASK_METHOD, [[400, 401], [], [420]])
+    assert service.get_masks_for_scan(**scan, method=NOT_MEASURED_METHOD)["R1"][2] == [430]
+    save(NOT_MEASURED_METHOD, [[399, 400, 401], [], None])
+    old_ids, first = snapshot()
+    assert len(first) == 5 and all(val[1] == cfg.digest() for val in first.values())
+    assert service.get_masks_for_scan(**scan, method=NOT_MEASURED_METHOD) == {"R1": {0: [399, 400, 401], 1: []}}
+    save(MASK_METHOD, [[400, 401], [], [420]])
+    save(NOT_MEASURED_METHOD, [[399, 400, 401], [], None])
+    new_ids, second = snapshot()
+    assert old_ids.isdisjoint(new_ids) and first == second
+    db_engine.dispose()
