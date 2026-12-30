@@ -324,3 +324,27 @@ it('drops a displayed reference that the review of a file finds withdrawn',async
   noArrays();
   expect(button('Open')).toBeDisabled();
 });
+
+it.each([
+  ['the release changes',{...config,reference_release_id:'4'.repeat(64)}],
+  ['reference access ends',{...config,capabilities:{comparison:true,references:false}}],
+])('opens nothing when %s while the last spectrum of a file is read',async (_,next) => {
+  let held=false, finish=() => {};
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r => {
+    if (held && r.source.kind==='point') await new Promise<void>(done => { finish=done; });
+    return saved(r);
+  });
+  render(OpenFile);
+  await open(true);
+  await waitFor(()=>expect(button('Open')).toBeEnabled());
+  held=true;
+  vi.mocked(api.resolveComparisonRow).mockClear();
+  await fireEvent.click(button('Open'));
+  await waitFor(()=>expect(api.resolveComparisonRow).toHaveBeenCalledTimes(2));
+  appConfig.set(next as ConfigResponse);
+  finish();
+  expect(await screen.findByText('No longer available')).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
+  expect(screen.queryByText(/Synthetic instrument/)).toBeNull();
+  expect(button('Open')).toBeDisabled();
+});

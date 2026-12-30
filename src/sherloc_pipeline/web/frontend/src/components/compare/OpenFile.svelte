@@ -1,11 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { ApiError } from '../../lib/api';
+  import { ApiError, comparisonRelease } from '../../lib/api';
   import { readComparisonFile } from '../../lib/compareArchive';
   import { parseComparison, type SavedComparison } from '../../lib/compareDocument';
   import { needsConfirmation, reviewComparison, reviewedState, type RowReview } from '../../lib/compareReopen';
   import { clearComparison, comparison, replaceComparison } from '../../lib/compareStore';
-  import { healthStatus, processingNotice, sessionGeneration } from '../../lib/stores';
+  import { appConfig, healthStatus, processingNotice, sessionGeneration } from '../../lib/stores';
   import Dialog from './Dialog.svelte';
 
   const dispatch = createEventDispatcher<{ close: void }>();
@@ -73,8 +73,11 @@
     try {
       const checked = await reviewComparison(saved, choices, signal, open ? reviews : undefined);
       if (!active(signal)) return;
-      reviews = checked;
-      if (!open || checked.some(r => !r.row) || (checked.some(needsConfirmation) && !confirmed)) return;
+      // The release or access can change while the other spectra of the file are read.
+      const release = comparisonRelease($appConfig);
+      reviews = checked.map((r): RowReview => r.row?.result.reference && r.row.result.reference.release_id !== release
+        ? { saved:r.saved, status:'No longer available' } : r);
+      if (!open || reviews.some(r => !r.row) || (checked.some(needsConfirmation) && !confirmed)) return;
       const currentVersion = checked[0].row?.result.provenance.application?.version ?? $healthStatus?.pipeline_version;
       if (currentVersion !== version) {
         confirmed = false;
