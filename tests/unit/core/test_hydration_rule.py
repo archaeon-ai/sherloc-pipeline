@@ -119,3 +119,23 @@ def test_rounding_at_the_height_threshold():
     test = check_bands(x, y, use, [peak], (2800, 3900), HydrationMaskConfig())[0]
     assert test.height_over_error == ratio
     assert test.kept == (ratio >= 4)
+
+
+def test_settings_digest_tracks_only_the_mask_settings(tmp_path, monkeypatch):
+    import copy
+    import hashlib
+    import json
+
+    expected = hashlib.sha256(json.dumps(SETTINGS, sort_keys=True).encode()).hexdigest()
+    assert HydrationMaskConfig().digest() == expected
+    cfg = copy.deepcopy(load_config())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOSTNAME", "elsewhere")
+    monkeypatch.setattr("platform.node", lambda: "elsewhere")
+    cfg.paths["results_root"] = str(tmp_path)
+    cfg.fitting["parallel_workers"] = 8
+    cfg.fitting["hydration_mask"] = dict(reversed(SETTINGS.items()))
+    assert HydrationMaskConfig.from_config(cfg).digest() == expected
+    for key, value in SETTINGS.items():
+        changed = False if key == "enabled" else (2650, 4051) if key == "window_cm1" else value + 1
+        assert replace(HydrationMaskConfig(), **{key: changed}).digest() != expected
