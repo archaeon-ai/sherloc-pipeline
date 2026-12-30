@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, onDestroy } from 'svelte';
+  import { currentHash } from '../../lib/stores';
   import { ApiError, resolveComparisonRow } from '../../lib/api';
   import { canUndo, comparison, clearComparison, moveRow, removeRow, undoComparison } from '../../lib/compareStore';
   import { lineSample, palette } from '../../lib/compareDisplay';
@@ -9,6 +10,19 @@
   import StackPlot from './StackPlot.svelte';
 
   let panel: 'picker' | 'export' | null = $comparison.rows.length ? null : 'picker';
+  let launch = '';
+  let launchRevision = 0;
+
+  function consume(hash: string) {
+    launch = hash;
+    launchRevision++;
+    panel = 'picker';
+    window.history.replaceState(null, '', '#/compare');
+    currentHash.set('#/compare');
+  }
+
+  $: if ($currentHash.startsWith('#/compare?')) consume($currentHash);
+
   let add: HTMLButtonElement;
   let exportButton: HTMLButtonElement;
   $: rows = $comparison.rows;
@@ -51,6 +65,7 @@
   async function close() {
     const opener = panel === 'picker' ? add : exportButton;
     panel = null;
+    launch = '';
     await tick();
     opener?.focus();
   }
@@ -145,7 +160,8 @@
   </div>
 </div>
 
-{#if panel === 'picker'}<Picker on:close={close} />
+{#if panel === 'picker'}
+  {#key launchRevision}<Picker {launch} on:close={close} />{/key}
 {:else if panel === 'export'}<Export on:close={close} />{/if}
 
 <style>

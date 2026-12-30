@@ -4,6 +4,7 @@
 
 import { writable, derived } from 'svelte/store';
 import { processingState, undoStack, pointSelection } from './processingStore';
+import type { ComparisonLaunch } from './compareLink';
 import { clearComparison } from './compareStore';
 import { resetMapState } from './stores/mapStore';
 import type {
@@ -44,6 +45,7 @@ export const healthStatus = writable<HealthResponse | null>(null);
 
 // --- Config ---
 export const appConfig = writable<ConfigResponse | null>(null);
+export const comparisonLaunch = writable<ComparisonLaunch | null>(null);
 export const comparisonEnabled = derived(appConfig, config => config?.capabilities?.comparison === true);
 
 // --- Feature flags (issue #21) ---
@@ -71,6 +73,7 @@ export function clearSessionState(): void {
   pointSelection.set({ mode: 'average' });
   resetMapState();
   clearComparison();
+  comparisonLaunch.set(null);
   sessionStorage.removeItem('sherloc.scanBrowserHash');
 }
 
@@ -93,6 +96,8 @@ export const parsedRoute = derived([currentHash, comparisonEnabled], ([$hash, en
   // Split path from query string
   const qIdx = h.indexOf('?');
   const path = qIdx >= 0 ? h.slice(0, qIdx) : h;
+  // Compare validates the original fragment, including repeated query keys.
+  if (path === '/compare' && enabled) return { page: 'compare' };
   const queryParams: Record<string, string> = {};
   if (qIdx >= 0) {
     const sp = new URLSearchParams(h.slice(qIdx + 1));
@@ -112,7 +117,6 @@ export const parsedRoute = derived([currentHash, comparisonEnabled], ([$hash, en
   if (scanBaselineMatch) return { page: 'baseline', scanId: scanBaselineMatch[1], queryParams };
 
   if (path === '/pds') return { page: 'pds', queryParams };
-  if (path === '/compare' && enabled) return { page: 'compare', queryParams };
   if (path === '/open') return { page: 'open', queryParams };
 
   return { page: 'browser', queryParams };

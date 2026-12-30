@@ -224,6 +224,57 @@ parameters opens the scan average. Changing either selection parameter for an
 already open Workbench reloads that selection. Subsets that span more than one
 scan are not supported.
 
+### Opening a comparison
+
+The protected configuration advertises `capabilities.comparison` only when
+the comparison policy is enabled. A missing capability leaves Compare off.
+An enabled site accepts `#/compare` to start a selection or
+`#/compare?v=1&items=<encoded JSON array>` to stage specific inputs.
+
+Use the current tier's origin. Build the fragment with `URLSearchParams`.
+This example stages a point and an explicitly ordered subset from two
+synthetic scans.
+
+```js
+const items = [
+  { scan_name: 'synthetic_detail_1', sol: 9000, point: 0 },
+  { scan_name: 'synthetic_detail_2', sol: 9001, as: 'subset', points: [4, 0, 9],
+    method: 'trim_mean', trim_pct: 0 },
+]
+const query = new URLSearchParams({ v: '1', items: JSON.stringify(items) })
+const fragment = '#/compare?' + query
+```
+
+A source uses exact `scan_name` and `sol`. A local link may use the scan's
+`id` (UUID) instead. Each item specifies exactly one selection.
+
+| Selection | Fields |
+|---|---|
+| One point | `point` |
+| Individual points | `points` and `as: "each"` |
+| One subset average | `points` and `as: "subset"` |
+| One whole scan average | `as: "scan"` |
+
+Use unique nonnegative integer indices, including zero. Only averages
+accept `method` (`mean`, `median` or the default `trim_mean`).
+Only `trim_mean` accepts `trim_pct`, a requested fraction per tail between
+0 and 0.49. Omit it for Auto. Keep the original request separate from
+the effective fraction the server returns.
+
+The encoded fragment is limited to 8 KiB and 32 selections. Repeated
+query parameters, unexpected fields, missing selectors and unsupported
+versions fail before scan lookup. The receiver searches every exact
+match page, asks for a choice on collisions and checks point membership
+through `GET /api/compare/scans/{id}`. An unresolved selection blocks
+Add until resolved or removed. Consuming the fragment replaces it with
+`#/compare`. The authenticated page rechecks access in the current tier.
+
+Workbench and Map links open a separate tab with no opener. Workbench
+uses only a committed R1 selection. Map passes only an explicit point.
+Without an eligible selection the picker opens empty. No spectrum,
+correction, fit, account or display setting travels in the link. The
+original tab keeps its own plot and processing history.
+
 ## Deployment notes
 
 - `scripts/serve.sh` is the canonical launch script. It binds uvicorn

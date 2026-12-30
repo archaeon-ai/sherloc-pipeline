@@ -20,7 +20,7 @@
       <div>Omitted points {selection.omitted_indices.join(', ')}</div>
     {/if}
     {#if average.method === 'trim_mean'}
-      <div>Trim per tail {average.requested_trim_pct == null ? auto : Math.round(average.requested_trim_pct * 100) + '%'}
+      <div>Trim per tail {average.requested_trim_pct == null ? auto : Number((average.requested_trim_pct * 100).toFixed(8)) + '%'}
         · {Number((average.effective_trim_pct_per_tail * 100).toFixed(4))}% effective</div>
       <div>{cut} {cut === 1 ? 'value' : 'values'} removed per tail · {count - 2 * cut} retained per channel</div>
       {#if zero && count === 3}

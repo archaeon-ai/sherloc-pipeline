@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { navigate, processingNotice, sessionGeneration } from '../lib/stores';
+  import { comparisonHref, workbenchSelection } from '../lib/compareLink';
+  import { navigate, processingNotice, sessionGeneration, comparisonEnabled, comparisonLaunch } from '../lib/stores';
   import { isLinkDomain, parseLinkSelection, validateLinkSelection } from '../lib/scanLink';
   import {
     getScan,
@@ -69,6 +70,16 @@
   let committedSelectionMode: 'average' | 'subset' | 'point' = 'average';
   // The point of the committed spectrum on a single-point view (stored-bands panel).
   let committedPointIdx: number | null = null;
+
+  // A link carries only the selection that produced the committed signal.
+  let compareHref = '#/compare';
+  let spectrumPending = false;
+  let editingTrim = false;
+  $: if ($comparisonEnabled) {
+    comparisonLaunch.set({
+      page: 'workbench', scanId, href: compareHref, busy: loading || spectrumPending || editingTrim,
+    });
+  }
   // Raman domain named by a viewer link (#/scan/<id>/workbench?point=N&domain=...).
   const linkDomain: string | null = isLinkDomain(queryParams.domain) ? queryParams.domain : null;
   let storedCurve: (number | null)[] | null = null;
@@ -263,6 +274,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    comparisonLaunch.set(null);
     spectrumRequestGen += 1;
     anomalousPixelRequestGen += 1;
   });
@@ -277,6 +289,7 @@
   async function loadScan(): Promise<void> {
     const stale = () => destroyed || mountedSession !== sessionGeneration;
     loading = true;
+    compareHref = '#/compare';
     error = '';
     try {
       const res = await getScan(scanId);
@@ -323,6 +336,9 @@
   async function loadSpectrum() {
     if (destroyed || mountedSession !== sessionGeneration) return;
     const gen = ++spectrumRequestGen;
+    spectrumPending = true;
+    compareHref = '#/compare';
+    editingTrim = false;
     // The selection context this request is FOR (PR #13 review F1): captured
     // at entry, synchronously with the branch below that reads selectionMode,
     // so the commit records the request's own mode even if the live flag moves
@@ -337,6 +353,10 @@
     };
     try {
       const trimVal = trimPct !== '' ? parseFloat(trimPct) : undefined;
+      const requested = $comparisonEnabled ? workbenchSelection(
+        scanId, selectedRegion, { mode: requestMode, indices: Array.isArray(requestSelection.indices) ? requestSelection.indices : [] },
+        averagingMethod, trimVal !== undefined && Number.isFinite(trimVal) ? trimVal : undefined,
+      ) : [];
       // Despike at the fetch: only 'ml' asks the server to alter the returned
       // array (stored masks + interpolation). Under 'modz' the Workbench
       // DELIBERATELY fetches raw ('none') and runs the modified-z compute
@@ -379,6 +399,8 @@
       committedSelectionMode = requestMode;
       committedPointIdx = requestMode === 'point' ? requestPoint : null;
       initProcessingState(requestSelection);
+      compareHref = requested.length && result.intensity.length && result.scan_id === scanId && result.region === 'R1'
+        ? comparisonHref(requested) : '#/compare';
     } catch (e) {
       // Stale-failure guard (PR #7 review F5): if a newer request superseded
       // this one, its failure is irrelevant — neither surface an error UI
@@ -393,12 +415,15 @@
         // gate never inherits a stale context from the previous commit.
         committedSelectionMode = requestMode;
         committedPointIdx = null;
+        compareHref = '#/compare';
       } else {
         // Non-404 failure: the committed spectrum (and its recorded selection
         // context) remain those of the LAST successful commit — the displayed
         // trace is unchanged, so marker/export eligibility must be too.
         throw e;
       }
+    } finally {
+      if (gen === spectrumRequestGen && mountedSession === sessionGeneration) spectrumPending = false;
     }
   }
 
@@ -666,7 +691,9 @@
                   <input
                     type="number"
                     bind:value={trimPct}
+                    on:input={() => editingTrim = true}
                     on:change={reloadAndReset}
+                    on:blur={() => editingTrim = false}
                     placeholder="auto"
                     min="0"
                     max="0.49"

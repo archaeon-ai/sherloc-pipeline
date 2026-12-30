@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { navigate, parsedRoute, healthStatus, accessMode, features, comparisonEnabled } from '../lib/stores';
+  import { navigate, parsedRoute, healthStatus, accessMode, features, comparisonEnabled, comparisonLaunch } from '../lib/stores';
   import { startFromScans } from '../lib/compareStore';
   import { getHealth } from '../lib/api';
   import { getSession } from '../lib/auth';
@@ -7,6 +7,9 @@
 
   $: route = $parsedRoute;
   $: comparing = route.page === 'compare';
+  $: context = $comparisonEnabled && (route.page === 'map' || route.page === 'workbench');
+  $: launch = $comparisonLaunch?.scanId === route.scanId && $comparisonLaunch?.page === route.page
+    ? $comparisonLaunch : null;
 
   // Login/Logout UI is gated on auth0 mode (§13.4). cf-access and dev
   // both have showsLoginUi === false so the buttons never render.
@@ -74,12 +77,19 @@
     <div class="nav-links">
       <button
         class="nav-link"
-        class:active={!comparing && isActive('browser')}
+        class:active={!comparing && !context && isActive('browser')}
         on:click={() => navigate('#/')}
       >
         Scans
       </button>
-      {#if $comparisonEnabled}
+      {#if context}
+        {#if launch?.busy}
+          <button class="nav-link" disabled>Compare ↗</button>
+        {:else}
+          <a class="nav-link" href={launch?.href ?? '#/compare'} target="_blank"
+            rel="noopener noreferrer">Compare ↗</a>
+        {/if}
+      {:else if $comparisonEnabled}
         <button
           class="nav-link"
           class:active={route.page === 'compare'}
@@ -91,7 +101,7 @@
       {#if $features.pds_browser}
         <button
           class="nav-link"
-          class:active={!comparing && isActive('pds')}
+          class:active={!comparing && !context && isActive('pds')}
           on:click={() => navigate('#/pds')}
         >
           PDS Browser
@@ -200,6 +210,8 @@
     cursor: pointer;
     transition: all 0.15s;
   }
+
+  a.nav-link { display: inline-flex; align-items: center; text-decoration: none; }
 
   .nav-link:hover {
     background: var(--color-background);
