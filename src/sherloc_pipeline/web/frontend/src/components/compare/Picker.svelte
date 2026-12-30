@@ -7,7 +7,7 @@
     defaultAverage, groupSelections, matchingIds, needsReview, validAverage,
     type Filters, type Mode, type Pending, type Selection,
   } from '../../lib/compareSelection';
-  import type { Average, ComparisonScan, RowResult } from '../../lib/compareTypes';
+  import type { Average, ComparisonScan, Region, RowResult } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
   import type { ScanListItem } from '../../lib/types';
   import LinkedSelections from './LinkedSelections.svelte';
@@ -22,6 +22,7 @@
   let initialized = false;
   const dispatch = createEventDispatcher<{ close: void }>();
   const generation = sessionGeneration;
+  let region: Region = $comparison.rows[0]?.request.recipe.region ?? 'R1';
   let filters = takeInitialFilters();
   let targetField: HTMLInputElement;
   let scans: ScanListItem[] = [];
@@ -59,7 +60,8 @@
   $: invalid = blocked || !!pointError || groups.some(g => g.mode !== 'each' && !validAverage(g.average));
   $: selectedScans = groups.filter(g => g.mode === 'scan');
   $: pointCount = groups.reduce((sum, g) => sum + (g.mode === 'scan' ? g.scan.n_points : g.indices.length), 0);
-  $: items = selections(groups);
+  $: quantityLocked = !!$comparison.rows.length || !!groups.length || disabled;
+  $: items = selections(groups, region);
 
   function initialize() {
     if (initialized) return;
@@ -82,14 +84,18 @@
   }
 
   function stage(group: Pending) {
-    const incoming = groupSelections(group);
-    const keys = new Set(selections(groups).map(selectionKey));
+    if (region !== 'R1') {
+      error = 'The linked selection requires Raman.';
+      return;
+    }
+    const incoming = groupSelections(group, region);
+    const keys = new Set(selections(groups, region).map(selectionKey));
     if (incoming.every(item => keys.has(selectionKey(item)))) return;
     if (group.mode === 'each') {
-      group.indices = group.indices.filter(i => !keys.has(selectionKey(pointSelection(group.scan, i))));
+      group.indices = group.indices.filter(i => !keys.has(selectionKey(pointSelection(group.scan, i, region))));
     }
     groups = [...groups, group].sort((a, b) => (a.linkIndex ?? Infinity) - (b.linkIndex ?? Infinity));
-    inspect(groupSelections(group).at(-1) ?? null);
+    inspect(groupSelections(group, region).at(-1) ?? null);
     if (expanded?.scan.id === group.scan.id && !active) edit(group);
   }
 
@@ -230,7 +236,7 @@
     if (!keepText) pointField = indices.join(', ');
     const draft = { scan: expanded.scan, indices, mode, average: active?.average ?? defaultAverage, linkIndex: editing };
     groups = updateGroup(groups, draft);
-    inspect(groupSelections(draft).at(-1) ?? null);
+    inspect(groupSelections(draft, region).at(-1) ?? null);
   }
 
   function editPoints(value: string) {
@@ -257,7 +263,7 @@
     resetError();
     const changed = { ...group, average };
     groups = updateGroup(groups, changed);
-    inspect(validAverage(average) ? groupSelections(changed)[0] : null);
+    inspect(validAverage(average) ? groupSelections(changed, region)[0] : null);
   }
 
   function changeWithin(average: Average) {
@@ -265,7 +271,7 @@
     within = average;
     groups = groups.map(g => g.bulk ? { ...g, average } : g);
     const last = groups.filter(g => g.bulk).at(-1);
-    inspect(last && validAverage(average) ? groupSelections(last)[0] : null);
+    inspect(last && validAverage(average) ? groupSelections(last, region)[0] : null);
   }
 
   function remove(group: Pending) {
@@ -311,7 +317,7 @@
       }
       const keys = new Set([
         ...$comparison.rows.map(row => selectionKey(row.request)),
-        ...selections([...groups, ...staged]).map(selectionKey),
+        ...selections([...groups, ...staged], region).map(selectionKey),
       ]);
       if (keys.size > maxRows) throw new Error('Select at most ' + maxRows + ' spectra.');
       if (staged.length) {
@@ -319,7 +325,7 @@
         groups = [...groups, ...staged];
         expanded = null;
         pointError = '';
-        inspect(groupSelections(staged[staged.length-1])[0]);
+        inspect(groupSelections(staged[staged.length-1], region)[0]);
       }
     } catch (e) {
       if (current(signal)) failure(e, selectAll);
@@ -393,7 +399,10 @@
 <Dialog title="Add spectra" on:cancel={() => dispatch('close')}>
   <svelte:fragment slot="heading">
     <span class="tab">Scans</span>
-    <span class="quantity">Raman</span>
+    <div class="choices quantity">
+      <button disabled={quantityLocked} aria-pressed={region === 'R1'} on:click={() => region = 'R1'}>Raman</button>
+      <button disabled={quantityLocked} aria-pressed={region === 'R123'} on:click={() => region = 'R123'}>Fluorescence</button>
+    </div>
   </svelte:fragment>
   <div class="picker">
     <section aria-label="Scans">
@@ -488,7 +497,7 @@
     <aside aria-label="Selected">
       <h3>Selected <span class="badge" aria-live="polite">{items.length} {items.length === 1 ? 'spectrum' : 'spectra'}</span></h3>
       {#each groups as group (group.scan.id + (group.bulk ? '-bulk' : '') + (group.linkIndex ?? ''))}
-        {@const item = groupSelections(group)[0]}
+        {@const item = groupSelections(group, region)[0]}
         <div class="card card-body" class:bulk={group.bulk} class:linked={group.linkIndex !== undefined}>
           <button class="remove" {disabled} aria-label={'Remove selection for sol ' + group.scan.sol_number}
             on:click={() => remove(group)}>×</button>
@@ -501,7 +510,7 @@
           <div class="chosen">Points
             {#each group.indices as index}
               <button {disabled} aria-label={'Preview point ' + index + ' on sol ' + group.scan.sol_number}
-                on:click={() => inspect(pointSelection(group.scan, index))}>{index}</button>
+                on:click={() => inspect(pointSelection(group.scan, index, region))}>{index}</button>
             {/each}
           </div>
           {:else}
@@ -581,6 +590,7 @@
   .summary input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-primary); }
   .choices { display: flex; flex-wrap: wrap; gap: 2px; border: 1px solid var(--color-border); border-radius: 6px; background: #f1f5f9; padding: 2px; }
   .choices button { font-size: 0.83rem; padding: 6px 12px; background: transparent; color: #475569; }
+  .quantity button[aria-pressed=true] { opacity: 1; }
   .choices button[aria-pressed=true] { background: var(--color-primary); color: white; font-weight: 600; }
   .inspect { margin-top: 8px; padding: 0; background: transparent; color: #1d4ed8; font-size: 0.85rem; }
   .within { margin-top: 20px; max-width: 380px; }

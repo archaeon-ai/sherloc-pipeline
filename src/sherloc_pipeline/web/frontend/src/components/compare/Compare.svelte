@@ -2,14 +2,15 @@
   import { tick, onDestroy } from 'svelte';
   import { currentHash } from '../../lib/stores';
   import { ApiError, resolveComparisonRow } from '../../lib/api';
-  import { canUndo, comparison, clearComparison, moveRow, removeRow, undoComparison } from '../../lib/compareStore';
+  import { canUndo, comparison, clearComparison, moveRow, processing, removeRow, setKeepOwn, undoComparison, zoom } from '../../lib/compareStore';
   import { lineSample, palette } from '../../lib/compareDisplay';
   import AverageSummary from './AverageSummary.svelte';
+  import Process from './Process.svelte';
   import Picker from './Picker.svelte';
   import Export from './Export.svelte';
   import StackPlot from './StackPlot.svelte';
 
-  let panel: 'picker' | 'export' | null = $comparison.rows.length ? null : 'picker';
+  let panel: 'picker' | 'export' | 'process' | null = $comparison.rows.length ? null : 'picker';
   let launch = '';
   let launchRevision = 0;
 
@@ -25,7 +26,9 @@
 
   let add: HTMLButtonElement;
   let exportButton: HTMLButtonElement;
+  let processButton: HTMLButtonElement;
   $: rows = $comparison.rows;
+  $: wavelength = rows[0]?.request.recipe.region === 'R123';
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
 
   let restoring = false;
@@ -63,10 +66,11 @@
   }
 
   async function close() {
-    const opener = panel === 'picker' ? add : exportButton;
+    const closing = panel;
     panel = null;
     launch = '';
     await tick();
+    const opener = closing === 'picker' ? add : closing === 'process' ? processButton : exportButton;
     opener?.focus();
   }
 
@@ -75,15 +79,18 @@
 <div class="page-container">
   <header>
     <h1 class="page-title">Compare</h1>
-    <span aria-live="polite">Raman &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
+    <span aria-live="polite">{wavelength ? 'Fluorescence' : 'Raman'} &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
     {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
     <button class="undo" disabled={!$canUndo || restoring} on:click={undo}>↶ &nbsp; Undo</button>
-    <button class="btn-primary export" bind:this={exportButton} disabled={!rows.length || restoring}
+    <button class="btn-primary export" bind:this={exportButton} disabled={!rows.length || restoring || !!$processing}
       on:click={() => panel = 'export'}>Export</button>
   </header>
   {#if undoError}<p role="alert">{undoError}</p>{/if}
   <div class="workspace">
     <div class="sidebar">
+      {#if panel === 'process' && selected}
+        {#key selected.request.row_id}<Process row={selected} on:close={close} />{/key}
+      {:else}
       <section class="card">
         <div class="card-header">
           <h2>Spectra</h2>
@@ -132,7 +139,11 @@
       </section>
       {#if selected}
         <section class="card">
-          <h2 class="card-header">Selected spectrum</h2>
+          <div class="card-header">
+            <h2>Selected spectrum</h2>
+            <button class="btn-secondary btn-sm" bind:this={processButton} disabled={restoring}
+              on:click={() => panel = 'process'}>Process</button>
+          </div>
           <dl class="card-body">
             <dt>Source</dt><dd>{selected.scan.target || 'Unnamed target'}</dd>
             <dt>Scan</dt><dd>{selected.scan.scan_name}</dd>
@@ -145,14 +156,20 @@
             {#if selected.result.selection?.average}
               <dt>Average</dt><dd><AverageSummary result={selected.result} /></dd>
             {/if}
+            <dt>Processing</dt>
+            <dd><label class="protect"><input type="checkbox" checked={selected.keepOwn}
+              on:change={e => setKeepOwn($comparison.activeId, e.currentTarget.checked)} />Keep own settings</label></dd>
           </dl>
         </section>
       {/if}
+      {/if}
     </div>
     <section class="card plot">
-      <div class="card-header"><h2>Spectrum</h2><span>Stack</span></div>
+      <div class="card-header"><h2>Spectrum</h2><span>Stack</span>
+        <button class="btn-secondary btn-sm reset" disabled={!$comparison.xRange} on:click={() => zoom()}>Reset axes</button>
+      </div>
       {#if rows.length}
-        <StackPlot {rows} on:select={e => select(e.detail)} />
+        <StackPlot {rows} range={$comparison.xRange} on:range={e => zoom(e.detail)} on:select={e => select(e.detail)} />
       {:else}
         <div class="empty-state"><button class="btn-secondary" on:click={() => panel = 'picker'}>Add spectra</button></div>
       {/if}
@@ -171,6 +188,8 @@
   h2 { font-size: 1.02rem; }
   header .badge { background: #f1f5f9; font-weight: 600; }
   .plot { overflow: hidden; }
+  .plot .card-header { justify-content: flex-start; }
+  .reset { margin-left: auto; }
   .undo { background: transparent; color: #475569; margin-left: auto; padding-inline: 4px; }
   .export { min-width: 105px; }
   .workspace { display: grid; grid-template-columns: minmax(300px, 26%) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -198,6 +217,8 @@
   .dense .choose { padding-block: 11px; }
   .level { font-family: var(--font-mono); }
   .level span { float: right; margin-left: 6px; font-family: var(--font-sans); }
+  .protect { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; margin: 0; }
+  .protect input { width: 15px; height: 15px; accent-color: var(--color-primary); }
   .warning { color: #92400e; }
   dl { display: grid; grid-template-columns: 80px 1fr; gap: 12px; }
   dd { color: var(--color-text); }

@@ -1,4 +1,4 @@
-import type { Average, ComparisonScan, RowRequest, RowResult } from './compareTypes';
+import type { Average, ComparisonScan, Region, RowRequest, RowResult } from './compareTypes';
 import type { ScanFilterParams, ScanListResponse } from './types';
 
 export const pageSize = 50;
@@ -85,29 +85,29 @@ export interface Selection {
   expectedSourceDigest?: string;
 }
 
-function initialRecipe(scan: Pending['scan']): RowRequest['recipe'] {
-  return { region: 'R1', level: 'norm', despike_method: scan.ml_mask_count ? 'ml' : 'none' };
+function initialRecipe(scan: Pending['scan'], region: Region): RowRequest['recipe'] {
+  return { region, level: 'norm', despike_method: scan.ml_mask_count && scan.data_source !== 'pds4' ? 'ml' : 'none' };
 }
 
-export function pointSelection(scan: Pending['scan'], index: number): Selection {
-  return { scan, source: { kind: 'point', id: scan.id, point_index: index }, recipe: initialRecipe(scan) };
+export function pointSelection(scan: Pending['scan'], index: number, region: Region = 'R1'): Selection {
+  return { scan, source: { kind: 'point', id: scan.id, point_index: index }, recipe: initialRecipe(scan, region) };
 }
 
-export function groupSelections(group: Pending): Selection[] {
+export function groupSelections(group: Pending, region: Region = 'R1'): Selection[] {
   const { scan, indices, mode, average } = group;
-  if (mode === 'each') return indices.map(i => pointSelection(scan, i));
+  if (mode === 'each') return indices.map(i => pointSelection(scan, i, region));
   if (mode === 'subset' && !indices.length) return [];
   return [{
-    scan, recipe: initialRecipe(scan),
+    scan, recipe: initialRecipe(scan, region),
     source: mode === 'scan' ? { kind: 'scan', id: scan.id, average }
       : { kind: 'subset', id: scan.id, point_indices: indices, average },
   }];
 }
 
-export function selections(groups: Pending[]) {
+export function selections(groups: Pending[], region: Region = 'R1') {
   const byKey = new Map<string, Selection>();
   for (const group of groups) {
-    for (const item of groupSelections(group)) byKey.set(selectionKey(item), item);
+    for (const item of groupSelections(group, region)) byKey.set(selectionKey(item), item);
   }
   return [...byKey.values()];
 }
@@ -126,7 +126,8 @@ export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
   const average = source.kind === 'point' ? null : source.average;
   return JSON.stringify([source.kind, source.id,
     source.kind === 'subset' ? source.point_indices : source.point_index,
-    average?.method, average?.trim_pct, recipe.region, recipe.level, recipe.despike_method]);
+    average?.method, average?.trim_pct, recipe.region, recipe.level, recipe.despike_method,
+    recipe.despike_params, recipe.background, recipe.baseline]);
 }
 
 export function validAverage(average: Average) {

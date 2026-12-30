@@ -1,4 +1,4 @@
-import type { ScanDetail, ScanPoint, SpectrumProvenance } from './types';
+import type { ScanDetail, ScanPoint, SpectrumProvenance, DespikeParams, BaselineParams } from './types';
 
 export interface ComparisonScan {
   scan: Omit<ScanDetail, 'colorized_aci_available' | 'processing_error' | 'shots_per_point'> & {
@@ -45,10 +45,19 @@ export type AverageSource = {
   point_index?: never;
 } & ({ kind: 'scan' } | { kind: 'subset'; point_indices: number[] });
 
+export type Region = 'R1' | 'R123';
+export type Bounds = [number, number];
+export type Baseline = Required<Pick<BaselineParams, 'method' | 'lam' | 'max_iter'>> & {
+  wavenumber_range?: Bounds;
+};
+
 export interface Recipe {
-  region: 'R1';
-  despike_method: 'none' | 'ml';
-  level: 'norm';
+  region: Region;
+  despike_method: 'none' | 'ml' | 'modz';
+  despike_params?: Required<DespikeParams>;
+  level: 'norm' | 'base' | 'bkg_base';
+  background?: { bg_type: 'as' | 'fs'; scale: 'auto' | number };
+  baseline?: Baseline;
 }
 
 export interface RowRequest {
@@ -57,6 +66,7 @@ export interface RowRequest {
   source: PointSource | AverageSource;
   recipe: Recipe;
   expected_source_digest?: string;
+  expected_native_digest?: string;
 }
 
 export interface RowResult {
@@ -64,6 +74,8 @@ export interface RowResult {
   revision: number;
   source_digest: string;
   result_digest: string;
+  native_digest: string;
+  defaults: { modz: Required<DespikeParams>; baseline: Baseline };
   selection: Partial<AverageResult> & Record<string, unknown>;
   label: string;
   axis: {
@@ -94,6 +106,7 @@ export interface RowResult {
 
 export interface ComparisonRow {
   paletteSlot: number;
+  keepOwn?: boolean;
   request: RowRequest;
   result: RowResult;
   scan: ComparisonScan['scan'];
@@ -102,7 +115,12 @@ export interface ComparisonRow {
 export interface ExportRequest {
   revision: number;
   rows: { request: RowRequest; result_digest: string }[];
-  display: { active_id: string; palette_slots: Record<string, number> };
+  display: {
+    active_id: string;
+    palette_slots: Record<string, number>;
+    keep_own_settings: string[];
+    x_limits?: Bounds;
+  };
   outputs: { format: 'svg' }[];
 }
 

@@ -1,11 +1,12 @@
 import { get, writable } from 'svelte/store';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
-import type { ComparisonRow, ExportRequest, RowRequest, RowResult } from './compareTypes';
+import type { Bounds, ComparisonRow, ExportRequest, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
   revision: number;
   rows: ComparisonRow[];
   activeId: string;
+  xRange?: Bounds;
 }
 
 type Resolver = (request: RowRequest, signal: AbortSignal) => Promise<RowResult>;
@@ -33,6 +34,7 @@ export function takeInitialFilters() {
 }
 
 export function clearComparison() {
+  cancelProcessing();
   session++;
   history = [];
   nextId = 1;
@@ -41,11 +43,14 @@ export function clearComparison() {
   comparison.set(empty());
 }
 
-function commit(rows: ComparisonRow[], activeId: string) {
+function commit(rows: ComparisonRow[], activeId: string, changes: Partial<Comparison> = {}) {
   const previous = get(comparison);
   history = [...history.slice(-19), previous];
   canUndo.set(true);
-  comparison.set({ ...previous, revision: previous.revision + 1, rows, activeId });
+  comparison.set({
+    ...previous, xRange: rows.length ? previous.xRange : undefined, ...changes,
+    revision: previous.revision + 1, rows, activeId,
+  });
 }
 
 export function moveRow(id: string, direction: -1 | 1) {
@@ -59,6 +64,7 @@ export function moveRow(id: string, direction: -1 | 1) {
 }
 
 export function removeRow(id: string) {
+  if (get(processing)?.ids.includes(id)) cancelProcessing();
   const state = get(comparison);
   const index = state.rows.findIndex(r => r.request.row_id === id);
   if (index < 0) return;
@@ -95,6 +101,8 @@ export async function addSelections(
 ) {
   const before = get(comparison);
   const generation = session;
+  const region = before.rows[0]?.request.recipe.region ?? items[0]?.recipe.region;
+  if (items.some(item => item.recipe.region !== region)) throw new Error('Choose one spectral quantity.');
   const keys = new Set(before.rows.map(row => selectionKey(row.request)));
   const additions = items.filter(item => {
     const key = selectionKey(item);
@@ -148,11 +156,12 @@ export async function addSelections(
 }
 
 export async function undoComparison(signal: AbortSignal, resolve: Resolver) {
+  cancelProcessing();
   const previous = history.at(-1);
   if (!previous) return;
   const before = get(comparison);
   const generation = session;
-  const missing = previous.rows.filter(row => !before.rows.includes(row));
+  const missing = previous.rows.filter(row => !before.rows.some(current => current.result === row.result));
   const checks = missing.map(({ request, result }) => ({
     ...request, expected_source_digest: result.source_digest,
   }));
@@ -167,6 +176,7 @@ export async function undoComparison(signal: AbortSignal, resolve: Resolver) {
 }
 
 export function exportRequest(state: Comparison): ExportRequest {
+  if (get(processing)) throw new Error('Finish or cancel processing before export.');
   return {
     revision: state.revision,
     rows: state.rows.map(({ request, result }) => ({
@@ -175,8 +185,83 @@ export function exportRequest(state: Comparison): ExportRequest {
     })),
     display: {
       active_id: state.activeId,
+      x_limits: state.xRange,
+      keep_own_settings: state.rows.filter(r => r.keepOwn).map(r => r.request.row_id),
       palette_slots: Object.fromEntries(state.rows.map(r => [r.request.row_id, r.paletteSlot])),
     },
     outputs: [{ format: 'svg' }],
   };
+}
+
+interface Processing {
+  ids: string[];
+  error?: string;
+}
+export const processing = writable<Processing | null>(null);
+let calculation: AbortController | null = null;
+
+export function cancelProcessing() {
+  calculation?.abort();
+  calculation = null;
+  processing.set(null);
+}
+
+export function setKeepOwn(id: string, keepOwn: boolean) {
+  cancelProcessing();
+  const state = get(comparison);
+  commit(state.rows.map(r => r.request.row_id === id ? { ...r, keepOwn } : r), state.activeId);
+}
+
+export function zoom(range?: Bounds) {
+  const state = get(comparison);
+  if (range && (!range.every(Number.isFinite) || range[0] >= range[1])) return;
+  if (range?.[0] === state.xRange?.[0] && range?.[1] === state.xRange?.[1]) return;
+  commit(state.rows, state.activeId, { xRange: range });
+}
+
+export function processTargets(rows: ComparisonRow[], id: string, all: boolean) {
+  return rows.filter(row => all ? !row.keepOwn : row.request.row_id === id);
+}
+
+export async function applyRecipe(id: string, all: boolean, recipe: Recipe, resolve: Resolver) {
+  cancelProcessing();
+  const targets = processTargets(get(comparison).rows, id, all);
+  if (!targets.length) return;
+  const ids = targets.map(row => row.request.row_id);
+  const job = new AbortController();
+  calculation = job;
+  processing.set({ ids });
+  try {
+    const inputs = targets.map(({ request, result }): RowRequest => {
+      const changeMask = (request.recipe.despike_method === 'ml') !== (recipe.despike_method === 'ml');
+      return {
+        row_id: request.row_id, source: request.source, recipe,
+        revision: request.revision + 1,
+        expected_source_digest: changeMask ? undefined : result.source_digest,
+        expected_native_digest: result.native_digest,
+      };
+    });
+    const results = await resolveAll(inputs, job.signal, resolve);
+    if (job.signal.aborted || calculation !== job) return;
+    const state = get(comparison);
+    const rows = state.rows.map(row => {
+      const i = ids.indexOf(row.request.row_id);
+      if (i < 0) return row;
+      if (row.result !== targets[i].result || results[i].native_digest !== row.result.native_digest) {
+        throw new Error('Source changed. Refresh the selection.');
+      }
+      return { ...row, request: inputs[i], result: results[i] };
+    });
+    commit(rows, state.activeId);
+    cancelProcessing();
+  } catch (e) {
+    if (job.signal.aborted || calculation !== job) return;
+    const status = (e as { status?: number }).status;
+    if (status === 401 || status === 403) {
+      clearComparison();
+      return;
+    }
+    const detail = (e as { detail?: string }).detail;
+    processing.set({ ids, error: detail || (e instanceof Error ? e.message : 'Processing unavailable') });
+  }
 }

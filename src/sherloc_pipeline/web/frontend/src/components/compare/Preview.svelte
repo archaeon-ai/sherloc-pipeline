@@ -33,7 +33,7 @@
       }], {
         font: { family: 'Inter, system-ui, sans-serif', color: '#1E293B', size: 10 },
         margin: { t: 8, r: 20, b: 46, l: 46 }, showlegend: false,
-        xaxis: { ...axis, title: { text: 'Raman shift (cm⁻¹)', standoff: 6 }, nticks: 5,
+        xaxis: { ...axis, title: { text: result.axis.unit === 'nm' ? 'Wavelength (nm)' : 'Raman shift (cm⁻¹)', standoff: 6 }, nticks: 5,
           ticks: 'outside', tickcolor: '#94A3B8' },
         yaxis: { ...axis, showticklabels: false,
           title: { text: 'Intensity (' + plotText(unit) + ')', standoff: 10 } },
