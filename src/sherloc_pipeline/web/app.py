@@ -96,6 +96,31 @@ class _ComparisonBodyLimit:
         return await self.app(scope, buffered, send)
 
 
+class _DisabledComparison:
+    """404 for everything below /api/compare/ while the feature is off, whatever the method.
+
+    It answers outside the size and rate guards, CORS, sign-in and routing,
+    and reads no body.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/compare/"):
+            return await self.app(scope, receive, send)
+        response = JSONResponse(
+            status_code=404,
+            content={
+                "schema_version": API_SCHEMA_VERSION,
+                "error": "not_found",
+                "detail": "Comparison is disabled",
+            },
+            headers={"Cache-Control": "private, no-store"},
+        )
+        await response(scope, receive, send)
+
+
 class _RetiredUserRoutes:
     """404 for /api/user and everything below it, whatever the method.
 
@@ -349,6 +374,8 @@ def create_app(
 
     if feature_policy.comparison_enabled:
         app.add_middleware(_ComparisonBodyLimit)
+    else:
+        app.add_middleware(_DisabledComparison)
 
     # Outermost, so CORS preflight and routing never see /api/user.
     app.add_middleware(_RetiredUserRoutes)
@@ -415,11 +442,6 @@ def create_app(
     app.include_router(scan_routes.router, dependencies=auth_dep)
     if feature_policy.comparison_enabled:
         app.include_router(compare_routes.router, dependencies=auth_dep)
-    else:
-        # The same 404 for every caller, before sign-in and before a body is read.
-        @app.api_route("/api/compare/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
-        def comparison_disabled():
-            raise HTTPException(status_code=404, detail="Comparison is disabled")
 
     app.include_router(spectra_routes.router, dependencies=auth_dep)
     app.include_router(stored_bands_routes.router, dependencies=auth_dep)
