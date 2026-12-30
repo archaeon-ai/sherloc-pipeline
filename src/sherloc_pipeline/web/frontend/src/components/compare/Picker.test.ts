@@ -181,7 +181,7 @@ it('drops a late success from the previous page and clears all pending rows on d
   expect(get(comparison).rows).toHaveLength(0);
 });
 
-function averageResponse(r: RowRequest, omitted: number[] = []): RowResult {
+function averageResponse(r: RowRequest, omitted: number[] = [], autoTrim = 0.02): RowResult {
   if (r.source.kind === 'point') return result(r);
   const n = r.source.kind === 'subset' ? r.source.point_indices.length : 6;
   const used = n - omitted.length;
@@ -193,7 +193,7 @@ function averageResponse(r: RowRequest, omitted: number[] = []): RowResult {
       n_requested: n, n_used: used, omitted_indices: omitted, laser_normalized: used,
       ml_covered: null, stored_normalization: false,
       average: {
-        method: r.source.average.method, requested_trim_pct: trim ?? null,
+        method: r.source.average.method, requested_trim_pct: trim ?? null, resolved_trim_pct: trim ?? autoTrim,
         effective_trim_pct_per_tail: cut / used, cut_per_tail: cut,
         plain_mean_fallback: !cut && r.source.average.method === 'trim_mean',
       },
@@ -283,6 +283,17 @@ it('requires a new review when omissions change under an unchanged source digest
   expect(get(comparison).rows).toHaveLength(0);
   await fireEvent.click(buttons('Add 1'));
   await waitFor(() => expect(get(comparison).rows).toHaveLength(1));
+});
+
+it('requires a review when Auto resolves to zero percent', async () => {
+  vi.mocked(api.resolveComparisonRow).mockImplementation(async r => averageResponse(r, [], 0));
+  const field = await first();
+  await fireEvent.input(field, { target: { value: '0, 4, 9' } });
+  await fireEvent.click(buttons('Point average'));
+  await fireEvent.click(buttons('Add 1'));
+  await screen.findByText(/only the median of 3/);
+  expect(screen.getByText(/Review the contributing/)).toBeVisible();
+  expect(get(comparison).rows).toHaveLength(0);
 });
 
 it('stages whole scans across pages without consuming selected points and clears only bulk rows', async () => {

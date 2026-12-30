@@ -131,6 +131,17 @@ async def test_trim_guard_reports_plain_mean_for_excessive_configured_cut(api, f
 
 
 @pytest.mark.asyncio
+async def test_auto_that_resolves_to_zero_trim_carries_the_zero_warning(api, fake_config):
+    fake_config.preprocessing["trim_mean_baseline_pct"] = 0.0
+    async with api() as client:
+        row = await compare_workbench(client, average_request())
+        info = row["selection"]["average"]
+        assert info["requested_trim_pct"] is None and info["resolved_trim_pct"] == 0
+        assert info["cut_per_tail"] == 1
+        assert any("Zero percent" in warning for warning in row["warnings"])
+
+
+@pytest.mark.asyncio
 async def test_exact_mixed_laser_and_stored_empty_mask_coverage(api, database):
     with get_session_factory(database).begin() as session:
         session.get(ScanPointORM, synthetic_id(9000, 4)).photodiode_mean = None

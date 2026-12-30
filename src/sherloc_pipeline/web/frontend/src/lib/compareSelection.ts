@@ -137,7 +137,7 @@ export function validAverage(average: Average) {
 export function needsReview(result: RowResult) {
   const info = result.selection;
   return !!info?.average && (info.n_requested !== info.n_used ||
-    (info.average.requested_trim_pct === 0 && info.average.cut_per_tail > 0));
+    (info.average.resolved_trim_pct === 0 && info.average.cut_per_tail > 0));
 }
 
 export async function matchingIds(
