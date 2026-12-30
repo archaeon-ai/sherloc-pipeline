@@ -263,7 +263,7 @@
           bind:this={matchButton} aria-pressed={matching}
           disabled={rows.length < 2 || restoring || !!$processing || panel === 'format'} on:click={startMatch}>Match peak</button>
         {#if scaled || matching}
-          <button class="btn-secondary btn-sm" on:click={() => { if (matching) void close(); if (scaled) resetScale(); }}>Reset scale</button>
+          <button class="btn-secondary btn-sm" disabled={panel === 'format'} on:click={() => { if (matching) void close(); if (scaled) resetScale(); }}>Reset scale</button>
         {/if}
         <button class="btn-secondary btn-sm" disabled={!$comparison.xRange || matching} on:click={() => zoom()}>Reset axes</button>
       </div>
