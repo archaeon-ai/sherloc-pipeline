@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import threading
+import time
 import subprocess
 import sys
 import zipfile
@@ -95,9 +96,16 @@ class Canceled(Exception):
     """The client is no longer waiting for the comparison."""
 
 
+TOO_SLOW = "Rendering exceeded 60 seconds"
+
+
 def check_cancel(cancel):
-    if cancel is not None and cancel.is_set():
-        raise Canceled
+    """Stop a job that nobody waits for, or that is past its deadline."""
+    if cancel is not None:
+        if cancel.is_set():
+            raise Canceled
+        if cancel.seconds_left() <= 0:
+            raise RenderUnavailable(TOO_SLOW)
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,16 @@ class RenderJob:
         self._lock = threading.Lock()
         self._canceled = threading.Event()
         self._worker = None
+        self._deadline = None
+
+    def start(self):
+        """One deadline covers reading, processing, drawing and packing."""
+        self._deadline = time.monotonic() + RENDER_SECONDS
+
+    def seconds_left(self):
+        if self._deadline is None:
+            return RENDER_SECONDS
+        return self._deadline - time.monotonic()
 
     def is_set(self):
         return self._canceled.is_set()
@@ -151,13 +169,14 @@ def run_renderer(payload, cancel):
         if cancel:
             cancel.attach(child)
         try:
-            data, _ = child.communicate(payload, timeout=RENDER_SECONDS)
+            left = cancel.seconds_left() if cancel else RENDER_SECONDS
+            data, _ = child.communicate(payload, timeout=max(0, left))
             check_cancel(cancel)
             if child.returncode:
                 raise RenderUnavailable("Figure renderer unavailable")
             return data
         except subprocess.TimeoutExpired as exc:
-            raise RenderUnavailable("Rendering exceeded 60 seconds") from exc
+            raise RenderUnavailable(TOO_SLOW) from exc
         finally:
             if cancel:
                 cancel.attach(None)

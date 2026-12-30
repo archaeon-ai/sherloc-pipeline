@@ -3,8 +3,10 @@
 import asyncio
 import io
 import threading
+import time
 import zipfile
 import zlib
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -191,3 +193,73 @@ async def test_one_figure_at_a_time(api, monkeypatch):
         assert busy.status_code == 429
         assert busy.headers["Retry-After"] == "2"
         assert (await client.post(EXPORT, json=body)).status_code == 200
+
+
+def slow_rows(monkeypatch, seconds):
+    resolve = compare.resolve_row
+
+    def slow(*args):
+        time.sleep(seconds)
+        return resolve(*args)
+
+    monkeypatch.setattr(compare, "resolve_row", slow)
+
+
+@pytest.mark.asyncio
+async def test_rows_that_together_pass_the_deadline_end_the_job(api, monkeypatch):
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request(), point_request(index=3, row_id="b")])
+        with monkeypatch.context() as patch:
+            slow_rows(patch, 0.6)
+            patch.setattr(comparison_export, "RENDER_SECONDS", 1.0)
+            renderer = Mock(side_effect=AssertionError("No time was left to draw"))
+            patch.setattr(comparison_export, "run_renderer", renderer)
+            late = await client.post(EXPORT, json=body)
+        assert late.status_code == 503
+        assert late.json()["detail"] == "Rendering exceeded 60 seconds"
+        renderer.assert_not_called()
+        assert (await client.post(EXPORT, json=body)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_the_renderer_gets_only_the_time_that_is_left(api, monkeypatch):
+    waits = []
+    attach = comparison_export.RenderJob.attach
+
+    def watch(job, child):
+        if child is not None:
+            communicate = child.communicate
+
+            def timed(*args, timeout=None):
+                waits.append(timeout)
+                return communicate(*args, timeout=timeout)
+
+            child.communicate = timed
+        attach(job, child)
+
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        slow_rows(monkeypatch, 0.5)
+        monkeypatch.setattr(comparison_export.RenderJob, "attach", watch)
+        assert (await client.post(EXPORT, json=body)).status_code == 200
+    assert len(waits) == 1 and 0 < waits[0] <= comparison_export.RENDER_SECONDS - 0.5
+
+
+@pytest.mark.asyncio
+async def test_a_job_past_its_deadline_builds_no_archive(api, monkeypatch):
+    render = comparison_export.render
+
+    def slow(*args):
+        proof = render(*args)
+        monkeypatch.setattr(comparison_export.time, "monotonic", lambda: 1e12)
+        return proof
+
+    async with api() as client:
+        body, _ = await resolved_export(client, [point_request()])
+        with monkeypatch.context() as patch:
+            patch.setattr(comparison_export, "render", slow)
+            build = Mock(side_effect=AssertionError("No time was left to build"))
+            patch.setattr(comparison_export, "bundle", build)
+            late = await client.post(EXPORT, json=body)
+        assert late.status_code == 503
+        build.assert_not_called()

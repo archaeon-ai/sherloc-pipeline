@@ -465,6 +465,7 @@ def prepare_export(request, body, actor, cancel):
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Figure renderer busy", headers={"Retry-After": "2"})
     try:
+        cancel.start()
         started = comparison_export.utc_now()
         rows = []
         with read_snapshot(request):
@@ -482,6 +483,7 @@ def prepare_export(request, body, actor, cancel):
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)
                 comparison_export.check_graph(rows)
+        comparison_export.check_cancel(cancel)
         completed = comparison_export.utc_now()
         download = body.mode == "download"
         proof = comparison_export.render(
@@ -495,6 +497,7 @@ def prepare_export(request, body, actor, cancel):
         )
         if download and proof.digest != body.expected_proof_digest:
             raise HTTPException(409, "Figure or account changed. Review the proof again.")
+        comparison_export.check_cancel(cancel)
         archive = comparison_export.bundle(rows, proof, actor, started, completed, cancel)
         if not download:
             return {
