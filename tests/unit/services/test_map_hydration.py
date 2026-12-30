@@ -344,3 +344,19 @@ def test_rejected_neighbor_cannot_displace_a_kept_band(monkeypatch):
     monkeypatch.setattr(fitting, "fit_hydration_spectrum", lambda *args: (trial, None, None))
     result = _fit(y)
     assert result.status == "measured" and [b["center_cm1"] for b in result.peaks] == [3450]
+
+
+@pytest.mark.parametrize(("floor", "fallback"), [
+    ("hydration_prefit_min_snr", "hydration_min_snr"), ("store_min_snr", "min_snr"),
+])
+def test_older_profile_uses_the_batch_threshold_fallback(floor, fallback):
+    """Before the thresholds were split, one setting controlled both gates."""
+    from sherloc_pipeline.config import load_config
+
+    y = scan_tests().arrays()["difference"][1].astype(float)
+    profile = load_config().fitting
+    profile[fallback] = 1e6
+    assert _fit(y, **profile).peaks
+    del profile[floor]
+    assert not _fit(y, **profile).peaks
+    assert floor not in profile

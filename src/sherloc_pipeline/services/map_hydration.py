@@ -81,8 +81,15 @@ def fit_map_hydration(x, y, config, masked, threshold, point_index):
     # Map callers can supply just their overrides. Start from the shipped
     # settings so a partial profile has the same gates as a normal run.
     defaults = get_config()
+    overrides = config.get("fitting", {})
+    fitting = {**defaults.fitting, **overrides}
+    # Preserve the batch's fallbacks for profiles that predate separate
+    # pre-fit and storage floors. A bundled floor would hide the older key.
+    for floor, fallback in (("hydration_prefit_min_snr", "hydration_min_snr"), ("store_min_snr", "min_snr")):
+        if fallback in overrides and floor not in overrides:
+            fitting.pop(floor, None)
     cfg = SimpleNamespace(
-        fitting={**defaults.fitting, **config.get("fitting", {})},
+        fitting=fitting,
         preprocessing={**defaults.preprocessing, **config.get("preprocessing", {})},
     )
     settings = hydration_settings(x, cfg)
