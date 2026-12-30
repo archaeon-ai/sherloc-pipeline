@@ -83,6 +83,8 @@ export interface Selection {
   source: RowRequest['source'];
   recipe: RowRequest['recipe'];
   expectedSourceDigest?: string;
+  memberScans?: ComparisonScan['scan'][];
+  membershipReviewed?: boolean;
 }
 
 function initialRecipe(scan: Pending['scan'], region: Region): RowRequest['recipe'] {
@@ -123,6 +125,10 @@ export function updateGroup(groups: Pending[], selection: Pending): Pending[] {
 
 export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
   const { source, recipe } = item;
+  if (source.kind === 'group') {
+    return JSON.stringify([source.kind, source.option, source.members, source.average,
+      recipe.region, recipe.level, recipe.despike_method, recipe.despike_params, recipe.background, recipe.baseline]);
+  }
   const average = source.kind === 'point' ? null : source.average;
   return JSON.stringify([source.kind, source.id,
     source.kind === 'subset' ? source.point_indices : source.point_index,

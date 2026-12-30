@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
   import type { Dash, Data, PlotMouseEvent, PlotRelayoutEvent } from 'plotly.js';
+  import { groupMethod, memberText } from '../../lib/compareGroups';
   import { lineSample, median, palette, plotText, stack, tickInterval } from '../../lib/compareDisplay';
   import type { Bounds, ComparisonRow } from '../../lib/compareTypes';
 
@@ -42,6 +43,9 @@
 
   function trace(row: ComparisonRow, index: number, offset: number): Data {
     const { result } = row;
+    const members = row.request.source.kind === 'group'
+      ? [groupMethod(result.selection), ...memberText(result.selection)].map(label => '<br>' + plotText(label)).join('')
+      : '';
     // Plotly also accepts SVG dash lengths. Its type declaration lists only
     // named patterns, whose gap proportions differ from the print strokes.
     const pattern = lineSample(row.paletteSlot);
@@ -66,7 +70,7 @@
         color: palette[row.paletteSlot % palette.length], width: 1.55, dash: pattern === 'none' ? 'solid' : pattern as Dash,
         shape: 'linear', simplify: false,
       },
-      hovertemplate: '%{x} ' + (nm ? 'nm' : 'cm⁻¹') + ' · %{customdata}<extra></extra>',
+      hovertemplate: '%{x} ' + (nm ? 'nm' : 'cm⁻¹') + ' · %{customdata}' + members + '<extra></extra>',
     };
   }
 

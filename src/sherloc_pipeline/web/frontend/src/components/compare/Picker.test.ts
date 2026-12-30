@@ -197,6 +197,7 @@ it('drops a late success from the previous page and clears all pending rows on d
 
 function averageResponse(r: RowRequest, omitted: number[] = [], autoTrim = 0.02): RowResult {
   if (r.source.kind === 'point') return result(r);
+  if (r.source.kind === 'group') throw new Error('Expected a single scan');
   const n = r.source.kind === 'subset' ? r.source.point_indices.length : 6;
   const used = n - omitted.length;
   const trim = r.source.average.trim_pct;
