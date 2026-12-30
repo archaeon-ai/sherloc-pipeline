@@ -657,7 +657,10 @@ def draw(display, curves, *, dpi=None, pixels=None):
     w, h = page["width_mm"], page["height_mm"]
     left, bottom, right, top = page["margins_lbrt_mm"]
     inches = np.nextafter(np.asarray(pixels) / dpi, np.inf) if dpi else (w / 25.4, h / 25.4)
-    fig = Figure(figsize=inches, dpi=dpi or 144, facecolor=page["paper"])
+    # Keep the proof sharp on high-density displays without tying the
+    # publication raster to the browser or exceeding a 2048 px preview.
+    preview_dpi = min(360, math.floor(2048 * 25.4 / max(w, h)))
+    fig = Figure(figsize=inches, dpi=dpi or preview_dpi, facecolor=page["paper"])
     FigureCanvasAgg(fig)
     ax = fig.add_axes([left / w, bottom / h, (w - left - right) / w, (h - bottom - top) / h])
     ax.spines[["top", "right"]].set_visible(False)
@@ -918,7 +921,7 @@ def render(curves, settings, outputs=None, download=False):
         total += len(data)
         if total > MAX_OUTPUT_BYTES:
             raise SizeLimit("Comparison files exceed 256 MiB")
-        if filename == "figure.svg":
+        if filename == "figure.svg" and not download and len(specs) == 1:
             result["svg"] = base64.b64encode(data).decode("ascii")
         if download:
             result["files"][filename] = data
@@ -1394,8 +1397,10 @@ def rebuild(folder):
         path = target / name
         require(not path.is_symlink(), "Use a local output file")
         path.write_bytes(data)
+    quantity = "spectrum" if len(curves) == 1 else "spectra"
+    inputs = "node" if len(doc["nodes"]) == 1 else "nodes"
     print(
-        f"{len(curves)} spectra, {len(doc['nodes'])} nodes, {doc['csv']['rows']} samples. "
+        f"{len(curves)} {quantity}, {len(doc['nodes'])} {inputs}, {doc['csv']['rows']} samples. "
         "Verified native values and plotted vertices at atol = rtol = 1e-12."
     )
     if "figure.svg" in files:

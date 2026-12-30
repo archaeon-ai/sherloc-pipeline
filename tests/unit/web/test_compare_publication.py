@@ -98,6 +98,7 @@ async def test_five_formats_with_exact_physical_dimensions_and_opaque_rasters(ap
     assert doc.configuration["preview_sha256"] == hashlib.sha256(preview).hexdigest()
     with Image.open(io.BytesIO(preview)) as image:
         assert image.format == "PNG" and image.mode == "RGB"
+        assert 1200 <= max(image.size) <= 2048
     for key in ("created_utc", "analysis_started_utc", "analysis_completed_utc"):
         assert getattr(doc, key).endswith("Z")
     for key in ("nodes", "display", "account", "created_utc", "software", "outputs"):
@@ -119,6 +120,10 @@ async def test_format_and_account_changes_invalidate_the_proof(api, monkeypatch,
         for altered in [[{"format": "tiff", "dpi": 301}], [{"format": "png", "dpi": 300}]]:
             response = await client.post(EXPORT, json={**frozen, "outputs": altered})
             assert response.status_code == 409 and response.headers["Cache-Control"] == PRIVATE
+        tampered = json.loads(json.dumps(frozen))
+        tampered["rows"][0]["request"]["row_id"] = "other"
+        tampered["display"]["active_id"] = "other"
+        assert (await client.post(EXPORT, json=tampered)).status_code == 409
         account = compare.verified_account
         monkeypatch.setattr(
             compare,
@@ -126,10 +131,6 @@ async def test_format_and_account_changes_invalidate_the_proof(api, monkeypatch,
             lambda *a: account(*a).model_copy(update={"subject": "synthetic-other"}),
         )
         assert (await client.post(EXPORT, json=frozen)).status_code == 409
-        tampered = json.loads(json.dumps(frozen))
-        tampered["rows"][0]["request"]["row_id"] = "other"
-        tampered["display"]["active_id"] = "other"
-        assert (await client.post(EXPORT, json=tampered)).status_code == 409
 
 
 @pytest.mark.asyncio
