@@ -50,6 +50,7 @@ from sherloc_pipeline.core.preprocessing import (
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services.cr_masks import CRMaskService
+from sherloc_pipeline.services.fitting import _PersistGate
 from sherloc_pipeline.services.map_hydration import fit_map_hydration, map_hydration_input, stored_masks
 from sherloc_pipeline.services.spectrum_axes import resolve_spectrum_axes
 
@@ -308,6 +309,43 @@ def _preprocess_r1_intensity(
 # ---------------------------------------------------------------------------
 
 
+def _accepted_raman_peaks(result, gate: _PersistGate, rejections: list[str]):
+    """Check the live mineral or organic fit before rounding any displayed values."""
+    def reject(peak, rule):
+        rejections.append(f"{gate.domain} {peak.m_cm1:.1f} cm⁻¹ rejected ({rule})")
+
+    candidates = []
+    for peak in result.peaks:
+        if not peak.pass_snr:
+            reject(peak, "fit SNR")
+        elif not peak.pass_fwhm:
+            reject(peak, "fit FWHM")
+        elif not peak.pass_r2:
+            reject(peak, "fit R²")
+        elif not peak.pass_sharpness:
+            reject(peak, "sharpness")
+        elif gate.rejects_r2(result.r2):
+            reject(peak, "storage R²")
+        else:
+            candidates.append(peak)
+
+    if not candidates:
+        return
+    rows = pd.DataFrame([
+        dict(center_cm1=p.m_cm1, snr=p.snr, fwhm_cm1=p.fwhm) for p in candidates
+    ])
+    reviewable = gate.reviewable(rows)
+    for i, peak in enumerate(candidates):
+        if i not in reviewable.index:
+            reject(peak, "storage SNR" if peak.snr < gate.min_snr else "storage FWHM")
+            continue
+        assignment = gate.assignment_if_kept(reviewable.loc[i])
+        if assignment is None:
+            reject(peak, f"{gate.assigner(peak.m_cm1)} FWHM")
+            continue
+        yield peak, assignment
+
+
 def _fit_raman_domain(
     wavenumber_r1: np.ndarray,
     intensity_r1: np.ndarray,
@@ -319,6 +357,7 @@ def _fit_raman_domain(
     preprocessed: bool = False,
     hydration_masked: np.ndarray | None = None,
     point_index: int = 0,
+    rejections: list[str] | None = None,
 ) -> DomainResult:
     """Fit a single Raman domain (minerals, organics, or hydration) for one point.
 
@@ -328,6 +367,7 @@ def _fit_raman_domain(
         config: Full pipeline config dict.
         domain: One of "minerals", "organics", "hydration".
         point_index: Index of this point in the scan.
+        rejections: Collect the first failed rule per band for the map job log.
         hydration_masked: Excluded channels on the pre-baseline hydration input.
         baseline_params: asPLS baseline parameters (or None to skip).
         baseline_weights: Weight vector for asPLS (protect peak windows).
@@ -429,10 +469,8 @@ def _fit_raman_domain(
     # Convert peaks to dicts with assignments
     peaks = []
     has_detection = False
-    for p in fit_result.peaks:
-        if not (p.pass_snr and p.pass_fwhm):
-            continue
-        assignment = assign_fn(p.m_cm1)
+    gate = _PersistGate.from_config(domain, assign_fn, fitting_cfg)
+    for p, assignment in _accepted_raman_peaks(fit_result, gate, rejections if rejections is not None else []):
         peak_dict = {
             "center_cm1": round(p.m_cm1, 2),
             "snr": round(p.snr, 2),
@@ -850,6 +888,7 @@ class MapFitService:
             coords = point_coords.get(point_index, (0.0, 0.0))
             domain_results: dict[str, DomainResult] = {}
             notes: list[str] = []
+            rejections: list[str] = []
 
             # Fit each requested Raman domain
             if sp.id in r1_spectra and raman_domains:
@@ -897,6 +936,7 @@ class MapFitService:
                             result = _fit_raman_domain(
                                 wavenumber_r1, prepped_by_variant[despike], self.config, domain,
                                 baseline_params=bl_params, baseline_weights=bl_weights, preprocessed=True,
+                                rejections=rejections,
                             )
                     except Exception as exc:
                         logger.debug(
@@ -981,6 +1021,7 @@ class MapFitService:
                     peak_parts.append(f"{d}:below_thresh")
                 elif dr.reason:
                     peak_parts.append(f"{d}: {dr.reason}")
+            peak_parts.extend(rejections)
             r2_str = f" R²={r2_val:.3f}" if r2_val is not None else ""
             if peak_parts:
                 log_msg = f"Pt {point_index}/{total}: {', '.join(peak_parts)}{r2_str}"
