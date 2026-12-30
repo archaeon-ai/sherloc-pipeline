@@ -1,9 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
   import { ApiError, downloadComparison, proofComparison } from '../../lib/api';
-  import { clearComparison, comparison, exportRequest, setPage } from '../../lib/compareStore';
-  import type { PageOptions, Proof } from '../../lib/compareTypes';
+  import { clearComparison, comparison, exportRequest, setExportOptions } from '../../lib/compareStore';
+  import type { FigureOutput, PageOptions, Proof } from '../../lib/compareTypes';
   import { processingNotice, sessionGeneration } from '../../lib/stores';
+  import { formatValue } from '../../lib/compareDisplay';
+  import Formats from './Formats.svelte';
   import Artwork from './Artwork.svelte';
   import Dialog from './Dialog.svelte';
 
@@ -12,6 +14,10 @@
   const first = exportRequest($comparison);
   const defaults = $comparison.rows[0]?.result.defaults?.figure;
   let page: PageOptions = $comparison.page ?? { preset:'one_column' };
+  const rows = $comparison.rows;
+  const fitCount = rows.filter(row => row.result.fit_y).length;
+  const scans = new Set(rows.flatMap(row => row.memberScans?.map(s => s.id) ?? [row.scan.id]));
+  let outputs = first.outputs;
   let body = first;
   let controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
@@ -20,7 +26,9 @@
   let busy = false;
   let saving = false;
   let gray = false;
-  $: invalid = (page.width_mm != null && !(page.width_mm >= 25 && page.width_mm <= 360))
+  $: badOutputs = outputs.length === 0 || outputs.some(o => (o.format === 'png' || o.format === 'tiff')
+      && !(Number.isInteger(o.dpi) && o.dpi >= 72 && o.dpi <= 1200));
+  $: invalid = badOutputs || (page.width_mm != null && !(page.width_mm >= 25 && page.width_mm <= 360))
     || (page.height_mm != null && !(page.height_mm >= 25 && page.height_mm <= 360))
     || (page.text_pt != null && !(page.text_pt >= 5 && page.text_pt <= 18));
 
@@ -42,16 +50,17 @@
     error = cause instanceof ApiError && cause.detail ? cause.detail : 'Figure unavailable';
   }
 
-  function changePage(next: PageOptions) {
+  function change(next: PageOptions, choices: FigureOutput[]) {
     if (saving) return;
     page = next;
+    outputs = choices;
     clearTimeout(timer);
     controller.abort();
     controller = new AbortController();
     proof = null;
     error = '';
     busy = true;
-    body = { ...first, display:{ ...first.display, options:{ ...first.display.options, page } } };
+    body = { ...first, outputs, display:{ ...first.display, options:{ ...first.display.options, page } } };
     timer = setTimeout(() => review(),250);
   }
 
@@ -62,7 +71,15 @@
     error = '';
     try {
       const response = await proofComparison(body, signal);
-      if (current(signal) && response.revision === body.revision) proof = response;
+      if (!current(signal)) return;
+      if (response.revision !== body.revision || (response.outputs && (
+        response.outputs.length !== body.outputs.length || response.outputs.some((out,i) =>
+          out.format !== body.outputs[i].format || (out.dpi ?? null) !== (body.outputs[i].dpi ?? null))
+      ))) {
+        error = 'Figure settings changed. Review the proof again.';
+        return;
+      }
+      proof = response;
     } catch (e) {
       if (current(signal)) failure(e);
     } finally {
@@ -85,7 +102,7 @@
       } finally {
         setTimeout(() => URL.revokeObjectURL(link.href), 0);
       }
-      if (body.display.options.page) setPage(page);
+      setExportOptions(page,outputs);
       dispatch('close');
     } catch (e) {
       if (current(signal)) {
@@ -99,25 +116,38 @@
 </script>
 
 <Dialog title="Export" on:cancel={() => dispatch('close')}>
+  <svelte:fragment slot="heading">
+    {#if rows.some(r => r.result.synthetic)}<span class="badge">Synthetic sample</span>{/if}
+  </svelte:fragment>
   <div class="content">
     <section>
       {#if defaults}
-        <Artwork {defaults} {page} disabled={saving} on:change={e => changePage(e.detail)} />
+        <Artwork {defaults} {page} disabled={saving} on:change={e => change(e.detail,outputs)} />
       {:else}
         <h3>Figure</h3>
       {/if}
+      <div class="metrics">
       {#if proof}
         {@const actual = proof.display.page}
         <p>{[actual.font, ...Object.keys(actual.fallback_fonts)].join(', ')} · {actual.text_pt} pt · RGB</p>
         <p>Axes {actual.axes_width_pt} pt &nbsp; · &nbsp; Traces {Array.from(new Set(proof.display.rows.map(r => r.width_pt))).join(', ')} pt</p>
-        <h3>Download</h3>
-        <ul><li>figure.svg</li><li>spectra.csv</li><li>metadata.json</li></ul>
+      {/if}
+      </div>
+      <Formats {outputs} files={proof?.outputs ?? []} disabled={saving} on:change={e => change(page,e.detail)} />
+      {#if proof}
+        <h3>Included data</h3>
+        <p class="data">spectra.csv &nbsp; metadata.json</p>
+        <p>{rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}
+          {#if fitCount} · {fitCount} {fitCount === 1 ? 'fit' : 'fits'}{/if}
+          · {scans.size} {scans.size === 1 ? 'source scan' : 'source scans'}</p>
         <h3>Account</h3>
         <p>metadata.json &nbsp; · &nbsp; {proof.account.provider} / {proof.account.subject} / {proof.account.tier}</p>
         {#each proof.warnings as warning}<p class="warning">{warning}</p>{/each}
       {/if}
       <div aria-live="polite">
-        {#if invalid}<p role="alert">Width and height 25–360 mm · Text 5–18 pt</p>
+        {#if badOutputs}
+          <p role="alert">{outputs.length ? 'Raster dpi · 72–1200' : 'Choose at least one format.'}</p>
+        {:else if invalid}<p role="alert">Width and height 25–360 mm · Text 5–18 pt</p>
         {:else if busy}<p>{$processingNotice?.message ?? 'Pending'}</p>{/if}
         {#if error}
           <p role="alert">{error}</p>
@@ -140,12 +170,31 @@
       </svg>
       {#if proof}
         {@const ratio = proof.display.page.width_mm / proof.display.page.height_mm}
-        <img alt="Figure proof" class:gray style:max-width={'min(100%, calc((92vh - 220px) * ' + ratio + '))'}
-          src={'data:image/svg+xml;base64,' + proof.preview_svg} />
+        <img alt="Figure proof" class:gray style:max-width={'min(100%, calc((92vh - 280px) * ' + ratio + '))'}
+          src={proof.preview_png ? 'data:image/png;base64,' + proof.preview_png : 'data:image/svg+xml;base64,' + proof.preview_svg} />
+        <div class="summary">
+          {#if proof.display.axes}
+            {@const axes = proof.display.axes}
+            <span>{axes.x.limits.map(x => formatValue(x,7)).join('–')} {axes.x.unit === 'nm' ? 'nm' : 'cm⁻¹'}</span>
+            <span>{axes.y.limits.map(y => formatValue(y,7)).join('–')} {axes.y.unit}</span>
+          {/if}
+          {#if proof.display.peak_match}
+            <span>Peak match · {proof.display.peak_match.interval.map(v => formatValue(v,7)).join('–')}</span>
+          {/if}
+          <span>{proof.display.mode === 'overlay' ? 'Overlay' : 'Vertical offsets'}</span>
+        </div>
+        <ol aria-label="Spectra">
+          {#each proof.display.rows as row,i}
+            <li>{i+1} &nbsp;{row.label}
+              {#if row.scale != null && row.scale !== 1} · Display ×{formatValue(row.scale,7)}{/if}
+            </li>
+          {/each}
+        </ol>
       {/if}
     </aside>
   </div>
   <svelte:fragment slot="footer">
+    <span class="note">The ZIP includes the selected figures, spectra and metadata.</span>
     <button class="btn-secondary" on:click={() => dispatch('close')}>Cancel</button>
     <button class="btn-primary" disabled={busy || !proof || invalid} on:click={download}>Download</button>
   </svelte:fragment>
@@ -157,7 +206,12 @@
   h3 { margin: 20px 0 8px; font-size: 0.99rem; }
   h3:first-child { margin: 0; }
   p { color: #475569; margin-bottom: 8px; font-size: 0.86rem; }
-  ul { list-style: none; font: 0.86rem/1.8 var(--font-mono); }
+  .metrics { min-height: 44px; }
+  .data { font: 0.84rem/1.6 var(--font-mono); }
+  .badge { margin-right: auto; background: #f1f5f9; color: #475569; }
+  .note { margin-right: auto; font-size: 0.84rem; color: #475569; }
+  .summary, ol { color: #475569; display: flex; gap: 4px 16px; flex-wrap: wrap; justify-content: center; font-size: 0.81rem; margin-top: 12px; }
+  ol { list-style: none; margin-top: 6px; overflow-wrap: anywhere; }
   .warning { color: #92400e; background: #fffbeb; padding: 6px 8px; border-radius: 5px; }
   [role=alert] { color: var(--color-error); }
   aside { background: var(--color-background); padding: 22px; display: flex; flex-direction: column; align-items: center; }
@@ -171,5 +225,6 @@
   @media (max-width: 1024px) {
     .content { display: flex; flex-direction: column-reverse; }
     aside, section { padding: 16px; }
+    .note { font-size: 0.79rem; }
   }
 </style>

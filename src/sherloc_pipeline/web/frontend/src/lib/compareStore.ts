@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
-import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, FigureOptions, FormatDraft, Match, PageOptions, Recipe, RowRequest, RowResult } from './compareTypes';
+import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, FigureOptions, FigureOutput, FormatDraft, Match, PageOptions, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
   revision: number;
@@ -11,6 +11,7 @@ export interface Comparison {
   mode: DisplayMode;
   options?: FigureOptions;
   page?: PageOptions;
+  outputs?: FigureOutput[];
   match?: Match;
   matchCleared?: boolean;
 }
@@ -225,7 +226,9 @@ export function exportRequest(state: Comparison): ExportRequest {
       keep_own_settings: state.rows.filter(r => r.keepOwn).map(r => r.request.row_id),
       palette_slots: Object.fromEntries(state.rows.map(r => [r.request.row_id, r.paletteSlot])),
     },
-    outputs: [{ format: 'svg' }],
+    outputs: state.outputs ?? [
+      { format:'png', dpi:600 }, { format:'svg' }, { format:'pdf' },
+    ],
   };
 }
 
@@ -301,9 +304,12 @@ export function setFormat(draft: FormatDraft) {
   return true;
 }
 
-export function setPage(page: PageOptions) {
+export function setExportOptions(page: PageOptions, outputs: FigureOutput[]) {
   const state = get(comparison);
-  if (JSON.stringify(state.page) !== JSON.stringify(page)) commit(state.rows, state.activeId, {page});
+  const before = [state.page ?? {preset:'one_column'}, exportRequest(state).outputs];
+  if (JSON.stringify(before) !== JSON.stringify([page,outputs])) {
+    commit(state.rows, state.activeId, { page, outputs });
+  }
 }
 
 export function horizontalRange(state: Comparison): Bounds | undefined {

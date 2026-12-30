@@ -153,7 +153,18 @@ async function fetchJson<T>(
       const notice = { message: `Server busy, retrying in ${delay} s` };
       processingNotice.set(notice);
       try {
-        await new Promise<void>(resolve => setTimeout(resolve, delay * 1000));
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort',finish);
+            resolve();
+          };
+          const timer = setTimeout(finish,delay * 1000);
+          if (path.startsWith('/compare/')) {
+            signal.addEventListener('abort',finish,{ once:true });
+            if (signal.aborted) finish();
+          }
+        });
         if (generation !== sessionGeneration) throw new AuthRequiredError();
         signal.throwIfAborted();
         res = await request();
@@ -632,8 +643,12 @@ export function proofComparison(body: ExportRequest, signal: AbortSignal) {
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
-export function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
-  return comparisonRequest<Blob>('export', signal, {
+export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
+  const file = await comparisonRequest<Blob>('export', signal, {
     ...body, mode: 'download', expected_proof_digest: digest,
   }, 'blob');
+  if (file.type.split(';')[0] !== 'application/zip' || file.size < 22) {
+    throw new ApiError(502,'incomplete_export','Incomplete comparison download.');
+  }
+  return file;
 }
