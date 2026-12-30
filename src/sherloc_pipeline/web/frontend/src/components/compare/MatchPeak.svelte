@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { formatValue, type Geometry } from '../../lib/compareDisplay';
-  import { styleOf } from '../../lib/compareFormat';
+  import { styleOf, unitLabel } from '../../lib/compareFormat';
   import type { Bounds, ComparisonRow, Match } from '../../lib/compareTypes';
 
   export let rows: ComparisonRow[];
@@ -65,7 +65,7 @@
           {#if measurement}
             <dl>
               <dt>Position</dt><dd>{formatValue(measurement.position,8)} {unit}</dd>
-              <dt>Height</dt><dd>{formatValue(measurement.height)} {row.result.y_unit}</dd>
+              <dt>Height</dt><dd>{formatValue(measurement.height)} {unitLabel(row.result)}</dd>
               <dt>Scale</dt><dd>{valid ? formatValue(geometry.scales[i],7) : '—'}</dd>
             </dl>
           {:else}

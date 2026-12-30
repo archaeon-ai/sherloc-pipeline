@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { maxRows, scanFilters, selectionKey, type Selection } from './compareSelection';
 import { stack } from './compareDisplay';
+import { batchSize, verifyReference } from './compareReferences';
 import type { Bounds, ComparisonRow, DisplayMode, ExportRequest, FigureOptions, FigureOutput, FormatDraft, Match, PageOptions, Recipe, RowRequest, RowResult } from './compareTypes';
 
 export interface Comparison {
@@ -14,6 +15,7 @@ export interface Comparison {
   outputs?: FigureOutput[];
   match?: Match;
   matchCleared?: boolean;
+  referenceUnavailable?: boolean;
   pipelineChange?: { previous: string; current: string };
 }
 
@@ -51,6 +53,27 @@ export function clearComparison() {
   comparison.set(empty());
 }
 
+// An unavailable protected input invalidates the complete comparison,
+// including plots and undo entries that would otherwise retain its arrays.
+export function discardUnavailableReference() {
+  clearComparison();
+  comparison.set({ ...empty(), referenceUnavailable:true });
+}
+
+export function checkReferenceRelease(release: string | null) {
+  const expired = (state: Comparison) => state.rows.some(r =>
+    r.result.reference && r.result.reference.release_id !== release);
+  if (expired(get(comparison))) {
+    discardUnavailableReference();
+    return false;
+  }
+  if (history.some(expired)) {
+    history = [];
+    canUndo.set(false);
+  }
+  return true;
+}
+
 // A file replaces the current comparison only after review and fresh reads.
 // Its contents cannot contribute to this tab's pending requests or undo history.
 export function replaceComparison(value: Omit<Comparison,'revision'>) {
@@ -78,7 +101,7 @@ function commit(
       old.request.row_id === r.request.row_id && signalDigest(old) === signalDigest(r)))
   );
   comparison.set({
-    ...previous, matchCleared: invalidated,
+    ...previous, referenceUnavailable:false, matchCleared: invalidated,
     ...(invalidated ? { match: undefined } : {}),
     ...(!rows.length ? { mode: 'stack' as const, options: undefined, pipelineChange: undefined } : {}),
     xRange: rows.length ? previous.xRange : undefined, ...changes,
@@ -109,14 +132,15 @@ export function removeRow(id: string) {
 async function resolveAll(requests: RowRequest[], signal: AbortSignal, resolve: Resolver) {
   const results: RowResult[] = [];
   const generation = session;
-  for (let i = 0; i < requests.length; i += 2) {
+  for (let i = 0; i < requests.length; i += batchSize(requests,i)) {
     signal.throwIfAborted();
     if (generation !== session) return [];
-    const batch = await Promise.allSettled(requests.slice(i, i + 2).map(async request => {
+    const batch = await Promise.allSettled(requests.slice(i, i + batchSize(requests,i)).map(async request => {
       const result = await resolve(request, signal);
       if (result.row_id !== request.row_id || result.revision !== request.revision) {
         throw new Error('Selection changed. Review the selected points.');
       }
+      if (request.source.kind === 'reference') verifyReference(request.source,result);
       return result;
     }));
     signal.throwIfAborted();
@@ -266,6 +290,7 @@ export function cancelProcessing() {
 export function setKeepOwn(id: string, keepOwn: boolean) {
   cancelProcessing();
   const state = get(comparison);
+  if (state.rows.some(r => r.request.row_id === id && r.request.source.kind === 'reference')) return;
   commit(state.rows.map(r => r.request.row_id === id ? { ...r, keepOwn } : r), state.activeId);
 }
 
@@ -356,7 +381,7 @@ export function zoom(range?: Bounds) {
 }
 
 export function processTargets(rows: ComparisonRow[], id: string, all: boolean) {
-  return rows.filter(row => all ? !row.keepOwn : row.request.row_id === id);
+  return rows.filter(row => all ? !row.keepOwn && row.request.source.kind !== 'reference' : row.request.row_id === id);
 }
 
 // The reduction as it was carried out. The configuration behind an automatic trim can change.
@@ -374,6 +399,11 @@ export async function applyRecipe(
   const fitting = !!recipe.fitting;
   if (fitting && all) throw new Error('Fit one selected row.');
   const before = get(comparison);
+  const selected = before.rows.find(r => r.request.row_id === id);
+  if (selected?.request.source.kind === 'reference' && (
+    all || fitting || recipe.despike_method !== 'none' || recipe.background || recipe.level === 'bkg_base'
+    || !selected.result.reference?.available_levels.includes(recipe.level)
+  )) throw new Error('Only documented laboratory processing is available for references.');
   const ids = processTargets(before.rows, id, all).map(row => row.request.row_id);
   if (!ids.length) return false;
   // Withhold a previous fit immediately. Even a failed retry must leave a
@@ -425,6 +455,10 @@ export async function applyRecipe(
   } catch (e) {
     if (job.signal.aborted || calculation !== job) return false;
     const status = (e as { status?: number }).status;
+    if (status === 404 && selected?.result.reference) {
+      discardUnavailableReference();
+      return;
+    }
     if (status === 401 || status === 403) {
       clearComparison();
       return false;

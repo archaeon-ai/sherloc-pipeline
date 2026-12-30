@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { formatValue } from '../../lib/compareDisplay';
+  import type { RowResult } from '../../lib/compareTypes';
   import type { ComparisonReference } from '../../lib/types';
 
   export let item: ComparisonReference;
+  export let axis: RowResult['axis'] | undefined = undefined;
   $: evidence = item.evidence;
   $: raman = item.modality === 'raman';
   $: role = item.column_role === 'source_mean' ? 'Mean' : 'Individual';
@@ -21,7 +24,11 @@
     <dd>{raman ? 'Raman shift (cm⁻¹)' : 'Wavelength (nm)'} · Intensity ({item.y_unit || 'unit unstated'})
       <span>{item.x_evidence}{#if evidence.y_evidence} · {evidence.y_evidence}{/if}</span>
     </dd>
-    <dt>Sampling</dt><dd>{item.point_count} values · Repeated positions retained</dd>
+    <dt>Sampling</dt>
+    <dd>{item.point_count} values
+      {#if !axis || axis.repeated_adjacent} · Repeated positions retained{/if}
+      {#if axis?.median_spacing != null}<span>Median step · {formatValue(axis.median_spacing)} {raman ? 'cm⁻¹' : 'nm'}</span>{/if}
+    </dd>
     <dt>Resolution</dt><dd>{resolution ? resolution.value+' '+resolution.unit : 'Unstated'}</dd>
     <dt>Excitation</dt>
     <dd>
@@ -30,9 +37,12 @@
     </dd>
     <dt>Quality</dt><dd>{evidence.saturated === false ? 'Passed saturation screen' : 'Unstated'}</dd>
     <dt>Processing</dt>
-    <dd>As supplied · {item.source_processing_state === 'baseline_corrected' ? 'Baseline corrected'
-        : item.source_processing_state === 'unprocessed' ? 'Unprocessed' : 'Baseline correction unknown'}
-      {#if item.source_processing_evidence}<span>{item.source_processing_evidence}</span>{/if}
+    <dd>As supplied · {item.source_processing_state === 'baseline_corrected' || evidence.baseline_removed === true
+        ? 'Baseline corrected' : evidence.baseline_removed === false && evidence.baseline_evidence
+          ? evidence.baseline_evidence : item.source_processing_state === 'unprocessed' ? 'Unprocessed' : 'Baseline correction unknown'}
+      {#if item.source_processing_evidence && item.source_processing_evidence !== evidence.baseline_evidence}
+        <span>{item.source_processing_evidence}</span>
+      {/if}
       {#if evidence.normalization_basis}<span>{evidence.normalization_basis}</span>{/if}
     </dd>
   </dl>

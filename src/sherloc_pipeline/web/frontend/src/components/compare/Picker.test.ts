@@ -66,7 +66,7 @@ it('keeps five points in staging order across two targets and two pages, without
   await fireEvent.input(await screen.findByLabelText('Points'), { target: { value: '2, 6' } });
   await fireEvent.click(buttons('Add 5'));
   await waitFor(() => expect(get(comparison).rows).toHaveLength(5));
-  expect(get(comparison).rows.map(r => [r.scan.id, r.request.source.point_index]))
+  expect(get(comparison).rows.map(r => [r.scan?.id, r.request.source.point_index]))
     .toEqual([['s0',0], ['s0',4], ['s0',9], ['s50',2], ['s50',6]]);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(buttons('Add spectra')).toHaveFocus();
@@ -197,7 +197,7 @@ it('drops a late success from the previous page and clears all pending rows on d
 
 function averageResponse(r: RowRequest, omitted: number[] = [], autoTrim = 0.02): RowResult {
   if (r.source.kind === 'point') return result(r);
-  if (r.source.kind === 'group') throw new Error('Expected a single scan');
+  if (r.source.kind === 'group' || r.source.kind === 'reference') throw new Error('Expected a single scan');
   const n = r.source.kind === 'subset' ? r.source.point_indices.length : 6;
   const used = n - omitted.length;
   const trim = r.source.average.trim_pct;

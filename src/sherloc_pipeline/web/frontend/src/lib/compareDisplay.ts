@@ -1,4 +1,5 @@
 import type { Bounds, ComparisonRow, DisplayMode, FigureOptions, Match, RowResult } from './compareTypes';
+import { referenceWarnings } from './compareReferences';
 import { checkStrokes, rowLabels, validAxis, validStyle } from './compareFormat';
 export { palette, strokes, stroke, lineSample } from './compareFormat';
 
@@ -131,7 +132,7 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
   high = horizontal.maximum ?? high;
   const common = commonCoverage(rows, low, high);
   const labels = rowLabels(rows);
-  const warnings = checkStrokes(rows, mode, labels);
+  const warnings = [...checkStrokes(rows, mode, labels),...referenceWarnings(rows.map(r => r.result))];
   const measured = match && measureAll(rows, match);
   const scales = measured?.scales ?? rows.map(r => r.displayScale ?? 1);
   let valid = (!match || !!measured?.scales) && low < high && Number.isFinite(high - low);
@@ -180,8 +181,9 @@ export function stack(rows: ComparisonRow[], range?: Bounds, mode: DisplayMode =
   }
   const relative = !!match || rows.some(r => r.displayScale != null);
   const unit = rows[0]?.result.y_unit;
-  const comparable = (unit === 'counts' || unit === 'au') && rows.every(r => r.result.y_unit === unit);
-  const yUnit = comparable ? unit : 'source units';
+  const comparable = (unit === 'counts' || unit === 'au') && rows.every(r =>
+    r.result.y_unit === unit && !!r.result.reference === !!rows[0].result.reference);
+  const yUnit = comparable ? (unit === 'au' ? 'a.u.' : unit) : 'source units';
   const xTitle = horizontal.title ?? (nm ? 'Wavelength' : 'Raman shift');
   const xSuffix = nm ? ' (nm)' : ' (cm⁻¹)';
   const yTitle = vertical.title ?? (relative ? 'Relative intensity' : 'Intensity');

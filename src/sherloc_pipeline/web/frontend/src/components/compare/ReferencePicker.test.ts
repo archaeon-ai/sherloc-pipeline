@@ -1,0 +1,241 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { get } from 'svelte/store';
+import { tick } from 'svelte';
+import * as api from '../../lib/api';
+import { rowLabels } from '../../lib/compareFormat';
+import { stack } from '../../lib/compareDisplay';
+import { conciseWarnings, referenceRecipe, referenceSelection, sourceCredits } from '../../lib/compareReferences';
+import { pointSelection } from '../../lib/compareSelection';
+import {
+  addSelections, applyRecipe, canUndo, clearComparison, comparison,
+  exportRequest, processTargets, setKeepOwn,
+} from '../../lib/compareStore';
+import type { ComparisonScan, Proof, RowRequest, RowResult } from '../../lib/compareTypes';
+import type { ComparisonReference, ConfigResponse, ScanListItem } from '../../lib/types';
+import { appConfig, clearSessionState } from '../../lib/stores';
+import Compare from './Compare.svelte';
+
+vi.mock('plotly.js-basic-dist-min', () => ({ react:vi.fn(),purge:vi.fn() }));
+
+const release='a'.repeat(64);
+const config={ access_mode:'internal',tier:'team',capabilities:{comparison:true,references:true},
+  reference_release_id:release } as ConfigResponse;
+const baseline={method:'aspls',lam:1e6,max_iter:10};
+const scan={id:'synthetic',scan_name:'synthetic_detail',target:'Synthetic A',sol_number:9000,synthetic:true} as ComparisonScan['scan'];
+
+function record(name:string,index:number,normalized=false):ComparisonReference {
+  return {
+    sample_name:name, sample_form:'Powder',instrument:'Synthetic instrument',record_id:'record-'+index,
+    file_id:'file-'+index,trace_index:0,point_count:4,modality:'raman',x_unit:'cm-1',x_quantity:'raman_shift',
+    y_unit:'counts',x_evidence:'Synthetic axis',excitation_value:248.6,excitation_unit:null,
+    release_id:release,trace_revision_id:String(index).padStart(64,'0'),source_digest:'source-'+index,
+    available_levels:normalized ? ['supplied','norm','base']:['supplied'],
+    baseline_defaults:normalized ? {...baseline,wavenumber_range:null} : null,
+    source_processing_state:'unknown',column_role:normalized ? 'measurement':'source_mean',
+    evidence:{ numeric_export:true,citation_export:true,saturated:false,
+      normalization_basis:normalized ? 'Synthetic basis':null },
+    citation_text:'Synthetic publication '+index,license_identifier:'TEST-ONLY',license_source:'Synthetic permission',
+  } as ComparisonReference;
+}
+const entries=[record('Mineral A',1),record('Mineral B',2),record('Mineral C',3,true)];
+const ref = (i:number) => referenceSelection({item:entries[i],level:'supplied'});
+
+function result(r:RowRequest):RowResult {
+  const src=r.source;
+  const item=src.kind==='reference'?entries.find(v=>v.trace_revision_id===src.trace_revision_id):undefined;
+  const level=r.recipe.level;
+  return {
+    row_id:r.row_id,revision:r.revision,reference:item,source_digest:item?.source_digest ?? 'scan',
+    native_digest:'native-'+r.row_id,result_digest:level+r.row_id, selection:{},
+    x:[700,750,800,820],y:level==='base'?[0,0,3,0]:[1,1,4,1],
+    axis:{unit:'cm-1',break_before:[],median_spacing:50,repeated_adjacent:0},
+    defaults:{baseline,modz:{}}, warnings:[],provenance:{}, level,
+    y_unit:item?'counts':'au', synthetic:!item,
+    label:item?.sample_name ?? 'Synthetic point', path:level==='supplied'?['As supplied']:level==='base'?['norm','base']:['norm'],
+  } as unknown as RowResult;
+}
+const resolve=vi.fn(async (r:RowRequest)=>result(r));
+const button = (name:string|RegExp) => screen.getByRole('button',{name});
+const add = async () => {
+  await addSelections([pointSelection(scan,0),ref(0),ref(1)],new AbortController().signal,resolve);
+  resolve.mockClear();
+};
+
+beforeEach(() => {
+  clearComparison();
+  vi.clearAllMocks();
+  appConfig.set(config);
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  vi.spyOn(api,'getScans').mockResolvedValue({schema_version:'1',scans:[scan as ScanListItem],total:1,offset:0,limit:50});
+  vi.spyOn(api,'getComparisonScan').mockResolvedValue({scan,points:[{point_index:0}],n_points:1} as ComparisonScan);
+  vi.spyOn(api,'searchComparisonReferences').mockImplementation(async q=>({
+    items:entries.filter(r=>r.sample_name.includes(q.q ?? '')),next_cursor:null,
+  }));
+  vi.spyOn(api,'getComparisonReference').mockRejectedValue(new Error('Unexpected native read'));
+  vi.spyOn(api,'resolveComparisonRow').mockImplementation(resolve);
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSessionState(); });
+
+it.each([
+  {...config,access_mode:'public'},
+  {...config,tier:'public'},
+  {...config,reference_release_id:null},
+  {...config,capabilities:{comparison:true,references:false}},
+  {...config,capabilities:{comparison:false,references:true}},
+])('omits the Library tab outside the approved tier and release',async policy => {
+  appConfig.set(policy as ConfigResponse);
+  render(Compare);
+  await screen.findByRole('button',{name:/synthetic_detail/});
+  expect(screen.queryByRole('button',{name:'Library'})).toBeNull();
+  expect(api.searchComparisonReferences).not.toHaveBeenCalled();
+  expect(api.getComparisonReference).not.toHaveBeenCalled();
+});
+
+it('keeps an unavailable export projection out of a configured read release',async () => {
+  vi.mocked(api.searchComparisonReferences).mockRejectedValue(new api.ApiError(404,'disabled','Unavailable'));
+  render(Compare);
+  await screen.findByRole('button',{name:/synthetic_detail/});
+  expect(api.searchComparisonReferences).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button',{name:'Library'})).toBeNull();
+  expect(api.getComparisonReference).not.toHaveBeenCalled();
+});
+
+it('keeps a point and two checked references across filters and reads native rows only on Add',async () => {
+  render(Compare);
+  const dlg=within(screen.getByRole('dialog',{name:'Add spectra'}));
+  await fireEvent.click(await dlg.findByRole('button',{name:/synthetic_detail/}));
+  await fireEvent.click(await dlg.findByRole('button',{name:'Point 0'}));
+  await fireEvent.click(button('Library'));
+  await fireEvent.input(dlg.getByLabelText('Sample'),{target:{value:'Mineral A'}});
+  await fireEvent.click(await dlg.findByRole('checkbox',{name:'Select Mineral A file-1:0'}));
+  expect(dlg.getByRole('combobox',{name:'Level'})).toBeDisabled();
+  expect(dlg.getByText('Synthetic publication 1')).toBeVisible();
+  await fireEvent.input(dlg.getByLabelText('Sample'),{target:{value:'Mineral B'}});
+  await fireEvent.click(await dlg.findByRole('checkbox',{name:'Select Mineral B file-2:0'}));
+  expect(dlg.getByRole('button',{name:'Remove Mineral A file-1:0'})).toBeVisible();
+  expect(dlg.getByRole('button',{name:'Fluorescence'})).toBeDisabled();
+  expect(resolve.mock.calls.filter(([r])=>r.source.kind==='reference')).toHaveLength(0);
+  expect(api.getComparisonReference).not.toHaveBeenCalled();
+  await fireEvent.click(button('Add 3'));
+  await waitFor(()=>expect(get(comparison).rows).toHaveLength(3));
+  const rows=get(comparison).rows;
+  expect(rows.map(r=>r.request.source.kind)).toEqual(['point','reference','reference']);
+  expect(rows[1].scan).toBeUndefined();
+  expect(rows[1].request.expected_source_digest).toBe(entries[0].source_digest);
+  expect(stack(rows).label).toBe('Intensity (source units, offset)');
+  expect(screen.getByText(/Instrument settings and processing/)).toBeVisible();
+  await fireEvent.click(button(/2 Mineral A/));
+  expect(screen.getByText('Selected reference')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'Process'})).toBeNull();
+  expect(screen.queryByText('Keep own settings')).toBeNull();
+  expect(screen.queryByText('Fit Spectrum')).toBeNull();
+  expect(screen.getByText('Synthetic publication 1')).toBeVisible();
+  const out=exportRequest(get(comparison));
+  expect(JSON.stringify(out)).not.toMatch(/citation|raw_path|Synthetic publication/);
+  expect(out.rows[1].request.source).toEqual({kind:'reference',release_id:release,trace_revision_id:entries[0].trace_revision_id});
+});
+
+it('keeps laboratory measurements outside shared processing and rejects unsupported individual steps',async () => {
+  await add();
+  const before=get(comparison);
+  expect(processTargets(before.rows,'r1',true)).toEqual([before.rows[0]]);
+  setKeepOwn('r2',true);
+  expect(get(comparison)).toBe(before);
+  const recipe={...before.rows[0].request.recipe,level:'base' as const,baseline};
+  await applyRecipe('r1',true,recipe,resolve);
+  expect(resolve).toHaveBeenCalledOnce();
+  expect(get(comparison).rows[1]).toBe(before.rows[1]);
+  expect(get(comparison).rows[2]).toBe(before.rows[2]);
+  await expect(applyRecipe('r2',false,recipe,resolve)).rejects.toThrow(/documented/);
+  await expect(applyRecipe('r2',true,recipe,resolve)).rejects.toThrow(/documented/);
+  expect(()=>referenceRecipe({item:entries[0],level:'norm'})).toThrow(/unavailable/);
+  expect(resolve).toHaveBeenCalledOnce();
+});
+
+it('uses the explicitly supported shared baseline with no implicit cleaning or fit',async () => {
+  const choice=referenceSelection({item:entries[2],level:'norm'});
+  await addSelections([choice],new AbortController().signal,resolve);
+  render(Compare);
+  const level=screen.getByRole('combobox',{name:'Level'});
+  await fireEvent.change(level,{target:{value:'base'}});
+  await fireEvent.input(screen.getByLabelText('Iterations'),{target:{value:'18'}});
+  await fireEvent.click(button('Apply'));
+  await waitFor(()=>expect(get(comparison).rows[0].result.level).toBe('base'));
+  expect(resolve.mock.calls.at(-1)![0].recipe).toEqual({
+    region:'R1',level:'base',despike_method:'none',baseline:{...baseline,max_iter:18},
+  });
+  expect(screen.getByRole('option',{name:'norm → bkg → base'})).toBeDisabled();
+  expect(screen.queryByText('Despike')).toBeNull();
+  expect(screen.queryByText('Fit Spectrum')).toBeNull();
+});
+
+it('serializes reference reads, refuses a partial result and never treats two revisions as duplicates', async () => {
+  let running=0, maximum=0;
+  const read=async (r:RowRequest)=>{
+    running++;
+    maximum=Math.max(maximum,running);
+    await Promise.resolve();
+    running--;
+    return result(r);
+  };
+  await addSelections([ref(0),ref(1),ref(0),ref(2)],new AbortController().signal,read);
+  expect(maximum).toBe(1);
+  const rows=get(comparison).rows;
+  expect(rows).toHaveLength(3);
+  expect(rowLabels(rows.map(r=>({...r,result:{...r.result,label:'Same sample'}})))).toEqual([
+    'Same sample · file-1:0','Same sample · file-2:0','Same sample · file-3:0',
+  ]);
+  clearComparison();
+  await expect(addSelections([ref(0),ref(1)],new AbortController().signal,async r=>
+    r.row_id==='r1' ? result(r) : {...result(r),reference:undefined})).rejects.toThrow(/Reference changed/);
+  expect(get(comparison).rows).toHaveLength(0);
+});
+
+it('clears visible arrays and undo entries if the reference release changes',async () => {
+  await add();
+  render(Compare);
+  expect(get(canUndo)).toBe(true);
+  appConfig.set({...config,reference_release_id:'4'.repeat(64)});
+  await tick();
+  expect(get(comparison).rows).toHaveLength(0);
+  expect(get(canUndo)).toBe(false);
+  expect(screen.getByRole('alert')).toHaveTextContent('Reference trace unavailable.');
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.queryByText('Mineral A')).toBeNull();
+  expect(button('Export')).toBeDisabled();
+});
+
+it('shows source credits and discards the whole selection on denial after proof',async () => {
+  await add();
+  vi.spyOn(api,'proofComparison').mockResolvedValue({
+    revision:get(comparison).revision,proof_digest:'reviewed',preview_png:'AA==',warnings:[],
+    account:{subject:'synthetic',provider:'dev',tier:'team',synthetic:true},
+    display:{page:{font:'Test',fallback_fonts:{},width_mm:90,height_mm:76,text_pt:8,axes_width_pt:0.5},
+      rows:[{id:'r1',label:'Synthetic',width_pt:0.75,offset:0}]},
+  } as Proof);
+  vi.spyOn(api,'downloadComparison').mockRejectedValue(new api.ApiError(404,'unavailable','Reference trace unavailable.'));
+  render(Compare);
+  await fireEvent.click(button('Export'));
+  const dlg=within(screen.getByRole('dialog',{name:'Export'}));
+  expect(await dlg.findByText('Synthetic publication 1')).toBeVisible();
+  expect(dlg.getByText('Synthetic publication 2')).toBeVisible();
+  await fireEvent.click(button('Download'));
+  await waitFor(()=>expect(get(comparison).rows).toHaveLength(0));
+  expect(get(canUndo)).toBe(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button('Export')).toBeDisabled();
+});
+
+
+it('groups shared credits only when both the citation and permission match',() => {
+  const replica={...entries[0],file_id:'replica'};
+  const credits=sourceCredits([entries[0],replica,entries[1],{...replica,license_identifier:'Other'}]);
+  expect(credits).toHaveLength(3);
+  expect(credits[0].labels).toHaveLength(2);
+  expect(credits[0].labels[1]).toContain('replica:0');
+  expect(conciseWarnings(['Excitation unit unstated.','Excitation differs or is unstated.',
+    'Resolution unstated.','Resolution differs or is unstated.'])).toEqual(['Excitation unit unstated.','Resolution unstated.']);
+});

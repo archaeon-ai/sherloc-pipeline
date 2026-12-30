@@ -1,18 +1,20 @@
 <script lang="ts">
   import { tick, onDestroy } from 'svelte';
-  import { currentHash } from '../../lib/stores';
-  import { ApiError, resolveComparisonRow } from '../../lib/api';
+  import { appConfig, currentHash } from '../../lib/stores';
+  import { ApiError, comparisonRelease, resolveComparisonRow } from '../../lib/api';
   import {
-    canUndo, comparison, clearComparison, hasBounds, matchPeaks, moveRow, processing, removeRow, resetScale,
+    canUndo, comparison, clearComparison, checkReferenceRelease, hasBounds, matchPeaks, moveRow, processing, removeRow, resetScale,
     setDisplayMode, setKeepOwn, setOffset, undoComparison, zoom,
   } from '../../lib/compareStore';
   import type { Bounds, FormatDraft, Match } from '../../lib/compareTypes';
-  import { styleOf } from '../../lib/compareFormat';
+  import { styleOf, unitLabel } from '../../lib/compareFormat';
   import OpenFile from './OpenFile.svelte';
   import Format from './Format.svelte';
   import MatchPeak from './MatchPeak.svelte';
   import { formatValue, stack } from '../../lib/compareDisplay';
   import AverageSummary from './AverageSummary.svelte';
+  import { referenceKey } from '../../lib/compareReferences';
+  import ReferenceSettings from './ReferenceSettings.svelte';
   import GroupDetails from './GroupDetails.svelte';
   import { memberText } from '../../lib/compareGroups';
   import FitValues from './FitValues.svelte';
@@ -50,6 +52,12 @@
   $: mode = $comparison.mode;
   $: scaled = !!$comparison.match || $comparison.rows.some(r => r.displayScale != null);
   $: rows = $comparison.rows;
+  onDestroy(appConfig.subscribe(config => {
+    if (!checkReferenceRelease(comparisonRelease(config))) {
+      panel = null;
+      formatDraft = undefined;
+    }
+  }));
   $: wavelength = rows[0]?.request.recipe.region === 'R123';
   $: selected = rows.find(row => row.request.row_id === $comparison.activeId);
 
@@ -129,7 +137,8 @@
   $: if (selected && !panel) void reveal(selected.request.row_id);
 
   function select(id: string) {
-    if (formatting) return;
+    if (formatting || $processing) return;
+    if (panel === 'process' && rows.find(r => r.request.row_id === id)?.result.reference) panel = null;
     if (matching) anchor = id;
     else $comparison = { ...$comparison, activeId: id };
   }
@@ -152,7 +161,8 @@
   <header>
     <h1 class="page-title">Compare</h1>
     <span aria-live="polite">{wavelength ? 'Fluorescence' : 'Raman'} &nbsp; / &nbsp; {rows.length} {rows.length === 1 ? 'spectrum' : 'spectra'}</span>
-    {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan.target)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>{/if}
+    {#if rows.some(r => r.result.synthetic)}<span class="badge">{new Set(rows.filter(r => r.result.synthetic).map(r => r.scan?.target ?? r.result.reference?.sample_name)).size > 1 ? 'Synthetic samples' : 'Synthetic sample'}</span>
+    {:else if rows.length && rows.every(r => r.result.reference)}<span class="badge">Laboratory references</span>{/if}
     {#if panel !== 'picker'}
       <button class="file" bind:this={fileButton} disabled={restoring || !!$processing || matching || formatting}
         on:click={() => panel = 'file'}>Open a comparison file</button>
@@ -164,6 +174,7 @@
       disabled={!rows.length || restoring || !!$processing || matching || panel === 'format' || !placement.valid || placement.hidden || !!placement.absent.length}
       on:click={() => panel = 'export'}>Export</button>
   </header>
+  {#if $comparison.referenceUnavailable}<p role="alert">Reference trace unavailable.</p>{/if}
   {#if $comparison.pipelineChange}
     <p role="status">Pipeline version changed · {$comparison.pipelineChange.previous} → {$comparison.pipelineChange.current}</p>
   {/if}
@@ -175,7 +186,7 @@
         <MatchPeak {rows} bind:anchor bind:interval geometry={draft ?? placement} on:apply={e => applyMatch(e.detail)} on:close={close} />
       {:else if panel === 'format' && selected}
         {#key selected.request.row_id}<Format row={selected} bind:draft={formatDraft} on:close={close} />{/key}
-      {:else if panel === 'process' && selected}
+      {:else if panel === 'process' && selected && !selected.result.reference}
         {#key selected.request.row_id + ':' + restored}<Process row={selected} on:close={close} />{/key}
       {:else}
       <section class="card">
@@ -200,21 +211,25 @@
                         stroke-width={style.width} stroke-dasharray={style.dash} />
                     </svg>
                     {#if row.style?.name}{name}
-                    {:else}{row.scan.target || 'Unnamed target'} &nbsp; · &nbsp;
+                    {:else if row.result.reference}{name}
+                    {:else}{row.scan?.target || 'Unnamed target'} &nbsp; · &nbsp;
                     {#if row.request.source.kind === 'point'}Point {row.request.source.point_index}
                     {:else if row.request.source.kind === 'group'}{row.result.selection.members?.length} scans
                     {:else if row.request.source.kind === 'scan'}Scan average
                     {:else}Point average{/if}{/if}
                   </strong>
                   <span class="meta">
-                    {#if row.request.source.kind === 'group'}
+                    {#if row.result.reference}
+                      {@const ref = row.result.reference}
+                      <span>{ref.instrument || 'Unstated'} &nbsp; / &nbsp; {ref.sample_form || 'Unstated'} &nbsp; / &nbsp; {referenceKey(ref)}</span>
+                    {:else if row.request.source.kind === 'group'}
                       {#each memberText(row.result.selection) as member}<span>{member}</span>{/each}
                     {:else}
-                      <span>Sol {row.scan.sol_number} &nbsp; / &nbsp; {row.scan.scan_name}</span>
+                      <span>Sol {row.scan?.sol_number} &nbsp; / &nbsp; {row.scan?.scan_name}</span>
                     {/if}
                     <span class="level">{row.result.path.join(' → ')}
                       {#if scaled && placement.scales[i] !== 1} · Display ×{formatValue(placement.scales[i],7)}{/if}
-                      <span>{row.result.y_unit}</span></span>
+                      <span>{unitLabel(row.result)}</span></span>
                   </span>
                   {#if row.result.selection?.average}
                     <span>{row.result.selection.n_used} of {row.result.selection.n_requested} points</span>
@@ -225,7 +240,7 @@
                       {#if row.opened.fitNotRestored && !row.request.recipe.fitting} · Fit not restored{/if}
                     </span>
                   {/if}
-                  {#each row.result.warnings as warning}
+                  {#each row.result.reference ? [] : row.result.warnings as warning}
                     <span class="warning">{warning === row.result.selection?.exposure?.warning
                       ? row.result.selection.exposure.assumption : warning}</span>
                   {/each}
@@ -246,9 +261,13 @@
       {#if selected}
         <section class="card">
           <div class="card-header">
-            <h2>Selected spectrum</h2>
-            <button class="btn-secondary btn-sm" bind:this={processButton} disabled={restoring}
-              on:click={() => panel = 'process'}>Process</button>
+            {#if selected.result.reference}
+              <h2>Selected reference</h2>
+            {:else}
+              <h2>Selected spectrum</h2>
+              <button class="btn-secondary btn-sm" bind:this={processButton} disabled={restoring}
+                on:click={() => panel = 'process'}>Process</button>
+            {/if}
           </div>
           <div class="offset">
             <label>Offset
@@ -258,6 +277,9 @@
             <span>Total</span><output>{total >= 0 ? '+' : ''}{formatValue(total,7)}</output>
           </div>
           {#if badOffset === selected.request.row_id}<p role="alert">Choose a finite offset.</p>{/if}
+          {#if selected.result.reference}
+            {#key selected.result}<ReferenceSettings row={selected} />{/key}
+          {:else if selected.scan}
           <dl class="card-body">
             <dt>Source</dt><dd>{selected.scan.target || 'Unnamed target'}</dd>
             {#if selected.request.source.kind === 'group'}
@@ -284,6 +306,7 @@
             <dd><label class="protect"><input type="checkbox" checked={selected.keepOwn}
               on:change={e => setKeepOwn($comparison.activeId, e.currentTarget.checked)} />Keep own settings</label></dd>
           </dl>
+          {/if}
         </section>
       {/if}
       {/if}
@@ -304,7 +327,7 @@
         <button class="btn-secondary btn-sm" disabled={!hasBounds($comparison) || matching || formatting} on:click={() => zoom()}>Reset axes</button>
       </div>
       {#if !formatting}
-        {#each placement.warnings as warning}<p role="status">{warning}</p>{/each}
+        {#if placement.warnings.length}<p role="status">{placement.warnings.join(' ')}</p>{/if}
       {/if}
       {#if rows.length && (placement.valid || previewStyle)}
         <StackPlot rows={plotted} {geometry} {matching} panelEditing={formatting} active={$comparison.activeId} on:range={e => changeRange(e.detail)} on:select={e => select(e.detail)} />

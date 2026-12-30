@@ -130,7 +130,11 @@ function identity(raw: unknown) {
 function savedSource(node: RecordValue): SavedSource {
   const info = object(object(node.source).identity);
   if (node.kind === 'reference') {
-    return { kind:'reference',release_id:text(info.release_id),trace_revision_id:text(info.trace_revision_id) };
+    const release_id = digest(info.release_id);
+    const trace_revision_id = digest(info.trace_revision_id);
+    const reference = object(object(node.source).reference);
+    requireValue(reference.release_id === release_id && reference.trace_revision_id === trace_revision_id);
+    return {kind:'reference',release_id,trace_revision_id};
   }
   const selector = object(object(node.selection).selector);
   requireValue(selector.kind === node.kind);
@@ -165,13 +169,14 @@ function savedSource(node: RecordValue): SavedSource {
   return { kind:'scan', scan, average:average(selector.average) };
 }
 
-function recipe(value: unknown): Recipe {
+function recipe(value: unknown, reference: boolean): Recipe {
   const r = object(value);
   const region = choose(r.region,'R1','R123');
   const result: Recipe = {
-    region, level:choose(r.level,'norm','base','bkg_base'),
+    region, level:reference ? choose(r.level,'supplied','norm','base') : choose(r.level,'norm','base','bkg_base'),
     despike_method:choose(r.despike_method,'none','ml','modz'),
   };
+  if (reference) requireValue(result.despike_method === 'none' && r.fitting == null);
   if (result.despike_method === 'modz') {
     const params = object(r.despike_params);
     const window = integer(params.window_size,3,15);
@@ -182,7 +187,7 @@ function recipe(value: unknown): Recipe {
       sulfate_guard:boolean(params.sulfate_guard),
     };
   } else requireValue(r.despike_params == null);
-  if (result.level !== 'norm') {
+  if (result.level === 'base' || result.level === 'bkg_base') {
     const base = object(r.baseline);
     result.baseline = {
       method:choose(base.method,'aspls'), lam:finite(base.lam,1e4,1e8), max_iter:integer(base.max_iter,1,50),
@@ -333,7 +338,8 @@ export function parseComparison(value: unknown): SavedComparison {
     const native = config.native_digests != null ? digest(object(config.native_digests)[id]) : undefined;
     const fit = node.fit == null ? null : object(node.fit);
     const beforeFit = fit?.provenance ? object(fit.provenance) : null;
-    const steps = recipe(selected.recipe);
+    const steps = recipe(selected.recipe,source.kind === 'reference');
+    if (source.kind === 'reference') requireValue(fit == null && !style.keep_own_settings);
     // For earlier documents a starting row has the input signal exactly.
     // Revisions to the result record alone do not imply a numerical change.
     const starting = steps.level === 'norm' && steps.despike_method !== 'modz';

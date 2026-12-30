@@ -79,7 +79,7 @@ export interface Pending {
 }
 
 export interface Selection {
-  scan: ComparisonScan['scan'];
+  scan?: ComparisonScan['scan'];
   source: RowRequest['source'];
   recipe: RowRequest['recipe'];
   expectedSourceDigest?: string;
@@ -127,6 +127,9 @@ export function updateGroup(groups: Pending[], selection: Pending): Pending[] {
 
 export function selectionKey(item: Pick<Selection, 'source' | 'recipe'>) {
   const { source, recipe } = item;
+  if (source.kind === 'reference') {
+    return JSON.stringify([source.kind,source.release_id,source.trace_revision_id,recipe.region,recipe.level,recipe.baseline]);
+  }
   if (source.kind === 'group') {
     return JSON.stringify([source.kind, source.option, source.members, source.average,
       recipe.region, recipe.level, recipe.despike_method, recipe.despike_params, recipe.background, recipe.baseline]);

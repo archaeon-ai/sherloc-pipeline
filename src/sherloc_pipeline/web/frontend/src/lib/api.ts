@@ -640,15 +640,26 @@ export function getComparisonScan(id: string, signal: AbortSignal) {
   return comparisonRequest<ComparisonScan>('scans/' + encodeURIComponent(id), signal);
 }
 
-export function resolveComparisonRow(row: RowRequest, signal: AbortSignal) {
-  return comparisonRequest<RowResult>('row', signal, row);
+export async function resolveComparisonRow(row: RowRequest, signal: AbortSignal) {
+  if (row.source.kind==='reference') requireRelease(row.source.release_id);
+  const resolved = await comparisonRequest<RowResult>('row', signal, row);
+  if (row.source.kind==='reference') requireRelease(row.source.release_id);
+  return resolved;
 }
 
-export function proofComparison(body: ExportRequest, signal: AbortSignal) {
+function checkReferenceReleases(body: ExportRequest) {
+  for (const {request} of body.rows) {
+    if (request.source.kind === 'reference') requireRelease(request.source.release_id);
+  }
+}
+
+export async function proofComparison(body: ExportRequest, signal: AbortSignal) {
+  checkReferenceReleases(body);
   return comparisonRequest<Proof>('export', signal, { ...body, mode: 'proof' });
 }
 
 export async function downloadComparison(body: ExportRequest, digest: string, signal: AbortSignal) {
+  checkReferenceReleases(body);
   const file = await comparisonRequest<Blob>('export', signal, {
     ...body, mode: 'download', expected_proof_digest: digest,
   }, 'blob');

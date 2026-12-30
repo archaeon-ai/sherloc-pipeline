@@ -728,6 +728,8 @@ export interface ReferenceQuery {
 }
 
 export interface ComparisonReference {
+  source_digest: string;
+  baseline_defaults: { method:string; lam:number; max_iter:number; wavenumber_range:[number,number] | null } | null;
   release_id: string;
   trace_revision_id: string;
   file_revision_id: string;
@@ -765,6 +767,7 @@ export interface ComparisonReference {
   available_levels: ReferenceLevel[];
   evidence: {
     numeric_export: boolean;
+    synthetic: boolean;
     citation_export: boolean;
     institution: string | null;
     formula: string | null;

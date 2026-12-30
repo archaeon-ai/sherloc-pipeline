@@ -1,4 +1,5 @@
-import type { AxisOptions, ComparisonRow, DisplayMode, Pattern, RowStyle } from './compareTypes';
+import { referenceKey } from './compareReferences';
+import type { AxisOptions, ComparisonRow, DisplayMode, Pattern, RowResult, RowStyle } from './compareTypes';
 
 export const palette = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#000000'];
 export const strokes = ['solid', 'longdash', 'dashdot', 'dot'] as const;
@@ -30,10 +31,13 @@ export function styleOf(row: ComparisonRow, mode: DisplayMode) {
 
 export function rowLabels(rows: ComparisonRow[]) {
   const base = rows.map((r,i) => r.style?.name?.trim() || r.result.label || String(i+1));
+  const traces = rows.map(r => r.result.reference && referenceKey(r.result.reference));
   return base.map((label,i) => {
     const repeated = base.indexOf(label) !== base.lastIndexOf(label);
     const explicit = rows.some((row,j) => base[j] === label && !!row.style?.name);
-    return repeated && !explicit ? label + ' · ' + (rows[i].paletteSlot + 1) : label;
+    const trace=traces[i];
+    const suffix=trace && traces.indexOf(trace)===traces.lastIndexOf(trace) ? trace : rows[i].paletteSlot+1;
+    return repeated && !explicit ? label + ' · ' + suffix : label;
   });
 }
 
@@ -85,4 +89,9 @@ export function formatTicks(low: number, high: number, step: number) {
   const ticktext = tickvals.map(v => digits > 9 || Math.abs(v)>=1e10
     ? Number(v.toPrecision(12)).toExponential().toUpperCase() : v.toFixed(digits));
   return { tickmode:'array' as const, tickvals, ticktext };
+}
+
+export function unitLabel(result: RowResult) {
+  if (result.y_unit === 'other') return result.provenance.intensity_unit || 'other';
+  return result.y_unit === 'au' ? 'a.u.' : result.y_unit;
 }

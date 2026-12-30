@@ -132,9 +132,14 @@
             <div>
               <strong>{item.saved.label}</strong>
               {#if item.row}
-                {#each item.row.memberScans ?? [item.row.scan] as scan}
-                  <p>Sol {scan.sol_number} · {scan.scan_name}</p>
-                {/each}
+                {#if item.row.result.reference}
+                  {@const ref = item.row.result.reference}
+                  <p>{ref.instrument || 'Unstated'} · {ref.file_id}:{ref.trace_index}</p>
+                {:else}
+                  {#each item.row.memberScans ?? (item.row.scan ? [item.row.scan] : []) as scan}
+                    <p>Sol {scan.sol_number} · {scan.scan_name}</p>
+                  {/each}
+                {/if}
                 <p>{item.row.result.path.join(' → ')}</p>
                 {#if item.row.result.selection.membership_incomplete}
                   <p class="notice">Check membership</p>
