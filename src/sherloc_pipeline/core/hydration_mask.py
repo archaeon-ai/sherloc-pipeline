@@ -103,7 +103,8 @@ def _struck_in_the_dark(dark: np.ndarray, cfg: HydrationMaskConfig) -> np.ndarra
     a = dark - np.median(dark, axis=0)
     a = a - np.median(a, axis=1, keepdims=True)  # each frame's own offset
     s = 1.4826 * np.median(np.abs(a), axis=0)
-    return a > cfg.dark_outlier_min * np.maximum(s, max(float(np.median(s)), 1e-9))
+    scale = np.maximum(s, max(float(np.median(s)), 1e-9))
+    return a / scale > cfg.dark_outlier_min
 
 
 def _chance_limit(mean: float, n_channels: int, cfg: HydrationMaskConfig) -> int:

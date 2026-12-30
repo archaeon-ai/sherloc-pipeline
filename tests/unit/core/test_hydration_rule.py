@@ -77,3 +77,14 @@ def test_joint_heights_and_inclusive_half_width():
     use[x == 3400] = False
     a = check_bands(x, y, use, peaks, region, cfg)[0]
     assert a.channels_left == 2 and not a.measured and not a.kept
+
+
+def test_laser_off_cut_is_on_the_standardized_difference():
+    # Dividing by the robust scatter and multiplying the cutoff by it
+    # round differently at this boundary.
+    dark = np.zeros((5, 31))
+    scale = 1.4826 * 0.23
+    dark[:, 15] = [-0.23, -0.23, 0, 0.23, 6 * scale]
+    x = np.arange(3000, 3310, 10)
+    masks = hydration_masks(x, -dark, dark, HydrationMaskConfig())
+    assert masks[-1, 15] == (dark[-1, 15] / scale > 6)
