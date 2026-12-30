@@ -179,16 +179,7 @@ class CRMaskService:
                     for region, channels in region_masks.items():
                         spectrum = None
                         if scan_point is not None:
-                            spectrum = (
-                                session.query(SpectrumORM)
-                                .filter_by(
-                                    scan_point_id=scan_point.id,
-                                    region=region,
-                                    spectrum_type=PARENT_SPECTRUM_TYPE,
-                                )
-                                .order_by(SpectrumORM.created_at, SpectrumORM.id)
-                                .first()
-                            )
+                            spectrum = self.mask_parent(session, scan_point.id, region)
                         if spectrum is None:
                             # Persistence follows parent-row existence:
                             # skip with a debug log; the
@@ -277,6 +268,19 @@ class CRMaskService:
                 context={"sol": sol, "target": target, "scan": scan},
             )
             raise enrich(error, sol=sol, target=target, scan=scan)
+
+    @staticmethod
+    def mask_parent(session, scan_point_id: str, region: str, spectrum_type: str = PARENT_SPECTRUM_TYPE):
+        """The spectrum row that carries a point's masks: the earliest. Every reader that
+        must meet the stored masks at a point with several rows asks here."""
+        from sherloc_pipeline.database.models import SpectrumORM
+
+        return (
+            session.query(SpectrumORM)
+            .filter_by(scan_point_id=scan_point_id, region=region, spectrum_type=spectrum_type)
+            .order_by(SpectrumORM.created_at)
+            .first()
+        )
 
     @staticmethod
     def clear_hydration_rows(session, scan_point_ids: Iterable[str]) -> None:

@@ -427,3 +427,37 @@ def test_a_failure_inside_the_optimizer_is_not_a_non_detection(monkeypatch):
         failed = _fit(y, masked)
         assert (failed.status, failed.reason, failed.peaks) == ("not_assessed", "O-H fit failed", [])
         assert failed.screened is (masked is not None)
+
+
+def test_equal_timestamps_keep_the_machine_mask_on_its_row(database):
+    """Two R1 rows stored at one instant: a rerun replaces the mask the point view applies, and the map agrees."""
+    from sherloc_pipeline.config import load_config
+    from sherloc_pipeline.database.models import ScanORM, SpectrumORM
+    from sherloc_pipeline.services import map_fitting
+    from sherloc_pipeline.services.cr_masks import CRMaskService
+    from sherloc_pipeline.web.routes.spectra import load_point_spectrum
+
+    with get_session_factory(database).begin() as session:
+        kept = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        session.add(SpectrumORM(
+            id="00000000-0000-4000-8000-000000000001", scan_point_id=kept.scan_point_id, region="R1",
+            spectrum_type=kept.spectrum_type, processing_level="derived", intensities=kept.intensities,
+            created_at=kept.created_at,
+        ))
+        scan = session.get(ScanORM, SCAN)
+        where = dict(sol=f"{scan.sol.sol_number:04d}", target=scan.target, scan=scan.scan_name)
+        session.add(CosmicRayMaskORM(id=synthetic_id(9000, "old"), spectrum_id=kept.id, method="ml_test",
+                                     model_sha256="a" * 64, tau=3, channel_indices=[100], n_flagged=1))
+    for method, channels in (("ml_test", [101]), (MASK_METHOD, [403])):
+        CRMaskService().persist_masks(**where, database_path=database.url.database, despike_metadata={
+            "method": method, "model_sha256": "a" * 64, "tau": {"R1": 3}, "masks": {"0": {"R1": channels}},
+        })
+    with get_session_factory(database)() as session:
+        rows = session.query(CosmicRayMaskORM).filter_by(method="ml_test").all()
+        assert [(r.spectrum_id, r.channel_indices) for r in rows] == [(synthetic_id(9000, 0, "R1"), [101])]
+        view = load_point_spectrum(session, session.get(ScanORM, SCAN), 0, "R1", "dark_subtracted", "ml", load_config())
+        assert view.masked_channels == [101]
+        parents = {}
+        map_fitting._load_point_spectra(session, [synthetic_id(9000, 0)], mask_parents=parents)
+        carrier = session.query(CosmicRayMaskORM).filter_by(method=MASK_METHOD).one().spectrum_id
+        assert parents[synthetic_id(9000, 0)][0].id == carrier

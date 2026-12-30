@@ -17,6 +17,7 @@ import logging
 import threading
 import time
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -48,6 +49,7 @@ from sherloc_pipeline.core.preprocessing import (
 )
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
+from sherloc_pipeline.services.cr_masks import CRMaskService
 from sherloc_pipeline.services.map_hydration import fit_map_hydration, map_hydration_input, stored_masks
 from sherloc_pipeline.services.spectrum_axes import resolve_spectrum_axes
 
@@ -152,10 +154,9 @@ def _load_point_spectra(
         scan_point_ids: Scan point UUIDs to load.
         region: Detector region ("R1", "R2", "R3").
         spectrum_type: Measured representation resolved from the scan's source.
-        mask_parents: When supplied, record each point's earliest row and its array.
-            The batch stores its masks on that row
-            (``CRMaskService.persist_masks``), which can differ from the one
-            returned here when a point has more than one.
+        mask_parents: When supplied, record the row that carries each point's stored
+            masks (``CRMaskService.mask_parent``) and its array. It can differ
+            from the one returned here when a point has more than one row.
         skip_unreadable: How to treat a stored blob that will not decode.
             The default, False, lets the decode error out and fail the job
             that asked for it. A corrupt spectrum must not be downgraded to
@@ -181,6 +182,13 @@ def _load_point_spectra(
         .all()
     )
     result = {}
+    carriers: dict[str, str] = {}
+    if mask_parents is not None:
+        counts = Counter(s.scan_point_id for s in spectra)
+        carriers = {
+            point: CRMaskService.mask_parent(session, point, region, spectrum_type).id
+            for point, n in counts.items() if n > 1
+        }
     for s in spectra:
         try:
             data = np.frombuffer(zlib.decompress(s.intensities), dtype=np.float32)
@@ -205,10 +213,8 @@ def _load_point_spectra(
             )
             continue
         result[s.scan_point_id] = data
-        if mask_parents is not None:
-            first, _ = mask_parents.get(s.scan_point_id, (None, None))
-            if first is None or (s.created_at, s.id) < (first.created_at, first.id):
-                mask_parents[s.scan_point_id] = (s, data)
+        if mask_parents is not None and carriers.get(s.scan_point_id, s.id) == s.id:
+            mask_parents[s.scan_point_id] = (s, data)
     return result
 
 
