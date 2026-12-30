@@ -807,7 +807,8 @@ def _fit_point_hydration(
             }
 
     # Channels left out as cosmic rays or the holes they leave. extra_cols goes into every row below.
-    masked = point_data.get('hydration_masked')
+    hydration_mask = hydration_mask or HydrationMaskConfig()
+    masked = point_data.get('hydration_masked') if hydration_mask.enabled else None
     use = np.ones(x.size, bool) if masked is None else ~masked
     extra_cols = dict(rb_cols)
     not_measured: List[int] = []

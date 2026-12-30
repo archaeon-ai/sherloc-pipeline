@@ -305,3 +305,21 @@ def test_a_factor_on_a_point_changes_no_mask():
 def test_an_unknown_setting_is_an_error():
     with pytest.raises(ValueError, match="outlier_minn"):
         _masks(scan_four(), _config(hydration_mask={"outlier_minn": 5}))
+
+
+def test_disabled_worker_ignores_supplied_channels(tmp_path):
+    from sherloc_pipeline.core.hydration_mask import HydrationMaskConfig
+    from sherloc_pipeline.services.fitting import _fit_point_hydration
+
+    mask = (X >= 2800) & (X <= 3900)
+    settings = dict(
+        x=X, fit_cfg_oh=_config().fitting, oh_roi=(2800, 3900), oh_plot=(2600, 4000),
+        oh_mask=mask, plot_mask_oh=(X >= 2600) & (X <= 4000), n_edge=5, prefit_min_snr=2,
+        r2_min=0.25, center_lo=3000, center_hi=3900, out_dir=str(tmp_path),
+        sol="0001", target="Synthetic", scan="scan", hydration_mask=HydrationMaskConfig(enabled=False),
+    )
+    point = {"point_idx": 0, "y": scan_rays().arrays()["despiked"][3].astype(float)}
+    with patch("sherloc_pipeline.visualization.fitting_plots.plot_fit_overlay"):
+        before = _fit_point_hydration(point, **settings)
+        assert before["accepted_peaks"]
+        assert _fit_point_hydration({**point, "hydration_masked": mask}, **settings) == before
