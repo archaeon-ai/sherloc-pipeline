@@ -1,13 +1,14 @@
 """Attach an interactive model to the exact unscaled comparison signal that was fitted."""
 
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from sherloc_pipeline.models.comparison import Fit, Step
 from sherloc_pipeline.models.interactive import FitRequest
+from sherloc_pipeline.models.spectra import CosmicRayMask
 from sherloc_pipeline.services.comparison import ResolvedRow, array_sha256
-from sherloc_pipeline.services.interactive_processing import InteractiveSteps
-from sherloc_pipeline.services.reference_import import canonical_bytes
+from sherloc_pipeline.services.interactive_processing import InteractiveSteps, StepError
+from sherloc_pipeline.services.reference_import import canonical_bytes, digest
 
 # Restrict the projection to numerical settings and classification rules. No
 # configured storage paths, worker configuration or other deployment details.
@@ -25,7 +26,33 @@ FIT_SETTINGS = frozenset(
 )
 
 
-def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> ResolvedRow:
+@dataclass(frozen=True)
+class PointScreening:
+    """The stored detector channels and their positions on the selected point's axis."""
+
+    source_id: str
+    mask: CosmicRayMask
+    positions: list[int]
+
+    def provenance(self, row: ResolvedRow) -> dict:
+        # Match the exact key of the R1 row that supplied the samples. The
+        # axis query can include other rows and the mask model normalizes UUIDs.
+        spectra = row.node.source["provenance"]["source_spectra"]
+        parent = next(s for s in spectra if s["spectrum_id"] == self.source_id)
+        fields = ("point_index", "region", "spectrum_type", "processing_level", "intensity_sha256")
+        return {
+            "method": self.mask.method,
+            "settings_sha256": self.mask.model_sha256,
+            "channel_indices": self.mask.channel_indices,
+            "row_sha256": digest(self.mask.model_dump(mode="json", exclude_none=True)),
+            "source_spectrum": {key: parent[key] for key in fields},
+        }
+
+
+def fit_row(
+    row: ResolvedRow, fitting: dict, steps: InteractiveSteps,
+    screening: PointScreening | None = None,
+) -> ResolvedRow:
     """Keep the posted signal intact, including for hydration and terminal refusals."""
     domain = fitting["domain"]
     previous = None
@@ -37,6 +64,7 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         wavenumber=row.wavelength if domain == "fluorescence" else row.wavenumber,
         intensity=row.y,
         unbaselined_intensity=row.columns[previous] if previous else None,
+        hydration_masked_positions=screening.positions if domain == "hydration" and screening else None,
         params={"fitting": fitting},
     )
     step = steps.fit(request)
@@ -53,6 +81,11 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
     if evidence.line is not None:
         columns["fit_line"] = evidence.line
 
+    diagnostic = response.hydration_batch_check
+    if evidence.screened and diagnostic is None:
+        # The interactive step can return a numerical fit after a diagnostic
+        # error. A screened comparison needs a decision for every band.
+        raise StepError(422, "O-H batch decision unavailable for this screened fit.")
     reasons = []
     if evidence.status == "refused":
         reasons.append("Rising baseline: hydration not assessed.")
@@ -60,9 +93,10 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         reasons.append("Fit skipped.")
     elif evidence.status == "failed":
         reasons.append("Fit unavailable.")
+    elif evidence.screened and diagnostic and diagnostic.outcome in ("not_measured", "not_assessed"):
+        reasons.append(diagnostic.summary)
     elif not response.n_peaks:
         reasons.append("No peaks were reported in this fit range.")
-    diagnostic = response.hydration_batch_check
     check = diagnostic.model_dump(mode="json") if diagnostic else None
     if check and evidence.status == "refused":
         check["bands"] = []
@@ -80,6 +114,8 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         "diagnostics": evidence.diagnostics,
         "rising_baseline_status": rule,
     }
+    if evidence.screened:
+        provenance["hydration_mask"] = screening.provenance(row)
     # A positive refusal is terminal. The legacy response may still contain
     # fitted bands, but none belongs to the user's comparison.
     peaks = [p.model_dump(mode="json") for p in response.peaks] if applied else []
@@ -96,7 +132,7 @@ def fit_row(row: ResolvedRow, fitting: dict, steps: InteractiveSteps) -> Resolve
         residual_column="residual" if applied else None,
         model_column="fit_y" if applied else None,
         basis="posted_intensity",
-        interval_indices=[evidence.indices[0], evidence.indices[-1]] if evidence.indices else None,
+        interval_indices=list(evidence.interval) if evidence.interval else None,
     )
     n = row.node
     history = Step(

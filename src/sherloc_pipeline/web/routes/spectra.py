@@ -30,6 +30,7 @@ from sherloc_pipeline.core.preprocessing import (
     despike_r1_spectrum,
 )
 from sherloc_pipeline.database.models import ScanORM, ScanPointORM, SpectrumORM
+from sherloc_pipeline.models.spectra import CosmicRayMask
 from sherloc_pipeline.models.spectra import resolve_spectrum_type as _resolve_spectrum_type
 from sherloc_pipeline.services.cr_masks import PARENT_SPECTRUM_TYPE, CRMaskService
 from sherloc_pipeline.services.spectrum_axes import SpectrumAxes, resolve_spectrum_axes
@@ -1055,6 +1056,14 @@ def load_point_spectrum(
     session: Session, scan: ScanORM, idx: int, region: str, spec_type: str, method: str, config,
 ) -> PointSpectrumResponse:
     """Read one point of an authorized scan using the resolved representation."""
+    point, _ = load_point_with_mask(session, scan, idx, region, spec_type, method, config)
+    return point
+
+
+def load_point_with_mask(
+    session: Session, scan: ScanORM, idx: int, region: str, spec_type: str, method: str, config,
+) -> tuple[PointSpectrumResponse, tuple[str, CosmicRayMask] | None]:
+    """Keep the exact R1 key and O-H record internal to this read."""
     scan_id = scan.id
     point = (
         session.query(ScanPointORM)
@@ -1188,6 +1197,7 @@ def load_point_spectrum(
             )
 
     hydration = {}
+    hydration_mask = None
     if spec_type == PARENT_SPECTRUM_TYPE and region in ("R1", "R123"):
         # Use the R1 parent even when the displayed trace is stitched.
         parent = sources["R1"]
@@ -1195,7 +1205,10 @@ def load_point_spectrum(
                             ("hydration_not_measured_positions", NOT_MEASURED_METHOD)):
             stored = CRMaskService.get_masks_for_spectra(session, [parent.id], method=name)
             if parent.id in stored:
-                hydration[field] = _channels_to_served_positions(stored[parent.id][0].channel_indices, selected_channels)
+                record = stored[parent.id][0]
+                hydration[field] = _channels_to_served_positions(record.channel_indices, selected_channels)
+                if name == MASK_METHOD:
+                    hydration_mask = (parent.id, record)
 
     return PointSpectrumResponse(
         **hydration,
@@ -1224,7 +1237,7 @@ def load_point_spectrum(
         despike_missing_regions=missing_regions,
         n_uncovered_contributor_channels=n_uncovered,
         despike_params_used=modz_params_used,
-    )
+    ), hydration_mask
 
 
 @router.post("/spectra/{scan_id}/subset", response_model=SubsetResponse)

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { BandBatchCheck, Peak } from '../lib/types';
+  import BandDecision from './BandDecision.svelte';
 
   export let peaks: Peak[] = [];
   export let hydrationBands: BandBatchCheck[] | undefined = undefined;
@@ -126,8 +127,7 @@
                   --
                 {/if}
                 {#if band}
-                  <span class="badge batch-decision" class:badge-info={band.kept} class:badge-warning={!band.kept}
-                        title={band.reasons.join('. ')}>{band.kept ? 'Would store' : 'Would reject'}</span>
+                  <BandDecision {band} />
                 {/if}
               </td>
             </tr>
@@ -139,9 +139,6 @@
 </div>
 
 <style>
-  .batch-decision.badge-info { color: #075985; }
-  .batch-decision.badge-warning { color: #92400e; }
-
   .peak-table-container {
     width: 100%;
   }

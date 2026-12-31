@@ -15,9 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   band's width and a height of at least four standard errors. A channel
   shortage is reported as "O-H not measured." The Workbench lists each
   fitted band with its batch decision. The live map uses the batch fit,
-  distinguishes measurement gaps and lists weak bands. Averages and
-  Compare fits remain unscreened. Existing stored peaks do not change
-  until a new fit is stored.
+  distinguishes measurement gaps and lists weak bands. Existing stored
+  peaks do not change until a new fit is stored.
+- **Compare screens single-point hydration fits with the stored O-H mask.**
+  The fit panel and values show the batch decision for each band and
+  identify missing coverage. Version 1 downloads record the excluded
+  channels. Averages, subsets and combined scans remain unscreened.
+  Compare remains disabled by default.
 - **A failed O-H optimization is no longer reported as "no band."** The batch summary, the live map
   and the Workbench say that the point was not assessed, with or without screening.
 

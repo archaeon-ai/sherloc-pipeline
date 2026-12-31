@@ -321,7 +321,7 @@ async def test_actual_repaired_values_are_exported_without_an_independent_point_
     def forbid(*args, **kwargs):
         pytest.fail("Contributors must come from the original preparation")
 
-    monkeypatch.setattr(compare, "load_point_spectrum", forbid)
+    monkeypatch.setattr(compare, "load_point_with_mask", forbid)
     with get_session_factory(database).begin() as session:
         session.add(
             CosmicRayMaskORM(
@@ -337,6 +337,7 @@ async def test_actual_repaired_values_are_exported_without_an_independent_point_
         session.get(SpectrumORM, synthetic_id(9000, 1, "R1")).spectrum_type = "active"
     async with api() as client:
         expected = (await client.get(f"/api/spectra/{SCAN}/point/0?despike_method=ml")).json()
+        monkeypatch.setattr(compare.spectra, "load_point_with_mask", forbid)
         body, results = await resolved_export(
             client, [average_request([4, 1, 0], method="mean", cleaning="ml")]
         )

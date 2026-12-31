@@ -17,7 +17,7 @@ from sherloc_pipeline.models.interactive import BaselineParamsSchema, DespikePar
 from sherloc_pipeline.models.spectra import resolve_spectrum_type
 from sherloc_pipeline.services import comparison_export
 from sherloc_pipeline.services.comparison import ResolvedRow, average_row, point_row
-from sherloc_pipeline.services.comparison_fit import fit_row
+from sherloc_pipeline.services.comparison_fit import PointScreening, fit_row
 from sherloc_pipeline.services.comparison_groups import (
     Member,
     check_compatibility,
@@ -38,7 +38,7 @@ from sherloc_pipeline.web.routes.spectra import (
     average_contributors,
     average_spectrum,
     collect_average_inputs,
-    load_point_spectrum,
+    load_point_with_mask,
     resolve_trim_fraction,
 )
 from sherloc_pipeline.web.schemas import API_SCHEMA_VERSION
@@ -53,6 +53,7 @@ router = APIRouter(
     prefix="/api/compare", tags=["compare"], dependencies=[Depends(require_comparison)]
 )
 UNREADABLE = "Invalid native samples or metadata for this selection"
+RESULT_CHANGED = "Result changed. Refresh the selection."
 OMITTED_SCAN_FIELDS = {"colorized_aci_available", "processing_error"}
 DISPLAY_FIELDS = {"x_aci_pixel", "y_aci_pixel", "x_aci_pixel_colorized", "y_aci_pixel_colorized"}
 
@@ -331,7 +332,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         raise HTTPException(422, "Duplicate point indices in this scan")
     if not points:
         raise HTTPException(404, f"Point index {idx} not found")
-    spectrum = load_point_spectrum(
+    spectrum, stored = load_point_with_mask(
         request.state.db,
         scan,
         idx,
@@ -340,7 +341,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         body.recipe.despike_method,
         request.app.state.config,
     )
-    return point_row(
+    row = point_row(
         body.row_id,
         body.source.model_dump(mode="json"),
         body.recipe.model_dump(exclude_none=True),
@@ -348,10 +349,15 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         point_metadata(points[0]),
         spectrum.model_dump(),
     )
+    if stored is None:
+        return row, None
+    source_id, mask = stored
+    return row, PointScreening(source_id, mask, spectrum.hydration_masked_positions)
 
 
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
     starting = body.model_copy(update={"recipe": body.recipe.starting_recipe()})
+    screening = None
     try:
         if body.source.kind == "reference":
             metadata, vectors = comparison_reference(
@@ -383,7 +389,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
                     and resolve_spectrum_type(scan) != "dark_subtracted"
                 ):
                     raise HTTPException(422, "Stored masks require dark-subtracted spectra")
-                result = resolve_point(request, starting, scan, metadata)
+                result, screening = resolve_point(request, starting, scan, metadata)
             else:
                 result = resolve_average(request, starting, scan, metadata)
     except StepError as exc:
@@ -410,7 +416,7 @@ def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
         prepared = process_row(result, recipe, steps)
         if body.expected_input_digest and prepared.result_digest != body.expected_input_digest:
             raise HTTPException(409, "Fit input changed. Review the processing steps.")
-        return fit_row(prepared, fitting, steps) if fitting else prepared
+        return fit_row(prepared, fitting, steps, screening) if fitting else prepared
     except StepError as exc:
         if exc.status_code in (400, 422):
             raise HTTPException(422, exc.detail) from exc
@@ -491,19 +497,46 @@ def prepare_export(request, body, actor, cancel):
         cancel.start()
         started = comparison_export.utc_now()
         rows = []
+        # The points whose O-H fit was reviewed. Any row of such a point reads
+        # the mask, also one without a fit that comes first.
+        reviewed = {
+            (item.request.source.id, item.request.source.point_index)
+            for item in body.rows
+            if item.request.source.kind == "point"
+            and item.request.recipe.fitting
+            and item.request.recipe.fitting.domain == "hydration"
+        }
         with read_snapshot(request):
             for item in body.rows:
                 comparison_export.check_cancel(cancel)
-                result = resolve_row(request, item.request)
+                source = item.request.source
+                hydration_point = (
+                    source.kind == "point" and (source.id, source.point_index) in reviewed
+                )
+                try:
+                    result = resolve_row(request, item.request)
+                except HTTPException as exc:
+                    # Only a successful row has a digest to review. A point
+                    # that is now refused has changed, for example its mask.
+                    if exc.status_code == 422 and hydration_point:
+                        raise HTTPException(409, RESULT_CHANGED) from exc
+                    raise
                 if (
                     result.node.selection.get("membership_incomplete")
                     and not item.request.membership_reviewed
                 ):
                     raise HTTPException(422, "Check membership before exporting this group.")
                 if result.node.fit and result.node.fit.status == "failed":
-                    raise HTTPException(422, "Retry or cancel the failed fit before export.")
+                    # Replacing or removing a point's O-H mask can make the
+                    # next fit fail. Ask to refresh before reporting that failure.
+                    if (
+                        source.kind != "point"
+                        or item.request.recipe.fitting.domain != "hydration"
+                        or result.result_digest == item.result_digest
+                    ):
+                        raise HTTPException(422, "Retry or cancel the failed fit before export.")
                 if result.result_digest != item.result_digest:
-                    raise HTTPException(409, "Result changed. Refresh the selection.")
+                    raise HTTPException(409, RESULT_CHANGED)
                 rows.append(result)
                 comparison_export.check_graph(rows)
         comparison_export.check_cancel(cancel)
