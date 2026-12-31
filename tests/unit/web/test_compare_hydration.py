@@ -475,13 +475,21 @@ async def test_changed_mask_invalidates_export_even_when_the_new_fit_fails(api, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channels", [[60], [402, 401]], ids=["outside the window", "unreadable"])
-async def test_refused_replacement_mask_asks_for_a_refresh_at_proof_and_download(api, screened, channels):
+@pytest.mark.parametrize("order", ["fit", "fit, signal", "signal, fit", "minerals, fit"])
+async def test_refused_replacement_mask_asks_for_a_refresh_at_proof_and_download(
+    api, screened, channels, order,
+):
     from tests.unit.web.test_compare import EXPORT, resolved_export
 
     async with api() as client:
         body = point_request()
         signal = await result(client, body)
-        export, _ = await resolved_export(client, [fit_request(body, "hydration", signal)])
+        kinds = {
+            "fit": fit_request(body, "hydration", signal), "signal": body,
+            "minerals": fit_request(body, "minerals", signal),
+        }
+        requests = [{**copy.deepcopy(kinds[k]), "row_id": k} for k in order.split(", ")]
+        export, _ = await resolved_export(client, requests)
         proof = await client.post(EXPORT, json=export)
         assert proof.status_code == 200
         with get_session_factory(screened).begin() as session:
@@ -490,7 +498,7 @@ async def test_refused_replacement_mask_asks_for_a_refresh_at_proof_and_download
             ).one()
             mask.channel_indices, mask.n_flagged = channels, len(channels)
         # Refreshing the row names the reason. The export only says to refresh.
-        assert (await client.post(ROW, json=export["rows"][0]["request"])).status_code == 422
+        assert (await client.post(ROW, json=kinds["fit"])).status_code == 422
         download = {**export, "mode": "download", "expected_proof_digest": proof.json()["proof_digest"]}
         for request in (export, download):
             stale = await client.post(EXPORT, json=request)
