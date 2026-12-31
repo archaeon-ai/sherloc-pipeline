@@ -438,3 +438,54 @@ async def test_screened_point_never_returns_an_unlabeled_fit_if_the_batch_check_
             else:
                 assert answer.status_code == 422
                 assert answer.json()["detail"] == "O-H batch decision unavailable for this screened fit."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remove", [False, True])
+async def test_changed_mask_invalidates_export_even_when_the_new_fit_fails(api, screened, remove):
+    from tests.unit.web.test_compare import EXPORT, resolved_export
+
+    async with api() as client:
+        body = point_request(index=2)
+        signal = await result(client, body)
+        channels = [c for c, x in zip(signal["channel_indices"], signal["x"]) if 2800 <= x <= 3900]
+        with get_session_factory(screened).begin() as session:
+            record = add_mask(session, 2, channels)
+            key = record.id
+
+        # No fit is attempted until the channels become available. The
+        # chosen upper width is then below the optimizer's starting width.
+        request = fit_request(body, "hydration", signal)
+        request["recipe"]["fitting"]["fwhm_bounds"] = [12, 25]
+        export, rows = await resolved_export(client, [request])
+        assert rows[0]["fit"]["status"] == "empty"
+        with get_session_factory(screened).begin() as session:
+            record = session.get(CosmicRayMaskORM, key)
+            if remove:
+                session.delete(record)
+            else:
+                record.channel_indices, record.n_flagged = [], 0
+        refreshed, rows = await resolved_export(client, [request])
+        assert rows[0]["fit"]["status"] == "failed"
+        assert (await client.post(EXPORT, json=refreshed)).status_code == 422
+        stale = await client.post(EXPORT, json=export)
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "Result changed. Refresh the selection."
+
+
+@pytest.mark.asyncio
+async def test_failed_export_still_requires_a_retry_outside_point_hydration(api, screened):
+    from tests.unit.web.test_compare import EXPORT, resolved_export
+    from tests.unit.web.test_compare_averages import average_request
+
+    async with api() as client:
+        for body, domain in [(point_request(), "minerals"), (average_request([2]), "hydration")]:
+            signal = await result(client, body)
+            request = fit_request(body, domain, signal)
+            request["recipe"]["fitting"]["fwhm_bounds"] = [12, 25]
+            export, rows = await resolved_export(client, [request])
+            assert rows[0]["fit"]["status"] == "failed"
+            export["rows"][0]["result_digest"] = signal["result_digest"]
+            response = await client.post(EXPORT, json=export)
+            assert response.status_code == 422
+            assert response.json()["detail"] == "Retry or cancel the failed fit before export."

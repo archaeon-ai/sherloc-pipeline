@@ -506,7 +506,14 @@ def prepare_export(request, body, actor, cancel):
                 ):
                     raise HTTPException(422, "Check membership before exporting this group.")
                 if result.node.fit and result.node.fit.status == "failed":
-                    raise HTTPException(422, "Retry or cancel the failed fit before export.")
+                    # Replacing or removing a point's O-H mask can make the
+                    # next fit fail. Ask to refresh before reporting that failure.
+                    if (
+                        result.node.kind != "point"
+                        or item.request.recipe.fitting.domain != "hydration"
+                        or result.result_digest == item.result_digest
+                    ):
+                        raise HTTPException(422, "Retry or cancel the failed fit before export.")
                 if result.result_digest != item.result_digest:
                     raise HTTPException(409, "Result changed. Refresh the selection.")
                 rows.append(result)
