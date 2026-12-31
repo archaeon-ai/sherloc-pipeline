@@ -193,6 +193,23 @@ class _PersistGate:
         self.organics_fwhm_mins = organics_fwhm_mins
         self.hydration_center_range = hydration_center_range
 
+    @classmethod
+    def from_config(cls, domain, assigner, fit_cfg, store_min_snr=None):
+        """Resolve the same storage floors for a peak table and a live map fit."""
+        posthoc = fit_cfg.get('posthoc_filters', {})
+        return cls(
+            domain=domain, assigner=assigner, min_snr=store_snr_floor(fit_cfg, store_min_snr),
+            fwhm_min=float(fit_cfg.get('reviewable_fwhm_min_cm1', 25.0)),
+            r2_floor=float(posthoc.get('r2_min', 0.0)),
+            organics_fwhm_mins=posthoc.get('organics_fwhm', {}),
+            hydration_center_range=posthoc.get('hydration_center_range',
+                                               fit_cfg.get('hydration_center_range', [3000.0, 3900.0])),
+        )
+
+    def rejects_r2(self, r2):
+        """A known point R² must strictly exceed the storage floor."""
+        return r2 is not None and r2 <= self.r2_floor
+
     def reviewable(self, peaks_df: pd.DataFrame) -> pd.DataFrame:
         # Filter to reviewable peaks: SNR >= min_snr AND FWHM >= reviewable_fwhm_min_cm1
         # Also apply sharpness filter if column present (cosmic ray rejection)
@@ -2968,17 +2985,7 @@ class FittingService:
             # Load R² values (domain-specific source)
             r2_map = self._load_r2_map(fit_dir, results_base, sol, target, scan, region, domain)
 
-            # Get config thresholds. The SNR floor for storage is its own setting; the
-            # pass_snr flag and the accepted-peaks files keep fitting.min_snr.
-            min_snr = store_snr_floor(fit_cfg, store_min_snr)
-            fwhm_min = float(fit_cfg.get('reviewable_fwhm_min_cm1', 25.0))
-
-            # Post-hoc quality filters from config
-            posthoc = fit_cfg.get('posthoc_filters', {})
-            r2_floor = float(posthoc.get('r2_min', 0.0))
-            organics_fwhm_mins = posthoc.get('organics_fwhm', {})
-            hydration_center_range = posthoc.get('hydration_center_range',
-                                                  fit_cfg.get('hydration_center_range', [3000.0, 3900.0]))
+            gate = _PersistGate.from_config(domain, raman_assigners[domain], fit_cfg, store_min_snr)
 
             # Database session
             with get_session(self._engine) as session:
@@ -3020,7 +3027,6 @@ class FittingService:
                     point_to_spectrum[scan_point.point_index] = spectrum.id
 
                 # Build peaks from CSVs with feature assignment
-                assigner = raman_assigners[domain]
                 all_peaks = []
                 warnings_list: List[str] = []
                 unreadable_peak_csvs: List[Dict[str, Any]] = []
@@ -3037,10 +3043,9 @@ class FittingService:
 
                     spectrum_id = point_to_spectrum[point_idx]
 
-                    # R² > 0 filter: skip entire point if fit has negative R²
                     point_r2 = r2_map.get(point_idx)
-                    if point_r2 is not None and point_r2 <= r2_floor:
-                        logger.info(f"Skipping point {point_idx}: R²={point_r2:.3f} ≤ {r2_floor}")
+                    if gate.rejects_r2(point_r2):
+                        logger.info(f"Skipping point {point_idx}: R²={point_r2:.3f} ≤ {gate.r2_floor}")
                         continue
 
                     try:
@@ -3065,9 +3070,6 @@ class FittingService:
                         })
                         continue
 
-                    gate = _PersistGate(domain=domain, assigner=assigner, min_snr=min_snr, fwhm_min=fwhm_min,
-                                        r2_floor=r2_floor, organics_fwhm_mins=organics_fwhm_mins,
-                                        hydration_center_range=hydration_center_range)
                     reviewable = gate.reviewable(peaks_df)
                     total_reviewable += len(reviewable)
                     # Centers the F-test pick would persist at this point, through the same
@@ -3136,8 +3138,8 @@ class FittingService:
                     "zero_result_run": zero_result_run,
                     "total_reviewable_peaks": total_reviewable,
                     "peaks_inserted": inserted,
-                    "min_snr_threshold": min_snr,
-                    "fwhm_min_threshold": fwhm_min,
+                    "min_snr_threshold": gate.min_snr,
+                    "fwhm_min_threshold": gate.fwhm_min,
                 }
 
             # get_session commits on exit; raising inside it would roll back valid points.

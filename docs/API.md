@@ -806,9 +806,33 @@ ML-despiked row with no other background or baseline step.
 ### Live map
 
 `POST /api/map/fit` streams each point on `/ws/map/{job_id}`. The retained
-points at `GET /api/map/jobs/{job_id}/results` carry the same
-`results.hydration` object. A live map fit does not write batch results.
-It uses the stored ML mask for replacement when available, then fits
+points at `GET /api/map/jobs/{job_id}/results` carry the same domain
+results. A live map fit does not write batch results.
+
+#### Minerals and organics
+
+`results.minerals.peaks` and `results.organics.peaks` contain only bands
+that pass the live fit's SNR, width, R² and sharpness flags and the batch
+storage gate. The gate uses the unrounded values and includes the width
+minimum for the assigned organic band. The job's `log` messages give the
+domain, center and first failed rule for rejected components. Expand the
+log to read long entries.
+
+`status` is `measured` if a retained band reaches SNR 3. Otherwise a
+successful fit returns `below_threshold`, with an empty list if no band
+passed. Weaker retained organic bands can appear in the list with
+`below_threshold: true`, set before rounding, so a band listed at SNR 3.00
+can carry it. Each class layer of the map follows its own band: a weak D
+band stays below the threshold beside a strong G band. A classification
+applied on the page uses its own SNR limits and never raises a marked band
+at a limit of 3 or more.
+The live fit uses its own starting values and does not perform the batch's
+separate G-band search.
+
+#### Hydration
+
+`results.hydration` describes the O-H fit. It uses the stored ML mask
+for replacement when available, then fits
 before baseline subtraction. Without an ML mask it uses the normalized
 signal directly. Only the separate O-H mask enables the two band tests.
 

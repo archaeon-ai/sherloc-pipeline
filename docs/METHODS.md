@@ -581,6 +581,36 @@ With `parsimony.reject_merged_candidates: true` (default), a candidate is skippe
 
 **Mineral cosmic-ray review flag.** When machine mask positions are supplied, each fitted mineral peak carries `cr_mask_review` (a mask channel lies within center ± FWHM/2). It is a review flag only: it never removes a peak and never changes the fit input.
 
+#### Mineral and organic bands on the live map
+
+The map filters the components returned by its existing fit before
+rounding their values. It first requires all four flags from
+`core/fitting.py`. The defaults below come from `fitting` in `config.yaml`.
+
+| Fit test | Minerals | Organics |
+|---|---|---|
+| SNR | ≥ 3 (`min_snr`) | ≥ 2 (`organics_min_snr`) |
+| FWHM | ≥ 25 cm⁻¹ | ≥ 40 cm⁻¹ |
+| R² | ≥ 0 (`r_squared_min`) | ≥ 0.25 (`organics_r2_min`) |
+| Sharpness | Ratio below 3 | Ratio below 3 |
+
+Sharpness compares the sample nearest the center with the fitted
+amplitude. A narrow spike on a broader band can make this ratio large.
+The map then applies the batch storage gate. R² must strictly exceed
+`posthoc_filters.r2_min` (0). SNR must reach `store_min_snr` (2), and
+width must reach `reviewable_fwhm_min_cm1` (25 cm⁻¹). For organics,
+`posthoc_filters.organics_fwhm` requires at least 50 cm⁻¹ for D and
+40 cm⁻¹ for G or an unidentified component. The mineral fit's higher
+SNR threshold still applies. A retained band with SNR ≥ 3 makes the
+point measured.
+
+These tests apply to the live model. The map fits minerals on the
+non-despiked input and uses live despiking for organics. It keeps the
+configured slit width and automatic starting positions. The batch can
+estimate the slit width for a scan and use an ML-despiked organic input.
+It also makes a separate one-band G search before the two-band D/G fit.
+The map omits that search, so live and stored peaks can differ.
+
 #### Hydration point fits
 
 A cosmic ray in the laser-on exposure can resemble a narrow O-H band.

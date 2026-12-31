@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Live mineral and organic maps apply the batch band rules.** The map
+  checks fit R², sharpness and storage thresholds, including the minimum
+  width for each organic band. The job log names the failed rule. Long
+  entries wrap when expanded and no longer push the map off screen.
+  Class and domain layers no longer mark a below-threshold band as measured.
+  The fits and stored bands are unchanged.
 - **Hydration fits exclude channels struck in either exposure.** A hit
   with the laser off can leave a hole that distorts the fitted line.
   Screened O-H fits also require three fitted channels within half a

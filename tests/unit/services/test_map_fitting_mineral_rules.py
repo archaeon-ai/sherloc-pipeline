@@ -13,7 +13,7 @@ _PEAK_CENTER = 1010.0
 def _stub_fit(monkeypatch):
     peak = SimpleNamespace(
         m_cm1=_PEAK_CENTER, snr=10.0, fwhm=40.0, a=100.0, area=4000.0,
-        pass_snr=True, pass_fwhm=True,
+        pass_snr=True, pass_fwhm=True, pass_r2=True, pass_sharpness=True,
     )
     result = SimpleNamespace(peaks=[peak], r2=0.9)
     monkeypatch.setattr(map_fitting, "fit_spectrum", lambda *a, **k: (result, None))

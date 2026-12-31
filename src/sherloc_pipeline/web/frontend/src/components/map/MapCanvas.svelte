@@ -102,9 +102,14 @@
     setupCanvases();
     canvasReady = true;
     window.addEventListener('resize', handleResize);
+    // The spectrum and expanded log can resize the map without changing
+    // the window. Keep all three canvases aligned with their container.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(handleResize);
+    observer?.observe(container);
     if (aciImage || colorizedAciImage) {
       applyActiveImage();
     }
+    return () => observer?.disconnect();
   });
 
   onDestroy(() => {

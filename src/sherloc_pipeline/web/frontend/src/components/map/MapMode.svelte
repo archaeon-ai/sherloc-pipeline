@@ -41,6 +41,7 @@
     PointSet,
     ScalarLayer,
     LayerValue,
+    WSPeakResult,
     WSPointFitted,
     ClassificationRule,
     ClassificationProfile,
@@ -564,6 +565,12 @@
 
     for (const [domain, domainResult] of Object.entries(msg.results)) {
       const domainRules = rules.filter((r) => r.domain === domain);
+      const mineralOrganic = domain === 'minerals' || domain === 'organics';
+      const reaches = (p: WSPeakResult) => {
+        const threshold = domainRules.find((r) => r.class_id === p.assignment)?.snr_threshold ?? 3;
+        // An SNR just below 3 is shown as 3.00. The server marks that band.
+        return p.snr >= threshold && !(p.below_threshold && threshold >= 3);
+      };
       const newPeaks = domainResult.peaks.map((peak) => {
         const center = peak.center_cm1 ?? peak.center_nm ?? 0;
         const matchingRule = matchRule(domain, center, domainRules);
@@ -572,14 +579,10 @@
 
       // Recompute domain status (spec §3.3.4)
       const identified = newPeaks.filter((p) => {
-        if (p.assignment === 'unidentified') return false;
-        const rule = domainRules.find((r) => r.class_id === p.assignment);
-        return rule ? p.snr >= rule.snr_threshold : p.snr >= 3.0;
+        return p.assignment !== 'unidentified' && reaches(p);
       });
       const subThreshold = newPeaks.filter((p) => {
-        if (p.assignment === 'unidentified') return false;
-        const rule = domainRules.find((r) => r.class_id === p.assignment);
-        return rule ? p.snr < rule.snr_threshold : p.snr < 3.0;
+        return p.assignment !== 'unidentified' && !reaches(p);
       });
 
       let status: string;
@@ -589,7 +592,14 @@
 
       // Keep the distinction between weak bands, no band, and missing coverage.
       if (domain === 'hydration' && domainResult.status !== 'measured') status = domainResult.status;
-      newResults[domain] = { ...domainResult, status, peaks: newPeaks };
+      // Without a retained band there is nothing to classify.
+      if (mineralOrganic && !newPeaks.length) status = domainResult.status;
+      newResults[domain] = {
+        ...domainResult, status,
+        peaks: mineralOrganic
+          ? newPeaks.map((p) => ({ ...p, below_threshold: !reaches(p) }))
+          : newPeaks,
+      };
     }
 
     return { ...msg, results: newResults };
@@ -642,20 +652,27 @@
           const arrayIndex = pointIndexMap.get(msg.point_index);
           if (arrayIndex === undefined) continue;
 
+          const isWeak = (p: WSPeakResult) =>
+            (layer.domain === 'minerals' || layer.domain === 'organics')
+            && (domainResult.status === 'below_threshold' || !!p.below_threshold);
           if (layer.domain === 'hydration') {
             values[arrayIndex] = hydrationValue(domainResult, layer.class_id);
           } else if (layer.class_id === null) {
-            // Domain "all" layer: best SNR among identified peaks
+            // Domain "all" layer: best SNR among identified peaks, those that reached the threshold first.
+            // An unidentified band can make the point measured; it does not raise a weak identified one.
             const identifiedPeaks = domainResult.peaks.filter(
               (p) => p.assignment !== 'unidentified',
             );
-            const bestPeak = identifiedPeaks.reduce<typeof domainResult.peaks[0] | null>(
+            const strongPeaks = identifiedPeaks.filter((p) => !isWeak(p));
+            const bestPeak = (strongPeaks.length ? strongPeaks : identifiedPeaks).reduce<typeof domainResult.peaks[0] | null>(
               (best, p) => (!best || p.snr > best.snr ? p : best),
               null,
             );
             values[arrayIndex] = {
               value: bestPeak ? bestPeak.snr : null,
-              status: (domainResult.status as LayerValue['status']) || 'missing',
+              status: bestPeak && isWeak(bestPeak)
+                ? 'below_threshold'
+                : (domainResult.status as LayerValue['status']) || 'missing',
               uncertainty: null,
               metadata: bestPeak
                 ? { assignment: bestPeak.assignment, center_cm1: bestPeak.center_cm1, center_nm: bestPeak.center_nm }
@@ -663,11 +680,14 @@
             };
           } else {
             // Class-specific layer
-            const peak = domainResult.peaks.find((p) => p.assignment === layer.class_id);
+            // Weak bands stay in the list. Prefer one that reached the threshold.
+            const classPeaks = domainResult.peaks.filter((p) => p.assignment === layer.class_id);
+            const peak = classPeaks.find((p) => !isWeak(p)) ?? classPeaks[0];
             if (peak) {
+              const weak = isWeak(peak);
               values[arrayIndex] = {
                 value: peak.snr,
-                status: 'measured',
+                status: weak ? 'below_threshold' : 'measured',
                 uncertainty: null,
                 metadata: { assignment: peak.assignment, center_cm1: peak.center_cm1, center_nm: peak.center_nm },
               };
@@ -1400,17 +1420,22 @@
 
   .map-layout {
     display: grid;
-    grid-template-columns: 320px 1fr;
+    grid-template-columns: 320px minmax(0, 1fr);
     gap: 12px;
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
   }
 
   @media (max-width: 900px) {
+    .map-page {
+      height: auto;
+      overflow: visible;
+    }
+
     .map-layout {
-      grid-template-columns: 1fr;
-      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto;
     }
   }
 
@@ -1502,21 +1527,20 @@
   .map-main {
     display: flex;
     flex-direction: column;
-    min-height: 0;
-    height: 100%;
+    min-height: min-content;
     gap: 8px;
   }
 
   .canvas-area {
     flex: 1;
-    min-height: 200px;
+    min-height: 302px;
     border-radius: var(--radius-md);
     overflow: hidden;
     border: 1px solid var(--color-border);
   }
 
   .bottom-panel {
-    height: 340px;
+    min-height: 340px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1528,7 +1552,8 @@
   }
 
   .spectrum-col {
-    flex: 1;
-    min-height: 0;
+    /* Keep the compact plot, axis and export controls below the full log. */
+    flex: 1 0 auto;
+    min-height: min-content;
   }
 </style>

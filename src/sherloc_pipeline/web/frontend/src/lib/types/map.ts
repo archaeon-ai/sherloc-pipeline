@@ -107,6 +107,8 @@ export interface WSPointFitted {
 }
 
 export interface WSPeakResult {
+  /** Set on a mineral or organic band whose SNR was below 3 before rounding. */
+  below_threshold?: boolean;
   center_cm1?: number;
   center_nm?: number;
   snr: number;
