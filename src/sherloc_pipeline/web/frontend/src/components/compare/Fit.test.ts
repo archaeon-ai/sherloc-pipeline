@@ -258,6 +258,7 @@ it('keeps both hydration bands beside their own Workbench decisions', async () =
   const recipe = { ...raw, fitting: buildFitParams('hydration') };
   await applyRecipe('r1', false, recipe, async r => hydrationResult(r));
   const { container } = render(Compare);
+  expect(screen.getByText(/3 channels excluded/)).toHaveTextContent('The batch would store 1 of 2 bands.');
   await fireEvent.click(button('Process'));
   const form = within(container.querySelector<HTMLElement>('form.fit')!);
   const panel = within(form.getByRole('region', { name: 'O-H batch decision' }));
@@ -311,4 +312,21 @@ it('shows a coverage gap in the panel and committed result even without a curve'
   expect(screen.getAllByText(/O-H not measured over/)).toHaveLength(2);
   expect(screen.queryByText(/No peaks/)).toBeNull();
   expect(screen.queryByRole('table', { name: 'Fit values' })).toBeNull();
+});
+
+it('labels an unscreened fit in the values and the form without claiming coverage tests', async () => {
+  await seed();
+  await applyRecipe('r1', false, { ...raw, fitting: buildFitParams('hydration') }, async r => {
+    const row = hydrationResult(r);
+    const check = row.fit!.hydration_batch_check!;
+    check.screening_note = 'O-H bands are not screened for cosmic rays.';
+    check.bands = check.bands.map(({ center_cm1, kept }) => ({ center_cm1, kept, reasons: [] }));
+    return row;
+  });
+  render(Compare);
+  expect(screen.getByText(/not screened for cosmic rays/)).toBeVisible();
+  await fireEvent.click(button('Process'));
+  expect(screen.getAllByText(/not screened for cosmic rays/)).toHaveLength(2);
+  expect(screen.queryByText(/Height \/ standard error/)).toBeNull();
+  expect(screen.queryByText(/Fitted channels/)).toBeNull();
 });
