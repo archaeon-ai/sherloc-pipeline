@@ -652,20 +652,27 @@
           const arrayIndex = pointIndexMap.get(msg.point_index);
           if (arrayIndex === undefined) continue;
 
+          const isWeak = (p: WSPeakResult) =>
+            (layer.domain === 'minerals' || layer.domain === 'organics')
+            && (domainResult.status === 'below_threshold' || !!p.below_threshold);
           if (layer.domain === 'hydration') {
             values[arrayIndex] = hydrationValue(domainResult, layer.class_id);
           } else if (layer.class_id === null) {
-            // Domain "all" layer: best SNR among identified peaks
+            // Domain "all" layer: best SNR among identified peaks, those that reached the threshold first.
+            // An unidentified band can make the point measured; it does not raise a weak identified one.
             const identifiedPeaks = domainResult.peaks.filter(
               (p) => p.assignment !== 'unidentified',
             );
-            const bestPeak = identifiedPeaks.reduce<typeof domainResult.peaks[0] | null>(
+            const strongPeaks = identifiedPeaks.filter((p) => !isWeak(p));
+            const bestPeak = (strongPeaks.length ? strongPeaks : identifiedPeaks).reduce<typeof domainResult.peaks[0] | null>(
               (best, p) => (!best || p.snr > best.snr ? p : best),
               null,
             );
             values[arrayIndex] = {
               value: bestPeak ? bestPeak.snr : null,
-              status: (domainResult.status as LayerValue['status']) || 'missing',
+              status: bestPeak && isWeak(bestPeak)
+                ? 'below_threshold'
+                : (domainResult.status as LayerValue['status']) || 'missing',
               uncertainty: null,
               metadata: bestPeak
                 ? { assignment: bestPeak.assignment, center_cm1: bestPeak.center_cm1, center_nm: bestPeak.center_nm }
@@ -673,9 +680,6 @@
             };
           } else {
             // Class-specific layer
-            const isWeak = (p: WSPeakResult) =>
-              (layer.domain === 'minerals' || layer.domain === 'organics')
-              && (domainResult.status === 'below_threshold' || !!p.below_threshold);
             // Weak bands stay in the list. Prefer one that reached the threshold.
             const classPeaks = domainResult.peaks.filter((p) => p.assignment === layer.class_id);
             const peak = classPeaks.find((p) => !isWeak(p)) ?? classPeaks[0];

@@ -592,3 +592,22 @@ it('judges each mineral and organic band by itself, with and without a classific
   await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
   check();
 });
+
+it('does not let a strong unidentified band raise a weak identified one on the domain layer', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Organics'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  const other = { center_cm1: 1475, snr: 3.8, assignment: 'unidentified' };
+  const weakG = { center_cm1: 1529, snr: 2.6, assignment: 'G_band', below_threshold: true };
+  for (const [i, peaks] of [[other, weakG], [other, { center_cm1: 1350, snr: 5, assignment: 'D_band' }, weakG],
+    [other]].entries()) {
+    const frame = pointFrame(i, 3, i + 1);
+    frame.results = { organics: { status: 'measured', peaks } };
+    wsMock.handlers!.onPointFitted(frame);
+  }
+  await waitFor(() => expect(get(mapLayers)
+    .find(l => l.domain === 'organics' && l.class_id === null)!.values.map(v => [v.status, v.value]))
+    .toEqual([['below_threshold', 2.6], ['measured', 5], ['measured', null]]));
+});
