@@ -1062,8 +1062,8 @@ def load_point_spectrum(
 
 def load_point_with_mask(
     session: Session, scan: ScanORM, idx: int, region: str, spec_type: str, method: str, config,
-) -> tuple[PointSpectrumResponse, CosmicRayMask | None]:
-    """Keep the O-H record that supplied the positions, without adding it to the point response."""
+) -> tuple[PointSpectrumResponse, tuple[str, CosmicRayMask] | None]:
+    """Keep the exact R1 key and O-H record internal to this read."""
     scan_id = scan.id
     point = (
         session.query(ScanPointORM)
@@ -1208,7 +1208,7 @@ def load_point_with_mask(
                 record = stored[parent.id][0]
                 hydration[field] = _channels_to_served_positions(record.channel_indices, selected_channels)
                 if name == MASK_METHOD:
-                    hydration_mask = record
+                    hydration_mask = (parent.id, record)
 
     return PointSpectrumResponse(
         **hydration,

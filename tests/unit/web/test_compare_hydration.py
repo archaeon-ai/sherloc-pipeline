@@ -169,7 +169,8 @@ async def test_screening_leaves_the_version_one_interval_and_native_signal_intac
 
 
 @pytest.mark.asyncio
-async def test_mask_record_names_only_the_actual_source_and_detector_channels(api, screened):
+@pytest.mark.parametrize("case_variant", [False, True])
+async def test_mask_record_names_only_the_actual_source_and_detector_channels(api, screened, case_variant):
     import hashlib
     import json
     import zlib
@@ -180,8 +181,11 @@ async def test_mask_record_names_only_the_actual_source_and_detector_channels(ap
     # independently by which intensity vector reached the comparison.
     with get_session_factory(screened).begin() as session:
         first = session.get(SpectrumORM, synthetic_id(9000, 0, "R1"))
+        # Spectrum keys are strings. Distinct rows can have the same UUID
+        # when parsed without regard to the case of the stored characters.
+        second_id = first.id.upper() if case_variant else "00000000-0000-4000-8000-000000000002"
         other = SpectrumORM(
-            id="00000000-0000-4000-8000-000000000002", scan_point_id=first.scan_point_id,
+            id=second_id, scan_point_id=first.scan_point_id,
             region="R1", spectrum_type=first.spectrum_type, processing_level="derived",
             intensities=zlib.compress(np.full(2148, 40, dtype="<f4").tobytes()),
         )

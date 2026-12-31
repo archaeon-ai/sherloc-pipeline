@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import dataclass, replace
-from uuid import UUID
 
 from sherloc_pipeline.models.comparison import Fit, Step
 from sherloc_pipeline.models.interactive import FitRequest
@@ -31,14 +30,15 @@ FIT_SETTINGS = frozenset(
 class PointScreening:
     """The stored detector channels and their positions on the selected point's axis."""
 
+    source_id: str
     mask: CosmicRayMask
     positions: list[int]
 
     def provenance(self, row: ResolvedRow) -> dict:
-        # The axis query may describe more than one R1 row. Match the parent
-        # that supplied the fitted samples, independently of that query's order.
+        # Match the exact key of the R1 row that supplied the samples. The
+        # axis query can include other rows and the mask model normalizes UUIDs.
         spectra = row.node.source["provenance"]["source_spectra"]
-        parent = next(s for s in spectra if UUID(s["spectrum_id"]) == self.mask.spectrum_id)
+        parent = next(s for s in spectra if s["spectrum_id"] == self.source_id)
         fields = ("point_index", "region", "spectrum_type", "processing_level", "intensity_sha256")
         return {
             "method": self.mask.method,

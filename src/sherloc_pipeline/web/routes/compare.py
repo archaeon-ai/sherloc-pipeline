@@ -331,7 +331,7 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         raise HTTPException(422, "Duplicate point indices in this scan")
     if not points:
         raise HTTPException(404, f"Point index {idx} not found")
-    spectrum, mask = load_point_with_mask(
+    spectrum, stored = load_point_with_mask(
         request.state.db,
         scan,
         idx,
@@ -348,8 +348,10 @@ def resolve_point(request: Request, body: RowRequest, scan, metadata):
         point_metadata(points[0]),
         spectrum.model_dump(),
     )
-    screening = PointScreening(mask, spectrum.hydration_masked_positions) if mask is not None else None
-    return row, screening
+    if stored is None:
+        return row, None
+    source_id, mask = stored
+    return row, PointScreening(source_id, mask, spectrum.hydration_masked_positions)
 
 
 def resolve_row(request: Request, body: RowRequest) -> ResolvedRow:
