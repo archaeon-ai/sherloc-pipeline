@@ -884,6 +884,8 @@ See `fit.hydration_batch_check.screening_note` for the screening status and
 `bands` for the decisions in peak order. A screened point can return fitted
 peaks even if the batch would reject them or decline to assess the point.
 Check `outcome` and `summary` for missing coverage even when `peaks` is empty.
+If the batch check itself fails, a screened fit returns HTTP 422 with
+“O-H batch decision unavailable for this screened fit.”
 
 Only a screened fit adds `fit.provenance.hydration_mask`.
 

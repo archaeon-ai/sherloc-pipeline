@@ -414,3 +414,23 @@ async def test_public_normalized_product_cannot_use_a_mask_on_another_representa
         assert "hydration_mask" not in row["fit"]["provenance"]
         assert "not screened" in row["fit"]["hydration_batch_check"]["screening_note"]
         assert (await client.post(ROW, json=point_request(sol=9001))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_screened_point_never_returns_an_unlabeled_fit_if_the_batch_check_fails(
+    api, screened, fake_config
+):
+    # An invalid storage floor leaves the numerical fit available, but
+    # prevents the batch check from evaluating the fitted components.
+    fake_config.fitting["store_min_snr"] = -1
+    async with api() as client:
+        for i in (0, 1, 2):
+            body = point_request(index=i)
+            signal = await result(client, body)
+            answer = await client.post(ROW, json=fit_request(body, "hydration", signal))
+            if i == 2:  # Existing behavior on the unscreened path.
+                assert answer.status_code == 200
+                assert answer.json()["fit"]["hydration_batch_check"] is None
+            else:
+                assert answer.status_code == 422
+                assert answer.json()["detail"] == "O-H batch decision unavailable for this screened fit."

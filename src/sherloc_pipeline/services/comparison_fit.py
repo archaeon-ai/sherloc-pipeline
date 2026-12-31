@@ -8,7 +8,7 @@ from sherloc_pipeline.models.comparison import Fit, Step
 from sherloc_pipeline.models.interactive import FitRequest
 from sherloc_pipeline.models.spectra import CosmicRayMask
 from sherloc_pipeline.services.comparison import ResolvedRow, array_sha256
-from sherloc_pipeline.services.interactive_processing import InteractiveSteps
+from sherloc_pipeline.services.interactive_processing import InteractiveSteps, StepError
 from sherloc_pipeline.services.reference_import import canonical_bytes, digest
 
 # Restrict the projection to numerical settings and classification rules. No
@@ -82,6 +82,10 @@ def fit_row(
         columns["fit_line"] = evidence.line
 
     diagnostic = response.hydration_batch_check
+    if evidence.screened and diagnostic is None:
+        # The interactive step can return a numerical fit after a diagnostic
+        # error. A screened comparison needs a decision for every band.
+        raise StepError(422, "O-H batch decision unavailable for this screened fit.")
     reasons = []
     if evidence.status == "refused":
         reasons.append("Rising baseline: hydration not assessed.")
