@@ -538,3 +538,57 @@ it('keeps the point status on mineral and organic layers even when a weak SNR ro
     }
   });
 });
+
+it('judges each mineral and organic band by itself, with and without a classification', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Organics'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  const weak = { below_threshold: true };
+  const organics = [
+    // One strong band beside a weak one, a weak one that rounds up, no band left.
+    { status: 'measured', peaks: [{ center_cm1: 1350, snr: 2.5, assignment: 'D_band', ...weak },
+      { center_cm1: 1600, snr: 8, assignment: 'G_band' }] },
+    { status: 'below_threshold', peaks: [{ center_cm1: 1600, snr: 3, assignment: 'G_band', ...weak }] },
+    { status: 'below_threshold', peaks: [] },
+  ];
+  const minerals = [
+    // Two bands of one class: the one that reached the threshold is shown.
+    { status: 'measured', peaks: [{ center_cm1: 1085, snr: 3, assignment: 'hi-carb', ...weak },
+      { center_cm1: 1095, snr: 6, assignment: 'hi-carb' }] },
+    { status: 'below_threshold', peaks: [{ center_cm1: 1085, snr: 3, assignment: 'hi-carb', ...weak }] },
+    { status: 'below_threshold', peaks: [] },
+  ];
+  for (const i of [0, 1, 2]) {
+    const frame = pointFrame(i, 3, i + 1);
+    frame.results = { minerals: minerals[i], organics: organics[i] };
+    wsMock.handlers!.onPointFitted(frame);
+  }
+  const layer = (domain: string, name: string | null) => get(mapLayers)
+    .find(l => l.domain === domain && l.class_id === name)!.values.map(v => [v.status, v.value]);
+  const low = 'below_threshold';
+  function check() {
+    expect(layer('organics', null)).toEqual([['measured', 8], [low, 3], [low, null]]);
+    expect(layer('organics', 'D_band')).toEqual([[low, 2.5], [low, null], [low, null]]);
+    expect(layer('organics', 'G_band')).toEqual([['measured', 8], [low, 3], [low, null]]);
+    expect(layer('minerals', null)).toEqual([['measured', 6], [low, 3], [low, null]]);
+    expect(layer('minerals', 'hi-carb')).toEqual([['measured', 6], [low, 3], [low, null]]);
+  }
+  await waitFor(check);
+  await fireEvent.click(screen.getByText('Classification'));
+  const snr = (name: RegExp) =>
+    within(screen.getByRole('row', { name })).getAllByRole('spinbutton').at(-1)!;
+  for (const name of [/D_band|D Band/, /G_band|G Band/])
+    await fireEvent.input(snr(name), { target: { value: '3' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  check();
+  // A lower limit chosen by the user counts the weak bands.
+  for (const name of [/D_band|D Band/, /G_band|G Band/])
+    await fireEvent.input(snr(name), { target: { value: '2' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(layer('organics', 'D_band')[0]).toEqual(['measured', 2.5]);
+  expect(layer('organics', 'G_band')[1]).toEqual(['measured', 3]);
+  await fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+  check();
+});

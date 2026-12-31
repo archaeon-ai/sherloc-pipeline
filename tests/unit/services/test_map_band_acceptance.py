@@ -66,6 +66,8 @@ def test_display_threshold_applies_only_to_retained_bands(monkeypatch):
     result = fit(monkeypatch, [strong, weak])
     assert result.status == "below_threshold"
     assert [(p["assignment"], p["snr"]) for p in result.peaks] == [("G_band", 3.0)]
+    mixed = fit(monkeypatch, [weak, replace(strong, fwhm=50)])
+    assert [p.get("below_threshold") for p in mixed.peaks] == [True, None]
     assert fit(monkeypatch, [weak, replace(strong, fwhm=50)]).status == "measured"
     assert fit(monkeypatch, [peak(1600, snr=2)]).status == "below_threshold"
     assert fit(monkeypatch, [peak(1600, snr=2)]).peaks
@@ -92,6 +94,8 @@ def test_refusals_reach_the_job_log_without_changing_point_shape(monkeypatch, pd
     assert "minerals 845.0 cm⁻¹ rejected (fit R²)" in log
     assert "minerals 970.0 cm⁻¹ rejected (sharpness)" in log
     assert "organics 1350.0 cm⁻¹ rejected (D_band FWHM)" in log
+    # The one R² given is that of the organic fit, not of the rejected minerals.
+    assert log.endswith(" organics R²=0.750") and log.count("R²=") == 1
 
 
 @pytest.mark.parametrize("domain,center", [("minerals", 850), ("organics", 1580)])

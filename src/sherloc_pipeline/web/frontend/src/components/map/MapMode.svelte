@@ -41,6 +41,7 @@
     PointSet,
     ScalarLayer,
     LayerValue,
+    WSPeakResult,
     WSPointFitted,
     ClassificationRule,
     ClassificationProfile,
@@ -564,6 +565,12 @@
 
     for (const [domain, domainResult] of Object.entries(msg.results)) {
       const domainRules = rules.filter((r) => r.domain === domain);
+      const mineralOrganic = domain === 'minerals' || domain === 'organics';
+      const reaches = (p: WSPeakResult) => {
+        const threshold = domainRules.find((r) => r.class_id === p.assignment)?.snr_threshold ?? 3;
+        // An SNR just below 3 is shown as 3.00. The server marks that band.
+        return p.snr >= threshold && !(p.below_threshold && threshold >= 3);
+      };
       const newPeaks = domainResult.peaks.map((peak) => {
         const center = peak.center_cm1 ?? peak.center_nm ?? 0;
         const matchingRule = matchRule(domain, center, domainRules);
@@ -572,14 +579,10 @@
 
       // Recompute domain status (spec §3.3.4)
       const identified = newPeaks.filter((p) => {
-        if (p.assignment === 'unidentified') return false;
-        const rule = domainRules.find((r) => r.class_id === p.assignment);
-        return rule ? p.snr >= rule.snr_threshold : p.snr >= 3.0;
+        return p.assignment !== 'unidentified' && reaches(p);
       });
       const subThreshold = newPeaks.filter((p) => {
-        if (p.assignment === 'unidentified') return false;
-        const rule = domainRules.find((r) => r.class_id === p.assignment);
-        return rule ? p.snr < rule.snr_threshold : p.snr < 3.0;
+        return p.assignment !== 'unidentified' && !reaches(p);
       });
 
       let status: string;
@@ -589,7 +592,14 @@
 
       // Keep the distinction between weak bands, no band, and missing coverage.
       if (domain === 'hydration' && domainResult.status !== 'measured') status = domainResult.status;
-      newResults[domain] = { ...domainResult, status, peaks: newPeaks };
+      // Without a retained band there is nothing to classify.
+      if (mineralOrganic && !newPeaks.length) status = domainResult.status;
+      newResults[domain] = {
+        ...domainResult, status,
+        peaks: mineralOrganic
+          ? newPeaks.map((p) => ({ ...p, below_threshold: !reaches(p) }))
+          : newPeaks,
+      };
     }
 
     return { ...msg, results: newResults };
@@ -663,12 +673,14 @@
             };
           } else {
             // Class-specific layer
-            const peak = domainResult.peaks.find((p) => p.assignment === layer.class_id);
+            const isWeak = (p: WSPeakResult) =>
+              (layer.domain === 'minerals' || layer.domain === 'organics')
+              && (domainResult.status === 'below_threshold' || !!p.below_threshold);
+            // Weak bands stay in the list. Prefer one that reached the threshold.
+            const classPeaks = domainResult.peaks.filter((p) => p.assignment === layer.class_id);
+            const peak = classPeaks.find((p) => !isWeak(p)) ?? classPeaks[0];
             if (peak) {
-              // A weak band can stay in the list. The server decides the
-              // point status before rounding SNR for display.
-              const weak = (layer.domain === 'minerals' || layer.domain === 'organics')
-                && domainResult.status === 'below_threshold';
+              const weak = isWeak(peak);
               values[arrayIndex] = {
                 value: peak.snr,
                 status: weak ? 'below_threshold' : 'measured',

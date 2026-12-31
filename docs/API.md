@@ -820,9 +820,12 @@ log to read long entries.
 
 `status` is `measured` if a retained band reaches SNR 3. Otherwise a
 successful fit returns `below_threshold`, with an empty list if no band
-passed. Weaker retained organic bands can appear in the list. Selecting
-an individual mineral or organic class preserves a point's
-`below_threshold` status even if the displayed SNR rounds up to 3.
+passed. Weaker retained organic bands can appear in the list with
+`below_threshold: true`, set before rounding, so a band listed at SNR 3.00
+can carry it. Each class layer of the map follows its own band: a weak D
+band stays below the threshold beside a strong G band. A classification
+applied on the page uses its own SNR limits and never raises a marked band
+at a limit of 3 or more.
 The live fit uses its own starting values and does not perform the batch's
 separate G-band search.
 

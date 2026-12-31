@@ -483,6 +483,9 @@ def _fit_raman_domain(
         peaks.append(peak_dict)
         if p.snr >= _SNR_THRESHOLD:
             has_detection = True
+        else:
+            # The rounded SNR can read 3.00 and cannot show this by itself.
+            peak_dict["below_threshold"] = True
 
     if not peaks:
         return DomainResult(status="below_threshold")
@@ -1004,9 +1007,12 @@ class MapFitService:
 
             # Log summary — show ALL detected peaks, not just the best
             peak_parts = []
-            r2_val = None
+            r2_parts = []
             for d, dr in domain_results.items():
                 if dr.status == "measured" and dr.peaks:
+                    r2 = dr.peaks[0].get("r2")
+                    if r2 is not None:
+                        r2_parts.append(f" {d} R²={r2:.3f}")
                     for pk in sorted(dr.peaks, key=lambda p: p.get("snr", 0), reverse=True):
                         assignment = pk.get("assignment", "?")
                         center = pk.get("center_cm1") or pk.get("center_nm")
@@ -1015,14 +1021,12 @@ class MapFitService:
                         unit = "cm⁻¹" if pk.get("center_cm1") else "nm"
                         fwhm_str = f" FWHM={fwhm:.1f}" if fwhm else ""
                         peak_parts.append(f"{assignment}({center:.0f}{unit} SNR={snr:.1f}{fwhm_str})")
-                        if r2_val is None:
-                            r2_val = pk.get("r2")
                 elif dr.status == "below_threshold":
                     peak_parts.append(f"{d}:below_thresh")
                 elif dr.reason:
                     peak_parts.append(f"{d}: {dr.reason}")
             peak_parts.extend(rejections)
-            r2_str = f" R²={r2_val:.3f}" if r2_val is not None else ""
+            r2_str = ",".join(r2_parts)
             if peak_parts:
                 log_msg = f"Pt {point_index}/{total}: {', '.join(peak_parts)}{r2_str}"
             else:
