@@ -665,9 +665,13 @@
             // Class-specific layer
             const peak = domainResult.peaks.find((p) => p.assignment === layer.class_id);
             if (peak) {
+              // A weak band can stay in the list. The server decides the
+              // point status before rounding SNR for display.
+              const weak = (layer.domain === 'minerals' || layer.domain === 'organics')
+                && domainResult.status === 'below_threshold';
               values[arrayIndex] = {
                 value: peak.snr,
-                status: 'measured',
+                status: weak ? 'below_threshold' : 'measured',
                 uncertainty: null,
                 metadata: { assignment: peak.assignment, center_cm1: peak.center_cm1, center_nm: peak.center_nm },
               };

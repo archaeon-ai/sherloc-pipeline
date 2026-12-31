@@ -512,3 +512,29 @@ it('keeps a mineral result off unrelated class layers', async () => {
   expect(unrelated?.values[0].status).toBe('missing');
   expect(unrelated?.values[0].value).toBeNull();
 });
+
+it('keeps the point status on mineral and organic layers even when a weak SNR rounds up', async () => {
+  render(MapMode, { props: { scanId: SCAN_ID } });
+  await screen.findByText('3 points');
+  await fireEvent.click(screen.getByLabelText('Organics'));
+  await fireEvent.click(screen.getByText('Start Fitting'));
+  await waitFor(() => expect(wsMock.handlers).not.toBeNull());
+  for (const [i, status] of ['below_threshold', 'measured'].entries()) {
+    // The server assigns status before rounding the SNR shown on the map.
+    const frame = pointFrame(i, 3, i + 1);
+    frame.results.minerals.status = status;
+    frame.results.organics = {
+      status, peaks: [{ center_cm1: 1360, snr: 3, assignment: 'D_band' }],
+    };
+    wsMock.handlers!.onPointFitted(frame);
+  }
+  await waitFor(() => {
+    for (const [domain, name] of [['minerals', 'hi-carb'], ['organics', 'D_band']]) {
+      for (const id of [null, name]) {
+        const values = get(mapLayers).find(l => l.domain === domain && l.class_id === id)?.values;
+        expect(values?.[0]).toMatchObject({ status: 'below_threshold', value: 3 });
+        expect(values?.[1]).toMatchObject({ status: 'measured', value: 3 });
+      }
+    }
+  });
+});
