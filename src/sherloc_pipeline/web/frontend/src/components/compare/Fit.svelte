@@ -18,7 +18,9 @@
   $: fit = fitted && !(dirty && fitted.domain === 'hydration')
     && JSON.stringify(values) === JSON.stringify(buildFitParams(fitted.domain, fitted))
     ? row.result.fit : null;
-  $: check = fit?.hydration_batch_check;
+  $: note = fit?.hydration_batch_check?.screening_note;
+  // The batch stores single points only, so other rows have no batch decision.
+  $: check = row.request.source.kind === 'point' ? fit?.hydration_batch_check : null;
   $: busy = !!$processing && !$processing.error;
   $: invalid = values.wavenumber_range[0] >= values.wavenumber_range[1]
     || values.fwhm_bounds[0] <= 0 || values.fwhm_bounds[0] >= values.fwhm_bounds[1];
@@ -110,8 +112,8 @@
   {/if}
   {#if check?.bands}
     <HydrationStatus {check} stored={null} wavenumber={row.result.wavenumber} />
-  {:else if check?.screening_note}
-    <p>{check.screening_note}</p>
+  {:else if note}
+    <p>{note}</p>
   {/if}
   <button type="submit" class="btn-primary" disabled={busy || invalid || dirty || (!!$processing && !$processing.fitting)}>
     {$processing?.fitting && $processing.error ? 'Retry' : 'Fit Spectrum'}

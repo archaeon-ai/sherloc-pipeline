@@ -6,7 +6,8 @@
 
   export let row: ComparisonRow;
   $: fit = row.result.fit;
-  $: check = fit?.hydration_batch_check;
+  // The batch stores single points only, so other rows have no batch decision.
+  $: check = row.request.source.kind === 'point' ? fit?.hydration_batch_check : null;
   $: intensity = unitLabel(row.result);
   $: unit = row.result.axis.unit === 'nm' ? 'nm' : 'cm⁻¹';
   const number = (n: number | null, digits = 2) => n == null ? '—' : n.toFixed(digits);

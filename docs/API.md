@@ -893,12 +893,14 @@ Only a screened fit adds `fit.provenance.hydration_mask`.
 |---|---|
 | `method`, `settings_sha256` | Stored method and digest of the settings that produced the mask |
 | `channel_indices` | Absolute detector indices from the stored mask. Intersect these with the row's `channel_indices` and the requested fit interval to find excluded samples |
-| `row_sha256` | Digest of the complete mask record, including its identity, serialized as compact sorted-key JSON without null fields |
+| `row_sha256` | Digest of the complete mask record, including its UUIDs in canonical form, serialized as compact sorted-key JSON without null fields |
 | `source_spectrum` | Point index, region, spectrum type, processing level and SHA-256 of the native little-endian float32 intensities |
 
 This record exposes no database keys. It affects `result_digest` only.
 A mask replacement after review causes proof and download to return
-HTTP 409, “Result changed. Refresh the selection.” Reopening a comparison
+HTTP 409, “Result changed. Refresh the selection.” This also applies if
+the new mask cannot be read or used. The refreshed row then gives the
+reason with HTTP 422. Reopening a comparison
 rereads the spectra without restoring its fits.
 
 ### Proof and download

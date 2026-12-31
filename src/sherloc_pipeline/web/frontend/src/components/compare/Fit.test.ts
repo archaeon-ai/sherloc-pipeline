@@ -7,11 +7,13 @@ import {
   addSelections, applyRecipe, cancelProcessing, clearComparison, comparison,
   exportRequest, moveRow, processing, removeRow,
 } from '../../lib/compareStore';
-import type { ComparisonFit, ComparisonScan, Recipe, RowRequest, RowResult } from '../../lib/compareTypes';
+import type { ComparisonFit, ComparisonRow, ComparisonScan, Recipe, RowRequest, RowResult } from '../../lib/compareTypes';
 import { buildFitParams } from '../../lib/processingChainRun';
 import type { FitResponse } from '../../lib/types';
 import RamanFitStep from '../RamanFitStep.svelte';
 import Compare from './Compare.svelte';
+import Fit from './Fit.svelte';
+import FitValues from './FitValues.svelte';
 
 const graph = vi.hoisted(() => ({ react: vi.fn(), purge: vi.fn() }));
 vi.mock('plotly.js-basic-dist-min', () => graph);
@@ -329,4 +331,23 @@ it('labels an unscreened fit in the values and the form without claiming coverag
   expect(screen.getAllByText(/not screened for cosmic rays/)).toHaveLength(2);
   expect(screen.queryByText(/Height \/ standard error/)).toBeNull();
   expect(screen.queryByText(/Fitted channels/)).toBeNull();
+});
+
+it.each(['point', 'scan', 'subset', 'group'])('shows a batch decision only for a single point (%s)', kind => {
+  const request = {
+    row_id: 'r1', revision: 1, source: { kind }, recipe: { ...raw, fitting: buildFitParams('hydration') },
+  } as unknown as RowRequest;
+  const row = { request, result: hydrationResult(request) } as ComparisonRow;
+  const check = row.result.fit!.hydration_batch_check!;
+  check.screening_note = 'O-H bands are not screened for cosmic rays.';
+  check.rising_baseline.status = 'flagged';
+  render(Fit, { props: { row } });
+  render(FitValues, { props: { row } });
+  const point = kind === 'point';
+  for (const text of ['Would store', 'Would reject', /batch would store/, /Rising baseline/])
+    expect(screen.queryAllByText(text).length > 0).toBe(point);
+  expect(screen.queryByRole('columnheader', { name: 'Batch' }) !== null).toBe(point);
+  // The panel's note and both fitted bands stay for every kind of row.
+  expect(screen.getAllByText(/not screened for cosmic rays/)).toHaveLength(point ? 2 : 1);
+  expect(within(screen.getByRole('table', { name: 'Fit values' })).getAllByRole('row')).toHaveLength(3);
 });

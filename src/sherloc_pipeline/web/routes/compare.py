@@ -53,6 +53,7 @@ router = APIRouter(
     prefix="/api/compare", tags=["compare"], dependencies=[Depends(require_comparison)]
 )
 UNREADABLE = "Invalid native samples or metadata for this selection"
+RESULT_CHANGED = "Result changed. Refresh the selection."
 OMITTED_SCAN_FIELDS = {"colorized_aci_available", "processing_error"}
 DISPLAY_FIELDS = {"x_aci_pixel", "y_aci_pixel", "x_aci_pixel_colorized", "y_aci_pixel_colorized"}
 
@@ -499,7 +500,20 @@ def prepare_export(request, body, actor, cancel):
         with read_snapshot(request):
             for item in body.rows:
                 comparison_export.check_cancel(cancel)
-                result = resolve_row(request, item.request)
+                fitting = item.request.recipe.fitting
+                hydration_point = (
+                    item.request.source.kind == "point"
+                    and fitting is not None
+                    and fitting.domain == "hydration"
+                )
+                try:
+                    result = resolve_row(request, item.request)
+                except HTTPException as exc:
+                    # Only a successful row has a digest to review. A point
+                    # that is now refused has changed, for example its mask.
+                    if exc.status_code == 422 and hydration_point:
+                        raise HTTPException(409, RESULT_CHANGED) from exc
+                    raise
                 if (
                     result.node.selection.get("membership_incomplete")
                     and not item.request.membership_reviewed
@@ -508,14 +522,10 @@ def prepare_export(request, body, actor, cancel):
                 if result.node.fit and result.node.fit.status == "failed":
                     # Replacing or removing a point's O-H mask can make the
                     # next fit fail. Ask to refresh before reporting that failure.
-                    if (
-                        result.node.kind != "point"
-                        or item.request.recipe.fitting.domain != "hydration"
-                        or result.result_digest == item.result_digest
-                    ):
+                    if not hydration_point or result.result_digest == item.result_digest:
                         raise HTTPException(422, "Retry or cancel the failed fit before export.")
                 if result.result_digest != item.result_digest:
-                    raise HTTPException(409, "Result changed. Refresh the selection.")
+                    raise HTTPException(409, RESULT_CHANGED)
                 rows.append(result)
                 comparison_export.check_graph(rows)
         comparison_export.check_cancel(cancel)

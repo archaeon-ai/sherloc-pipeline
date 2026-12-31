@@ -787,7 +787,8 @@ a rising baseline, where the batch would leave the point unassessed.
 residual include the gaps for comparison with the unaltered signal. In
 the [comparison record](API.md#hydration-fits-in-compare), the detector
 indices identify samples excluded from estimation. Averages, subsets and
-combined scans remain unscreened.
+combined scans remain unscreened. They show no batch decision, since the
+batch stores single points only.
 
 #### Raman inputs and model statistics
 

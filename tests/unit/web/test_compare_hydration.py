@@ -474,6 +474,31 @@ async def test_changed_mask_invalidates_export_even_when_the_new_fit_fails(api, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("channels", [[60], [402, 401]], ids=["outside the window", "unreadable"])
+async def test_refused_replacement_mask_asks_for_a_refresh_at_proof_and_download(api, screened, channels):
+    from tests.unit.web.test_compare import EXPORT, resolved_export
+
+    async with api() as client:
+        body = point_request()
+        signal = await result(client, body)
+        export, _ = await resolved_export(client, [fit_request(body, "hydration", signal)])
+        proof = await client.post(EXPORT, json=export)
+        assert proof.status_code == 200
+        with get_session_factory(screened).begin() as session:
+            mask = session.query(CosmicRayMaskORM).filter_by(
+                spectrum_id=synthetic_id(9000, 0, "R1"), method=MASK_METHOD,
+            ).one()
+            mask.channel_indices, mask.n_flagged = channels, len(channels)
+        # Refreshing the row names the reason. The export only says to refresh.
+        assert (await client.post(ROW, json=export["rows"][0]["request"])).status_code == 422
+        download = {**export, "mode": "download", "expected_proof_digest": proof.json()["proof_digest"]}
+        for request in (export, download):
+            stale = await client.post(EXPORT, json=request)
+            assert stale.status_code == 409
+            assert stale.json()["detail"] == "Result changed. Refresh the selection."
+
+
+@pytest.mark.asyncio
 async def test_failed_export_still_requires_a_retry_outside_point_hydration(api, screened):
     from tests.unit.web.test_compare import EXPORT, resolved_export
     from tests.unit.web.test_compare_averages import average_request
